@@ -1,4 +1,5 @@
 import type { Draw } from "../types";
+import { terminalShapeSelectionModeLabel } from "./terminalShapeQuotas";
 import type { AppPresetSnapshot } from "./presets";
 import { isEvidencePortfolioSnapshot, portfolioIsoDate, type EvidencePortfolioSnapshot } from "./evidencePortfolio";
 import { isWindfallPredictorSnapshot, scoreWindfallPredictor, type WindfallPredictorSnapshot } from "./windfallPredictor";
@@ -1102,6 +1103,10 @@ export function summarizePredictionJournalSetup(snapshot: AppPresetSnapshot | nu
     `SDE1 ${knobs.enableSDE1 ? `on (${countList(setup.sde1Exclusions)})` : "off"}`,
     `HC3 ${knobs.enableHC3 ? `on (${countList(setup.hc3Exclusions)})` : "off"}`,
   ];
+  if (setup.monthlyOriginProfile) {
+    const origin = setup.monthlyOriginProfile;
+    generation.push(`Monthly Bucket Origin Profile: ${origin.enabled ? "on" : "off"}; ${origin.planning?.mode === "afterHistory" ? "after loaded history; configuration experiment, known-result tuning is retrospective" : "calendar target"}; profile target ${origin.target?.targetDrawDate ?? "unavailable"}; calendar target ${origin.planning?.calendarTarget?.targetDrawDate ?? origin.target?.targetDrawDate ?? "unavailable"}; other panel targets unchanged`);
+  }
   const sumFilter = formatSumFilter(setup.sumFilter);
   if (sumFilter) filters.push(sumFilter);
   if (setup.digitWidthConstraintEnabled) filters.push(`Digit width: ${setup.digitWidthSingleDigitPercent ?? "-"}%`);
@@ -1156,7 +1161,7 @@ export function summarizePredictionJournalSetup(snapshot: AppPresetSnapshot | nu
       : "Off",
     generation: [...generation, `Terminal shape quotas: ${setup.terminalShapeQuotaEnabled
       ? Array.isArray(setup.selectedTerminalShapes) && setup.selectedTerminalShapes.length ? setup.selectedTerminalShapes.join(", ") : "ON; none selected"
-      : "Off"}`, `Terminal shape allocation shares: ${setup.terminalShapeAllocationBasis === "equal" ? "equal manual plan, not historical support" : "real historical counts"}`, `Terminal run / shape link: ${setup.terminalRunShapeLinkEnabled
+      : "Off"}`, `Terminal shape selection: ${setup.terminalRunShapeLinkEnabled && setup.terminalRunRuleEnabled ? "Linked to selected runs" : terminalShapeSelectionModeLabel(setup.terminalShapeIndependentSettings?.selectionMode)}`, `Terminal shape allocation shares: ${setup.terminalShapeAllocationBasis === "equal" ? "equal manual plan, not historical support" : "real historical counts"}`, `Terminal run / shape link: ${setup.terminalRunShapeLinkEnabled
         ? setup.terminalRunRuleEnabled ? `On; ${setup.terminalShapeLinkEvidence?.matchingDraws ?? "unrecorded"} matching real draws; each draw counted once; historical association only`
           : "Paused; run rules off; independent shape settings"
         : "Off; independent shape settings"}`, `Exact terminal run rules: ${setup.terminalRunRuleEnabled
@@ -1440,7 +1445,7 @@ export function scorePredictionJournalEntry(entry: PredictionJournalEntry, histo
   if (entry.windfallPredictor) {
     const checked = scoreWindfallPredictor(entry.windfallPredictor, history);
     if (checked.actual) checked.games.forEach((game, index) => scores.push({
-      key: `windfallPredictorGame${index + 1}`, label: `WP-1 game ${index + 1} · ${game.recipe}`,
+      key: `windfallPredictorGame${index + 1}`, label: `${entry.windfallPredictor!.version} game ${index + 1} · ${game.recipe}`,
       predicted: `Mains ${game.main.join(", ")} · suggested supps ${game.supp.join(", ")}`,
       actual: `${game.hits}/8 overlap · six-main prize ${game.division}`,
       result: game.status === "Hit" ? "hit" : game.status === "Partial" ? "partial" : "miss",

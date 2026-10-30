@@ -102,7 +102,7 @@ describe("terminal run quota controls",()=>{
     expect(renderLink(true,"No matching real draws")).toContain('role="alert">No matching real draws');
     const app=readFileSync("src/App.tsx","utf8");
     expect(app).toContain("linkedTerminalShapeEvidence(realFilteredHistory, terminalRunRuleOptions)");
-    expect(app).toContain("terminalShapeLinkEvidence?.selectedShapes ?? independentSelectedTerminalShapes");
+    expect(app).toContain("terminalShapeLinkEvidence?.selectedShapes ?? independentShapeSelection.selectedShapes");
     expect(app).toContain("terminalRunShapeLinkEnabled && terminalRunRuleEnabled");
     expect(app).toContain("sourceError: terminalShapeLinkEvidence?.error");
   });

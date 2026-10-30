@@ -37,6 +37,8 @@ describe("PreviousNeighbourBacktestPanel", () => {
     expect(html).toContain("Count &amp; stage");
     expect(html).toContain("Transition ledger");
     expect(html).toContain("Unique-hit count by monthly draw ordinal");
+    expect(html).toContain("Monthly positions follow the Monday/Wednesday/Friday draw calendar, not the start of WFMQYH");
+    expect(html).toContain("context only, not tested targets");
     expect(html).toContain("Avg cloud");
     expect(html).toContain("Immediate next-draw translation");
     expect(html).toContain("The draw-stage table estimates a count, not which members will appear");
@@ -68,5 +70,30 @@ describe("PreviousNeighbourBacktestPanel", () => {
     expect(html).toContain("Helper only");
     expect(html).not.toContain("±1 History Table");
     expect(html).toContain("34");
+  });
+
+  it("distinguishes a known upcoming D1 from absent D1 trials in a mid-month window", () => {
+    const draws = ["10/26/26", "10/28/26", "10/30/26"].map((date) => (
+      draw(date, [1, 10, 20, 30, 40, 45], [5, 15])
+    ));
+    const html = renderToStaticMarkup(React.createElement(PreviousNeighbourBacktestPanel, {
+      draws,
+      atlasAnalysis: analyzePreviousNeighbourCountShapeAtlas(draws),
+      scope: "mains-plus-supps",
+      onScopeChange: () => undefined,
+      directionalLookback: 1,
+      onDirectionalLookbackChange: () => undefined,
+      atlasHistorySource: "wfmqyh",
+      onAtlasHistorySourceChange: () => undefined,
+      planningTargetDate: "2026-11-02",
+      planningTargetDrawOrdinal: 1,
+      planningTargetMonthExpectedDrawCount: 13,
+    }));
+
+    expect(html).toContain("2026-11-02 · D1/13");
+    expect(html).toContain("No historical D1 trials in this source");
+    expect(html).not.toContain("Planning ordinal unavailable");
+    expect(html).toContain("D12/13");
+    expect(html).toContain("D13/13");
   });
 });

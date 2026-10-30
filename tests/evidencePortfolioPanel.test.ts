@@ -71,6 +71,16 @@ describe("Evidence Portfolio surface", () => {
     const html = renderToStaticMarkup(React.createElement(EvidencePortfolioRecord, { snapshot, history: recorded }));
     expect(html).toContain("Legacy record: no EP-R1 challenger was frozen");
     expect(html).not.toContain("Unplayed experimental challenger");
+    const targetDraw = recorded[80];
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(React.createElement(EvidencePortfolioRecord, { snapshot, history: recorded, highlightTargetDraw: targetDraw }));
+    const rows = container.querySelectorAll("table")[0].querySelectorAll("tbody tr");
+    snapshot.candidates.forEach((game, index) => {
+      const hits = [...game.main, ...game.supp].filter(number => [...targetDraw.main, ...targetDraw.supp].includes(number));
+      expect(rows[index].querySelectorAll('[data-target-hit="true"]')).toHaveLength(hits.length);
+      expect(rows[index].querySelectorAll('[data-picked-role="main"]')).toHaveLength(6);
+      expect(rows[index].querySelectorAll('[data-picked-role="supp"]')).toHaveLength(2);
+    });
   }, 30_000);
 
   it("wires DGA simulation into the live panel and journal without recalculating supplementary roles", () => {

@@ -1,0 +1,25 @@
+.monthly-origin-profile { border-top: 1px solid #d1d5db; margin-top: 16px; padding-top: 14px; color: #1f2937; font-size: 13px; }
+.monthly-origin-profile__heading { display: flex; align-items: center; gap: 8px; }
+.monthly-origin-profile h3 { margin: 0; font-size: 16px; }
+.monthly-origin-profile p { margin: 8px 0; line-height: 1.5; }
+.monthly-origin-profile__controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0; }
+.monthly-origin-profile select { min-height: 34px; max-width: 100%; border: 1px solid #9ca3af; border-radius: 6px; padding: 5px 8px; background: white; color: #1f2937; }
+.monthly-origin-profile__check { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; font-weight: 600; }
+.monthly-origin-profile__check input { width: 17px; height: 17px; flex: 0 0 auto; }
+.monthly-origin-profile__table { overflow: auto; max-height: 420px; border: 1px solid #d1d5db; border-radius: 6px; }
+.monthly-origin-profile table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.monthly-origin-profile th, .monthly-origin-profile td { padding: 8px; white-space: nowrap; text-align: center; border-bottom: 1px solid #e5e7eb; }
+.monthly-origin-profile thead th { position: sticky; top: 0; z-index: 2; background: #f3f4f6; color: #374151; }
+.monthly-origin-profile small { display: block; font-size: 11px; color: #5b6472; margin-top: 3px; }
+.monthly-origin-profile__target { background: #eaf4ff; }
+.monthly-origin-profile .monthly-origin-profile__mix { text-align: left; }
+.monthly-origin-profile__generation { border-left: 3px solid #1674c5; padding: 4px 12px; margin: 14px 0; }
+.monthly-origin-profile__generation > strong { display: block; color: #1b5484; margin-top: 4px; }
+.monthly-origin-profile summary { min-height: 32px; cursor: pointer; padding: 6px 0; font-weight: 600; }
+.monthly-origin-profile ul { max-height: 200px; overflow: auto; padding-left: 22px; }
+.monthly-origin-profile .monthly-origin-profile__error { color: #a02828; font-weight: 600; }
+@media (max-width: 600px) {
+  .monthly-origin-profile__controls > * { width: 100%; min-width: 0; }
+  .monthly-origin-profile select { width: 100%; min-height: 44px; }
+  .monthly-origin-profile__check, .monthly-origin-profile summary { min-height: 44px; }
+}

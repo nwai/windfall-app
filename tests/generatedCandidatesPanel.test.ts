@@ -85,6 +85,16 @@ const neighbourAtlasEvidence: PreviousNeighbourAtlasEvidenceSnapshot = {
 };
 
 describe("GeneratedCandidatesPanel", () => {
+  it("shows the shared monthly target controls even when a calendar gap blocks Generate", () => {
+    const html = renderToStaticMarkup(React.createElement(GeneratedCandidatesPanel, buildProps({
+      monthlyOriginPlanningControls: React.createElement("div", { "data-testid": "origin-target-choice" }, "Profile target: calendar or after loaded history"),
+      generationPreflight: { mode: "standard", eligibleCount: 45, forcedNumbers: [], notices: [], blockers: [{ target: "monthlyOrigin", message: "Missing earlier real result" }] },
+      onReviewGenerationConflict: vi.fn(),
+    })));
+    expect(html).toContain("origin-target-choice");
+    expect(html).toContain("Missing earlier real result");
+    expect(html).toMatch(/disabled=""[^>]*>Generate<\/button>/);
+  });
   it("disables main Generate for known conflicts and exposes the owning rule", () => {
     const html = renderToStaticMarkup(React.createElement(GeneratedCandidatesPanel, buildProps({
       generationPreflight: { mode: "standard", eligibleCount: 45, forcedNumbers: [7,17], notices: [],
@@ -148,6 +158,101 @@ describe("GeneratedCandidatesPanel", () => {
     expect(strip?.querySelectorAll('[aria-label^="Toggle user selected number"]').length).toBe(45);
     expect(strip?.querySelector('[aria-label="Toggle user selected number 3"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(strip?.querySelector('[aria-label="Toggle user selected number 4"]')?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("places the live selected shape and runs before forced inclusions without adding forced-only numbers", () => {
+    const props = buildProps({ userSelectedNumbers: [2, 12, 7, 17, 21, 33, 34, 40], forcedNumbers: [8, 9] });
+    const html = renderToStaticMarkup(React.createElement(GeneratedCandidatesPanel, props));
+    const view = new DOMParser().parseFromString(html, "text/html");
+    const strip = view.querySelector('[data-testid="generated-user-selected-strip"]')!;
+    const composition = strip.querySelector('[data-testid="selected-terminal-composition"]')!;
+    const forced = strip.querySelector('[data-testid="forced-inclusion-summary"]')!;
+    expect(composition.querySelector('[data-testid="selected-terminal-shape"]')?.textContent).toBe("2+2+1+1+1+1");
+    expect(composition.querySelector('[data-testid="selected-terminal-runs"]')?.textContent).toBe("0-1-2-3-4");
+    expect(composition.getAttribute("aria-live")).toBe("polite");
+    expect(composition.compareDocumentPosition(forced) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(composition.querySelectorAll("input, select")).toHaveLength(0);
+    expect(props.setUserSelectedNumbers).not.toHaveBeenCalled();
+  });
+
+  it("uses only normalized non-excluded selections and supports separate wraparound runs", () => {
+    const html = renderToStaticMarkup(React.createElement(GeneratedCandidatesPanel, buildProps({
+      userSelectedNumbers: [8, 9, 10, 21, 23, 24, 25, 33, 31, 31, 0, 46], excludedNumbers: [33],
+    })));
+    const view = new DOMParser().parseFromString(html, "text/html");
+    expect(view.querySelector('[data-testid="selected-terminal-shape"]')?.textContent).toBe("2+1+1+1+1+1+1");
+    expect(view.querySelector('[data-testid="selected-terminal-runs"]')?.textContent).toBe("3-4-5 · 8-9-0-1");
+    expect(view.querySelector('[data-testid="selected-terminal-composition"]')?.textContent).not.toContain("3-4 ·");
+  });
+
+  it("offers separate default-off selected-shape and selected-run rules without changing selected numbers", async () => {
+    const container = document.createElement("div"); document.body.appendChild(container);
+    const root = createRoot(container), onShape = vi.fn(), onRuns = vi.fn(), setNumbers = vi.fn();
+    try {
+      await act(async () => root.render(React.createElement(GeneratedCandidatesPanel, buildProps({
+        userSelectedNumbers: [2, 12, 7, 17, 21, 33, 34, 40], setUserSelectedNumbers: setNumbers,
+        onUseSelectedTerminalShapeChange: onShape, onUseSelectedTerminalRunsChange: onRuns,
+        selectedTerminalStatus: "Off · current generation behavior unchanged.",
+      }))));
+      const shape = container.querySelector('[aria-label="Use selected terminal shape as a generation rule"]') as HTMLInputElement;
+      const runs = container.querySelector('[aria-label="Use selected terminal runs as a generation rule"]') as HTMLInputElement;
+      expect(shape.checked).toBe(false); expect(runs.checked).toBe(false);
+      await act(async () => shape.click()); expect(onShape).toHaveBeenCalledWith(true); expect(onRuns).not.toHaveBeenCalled();
+      await act(async () => runs.click()); expect(onRuns).toHaveBeenCalledWith(true); expect(setNumbers).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+
+  it("shows selected-template status and prevents toggling its rules during generation", () => {
+    const html = renderToStaticMarkup(React.createElement(GeneratedCandidatesPanel, buildProps({
+      useSelectedTerminalShape: true, useSelectedTerminalRuns: true, isGenerating: true,
+      onUseSelectedTerminalShapeChange: vi.fn(), onUseSelectedTerminalRunsChange: vi.fn(),
+      selectedTerminalStatus: "Selected terminal rules need exactly 8 checked, non-excluded numbers; currently 2.",
+    })));
+    const view = new DOMParser().parseFromString(html, "text/html");
+    const section = view.querySelector('[data-testid="selected-terminal-composition"]')!;
+    expect(section.textContent).toContain("currently 2");
+    expect(section.querySelectorAll('input[type="checkbox"]:checked:disabled')).toHaveLength(2);
+    expect(section.id).toBe("generated-selected-terminal-rules");
+  });
+
+  it.each([
+    { numbers: [], shape: "—", runs: "—" },
+    { numbers: [1, 11], shape: "2", runs: "None" },
+    { numbers: [2, 12, 7, 17, 21, 33], shape: "2+2+1+1", runs: "1-2-3" },
+    { numbers: [2, 12, 7, 17, 21, 33, 34, 40, 42], shape: "3+2+1+1+1+1", runs: "0-1-2-3-4" },
+  ])("shows honest composition for $numbers selections", ({ numbers, shape, runs }) => {
+    const view = new DOMParser().parseFromString(renderToStaticMarkup(
+      React.createElement(GeneratedCandidatesPanel, buildProps({ userSelectedNumbers: numbers })),
+    ), "text/html");
+    expect(view.querySelector('[data-testid="selected-terminal-shape"]')?.textContent).toBe(shape);
+    expect(view.querySelector('[data-testid="selected-terminal-runs"]')?.textContent).toBe(runs);
+  });
+
+  it("recalculates when the selection changes locally or from another panel, and clears immediately", async () => {
+    const container = document.createElement("div"); document.body.appendChild(container);
+    const root = createRoot(container);
+    let replaceSelection: React.Dispatch<React.SetStateAction<number[]>>;
+    const Harness = () => {
+      const [numbers, setNumbers] = React.useState([2, 12, 7, 17, 21, 33, 34, 40]);
+      replaceSelection = setNumbers;
+      return React.createElement(GeneratedCandidatesPanel, buildProps({ userSelectedNumbers: numbers, setUserSelectedNumbers: setNumbers }));
+    };
+    const shape = () => container.querySelector('[data-testid="selected-terminal-shape"]')?.textContent;
+    const runs = () => container.querySelector('[data-testid="selected-terminal-runs"]')?.textContent;
+    try {
+      await act(async () => root.render(React.createElement(Harness)));
+      expect(shape()).toBe("2+2+1+1+1+1");
+      await act(async () => (container.querySelector('[aria-label="Toggle user selected number 12"]') as HTMLButtonElement).click());
+      expect(shape()).toBe("2+1+1+1+1+1");
+      await act(async () => replaceSelection([8, 9, 10, 21, 23, 24, 25, 33, 31]));
+      expect(shape()).toBe("2+2+1+1+1+1+1");
+      expect(runs()).toBe("3-4-5 · 8-9-0-1");
+      const clear = container.querySelector('[data-testid="generated-user-selected-strip"] button[title="Clear user selected numbers"]') as HTMLButtonElement;
+      await act(async () => clear.click());
+      expect(shape()).toBe("—"); expect(runs()).toBe("—");
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+    }
   });
 
   it("shows selected-row Atlas coverage without describing it as a ranking influence", () => {
@@ -528,6 +633,58 @@ describe("GeneratedCandidatesPanel", () => {
         root.unmount();
       });
       container.remove();
+    }
+  });
+
+  it("clears only Manual Prize Check and notifies its consumers without changing shared numbers or history", async () => {
+    const setManualSimSelected = vi.fn(), onManualSimulationChanged = vi.fn(), setUserSelectedNumbers = vi.fn(), onSaveManualAsNextDraw = vi.fn();
+    const container = document.createElement("div"), root = createRoot(container);
+    try {
+      await act(async () => root.render(React.createElement(GeneratedCandidatesPanel, buildProps({
+        manualSimSelected: [12, 4, 25, 36, 7, 18, 29, 40], setManualSimSelected, onManualSimulationChanged,
+        setUserSelectedNumbers, onSaveManualAsNextDraw,
+      }))));
+      const clear = container.querySelector<HTMLButtonElement>('[aria-label="Clear Manual Prize Check numbers"]')!;
+      expect(clear.disabled).toBe(false);
+      await act(async () => clear.click());
+      expect(setManualSimSelected).toHaveBeenCalledExactlyOnceWith([]);
+      expect(onManualSimulationChanged).toHaveBeenCalledExactlyOnceWith([]);
+      expect(setUserSelectedNumbers).not.toHaveBeenCalled();
+      expect(onSaveManualAsNextDraw).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Prize check cleared. Shared selections are unchanged.");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("turns off User Selected syncing when clearing so the checker stays empty and can be edited directly", async () => {
+    const shared = [12, 1, 5, 2, 9, 10, 11, 8], setUserSelectedNumbers = vi.fn();
+    const onManualSimulationChanged = vi.fn();
+    const container = document.createElement("div"), root = createRoot(container);
+    const props = buildProps({userSelectedNumbers: shared,setUserSelectedNumbers,onManualSimulationChanged});
+    const Harness = () => {
+      const [manualSimSelected, setManualSimSelected] = React.useState<number[]>([30]);
+      return React.createElement(GeneratedCandidatesPanel,{...props,manualSimSelected,setManualSimSelected});
+    };
+    try {
+      await act(async()=>root.render(React.createElement(Harness)));
+      const follow = container.querySelector<HTMLInputElement>('[aria-label="Sync Manual Prize Check with User Selected numbers"]')!;
+      await act(async()=>follow.click());
+      expect(follow.checked).toBe(true);
+      expect(onManualSimulationChanged).toHaveBeenLastCalledWith(shared);
+      const clear = container.querySelector<HTMLButtonElement>('[aria-label="Clear Manual Prize Check numbers"]')!;
+      await act(async()=>clear.click());
+      expect(follow.checked).toBe(false); expect(clear.disabled).toBe(true);
+      expect(onManualSimulationChanged).toHaveBeenLastCalledWith([]);
+      expect(setUserSelectedNumbers).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Use User Selected is now off; shared selections are unchanged.");
+      expect(container.querySelector('[data-testid="generated-user-selected-strip"]')?.textContent).toContain("8 selected");
+    } finally { await act(async()=>root.unmount()); }
+  });
+
+  it("disables clearing an empty prize checker or while an official save is running", () => {
+    for (const options of [{manualSimSelected:[]},{manualSimSelected:[12],isSavingManualAsNextDraw:true}]) {
+      const html = renderToStaticMarkup(React.createElement(GeneratedCandidatesPanel,buildProps(options)));
+      const view = new DOMParser().parseFromString(html,"text/html");
+      expect(view.querySelector<HTMLButtonElement>('[aria-label="Clear Manual Prize Check numbers"]')?.disabled).toBe(true);
     }
   });
 

@@ -241,6 +241,8 @@ export function useGenerateWorker() {
                 seededRandom(randomSeed),
                 args.terminalShapeQuotaOptions,
                 args.terminalRunRuleOptions,
+                undefined,
+                args.selectedTerminalRule,
             );
             latestPartialRef.current = null;
             onResult(result);

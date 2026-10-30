@@ -3,6 +3,7 @@ import React from "react";
 import type { Draw } from "../types";
 import {
   analyzeDgaAutoSuppLearningAudit,
+  buildDgaAutoSuppCurrentComparison,
   DGA_AUTO_SUPP_AUDIT_VERSION,
   DGA_AUTO_SUPP_RANDOM_ANY_HIT_RATE,
   DGA_AUTO_SUPP_RANDOM_EXACT_RATE,
@@ -19,18 +20,23 @@ import {
   PREDICTION_JOURNAL_UPDATED_EVENT,
 } from "../lib/predictionJournal";
 import InlineCollapsibleCard from "./shared/InlineCollapsibleCard";
+import { DgaAutoSuppForwardAudit } from "./DgaAutoSuppForwardAudit";
+import { TemperedSuppReview } from "./TemperedSuppReview";
+import { rankTemperedSuppPairs } from "../lib/temperedSuppPairs";
+import { HigButton } from "./shared/HigControls";
 
 interface Props {
   history: Draw[];
-  activeHistoryCount: number;
+  activeHistory: Draw[];
   selectedNumbers: number[];
+  onReviewFullFieldAudit?: () => void;
 }
 
 const GATE_LABELS: Record<DgaAutoSuppGateStatus, string> = {
   insufficient: "Learning",
   "retain-champion": "Retain current method",
   "watch-challenger": "Watch challenger",
-  "promote-challenger": "Challenger clears gate",
+  "promote-challenger": "Historical screen cleared",
 };
 
 const MODEL_SHORT_LABELS: Record<DgaAutoSuppAuditModel, string> = {
@@ -42,13 +48,14 @@ const MODEL_SHORT_LABELS: Record<DgaAutoSuppAuditModel, string> = {
 const CURRENT_GATE_LABELS: Record<DgaAutoSuppCurrentGateStatus, string> = {
   insufficient: "Learning",
   "no-validated-lift": "No validated lift",
-  "validated-lift": "Validated lift",
+  "validated-lift": "Historical screen cleared",
 };
 
 const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
   history,
-  activeHistoryCount,
+  activeHistory,
   selectedNumbers,
+  onReviewFullFieldAudit,
 }) => {
   const [journalRevision, setJournalRevision] = React.useState(0);
   const [expanded, setExpanded] = React.useState(false);
@@ -64,10 +71,14 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
     };
   }, []);
 
+  const activeHistoryCount = activeHistory.length;
   const result = React.useMemo(() => expanded ? analyzeDgaAutoSuppLearningAudit(history, {
     activeWindowSize: activeHistoryCount,
-    selectedNumbers,
-  }) : null, [activeHistoryCount, expanded, history, selectedNumbers]);
+  }) : null, [activeHistoryCount, expanded, history]);
+  const comparison = React.useMemo(()=>expanded ? buildDgaAutoSuppCurrentComparison(history,activeHistory,selectedNumbers) : null,
+    [expanded,history,activeHistory,selectedNumbers]);
+  const currentTempered = React.useMemo(() => comparison?.scopeValid
+    ? rankTemperedSuppPairs(comparison.selectedNumbers,comparison.activeHistory,comparison.fullHistory) : null, [comparison]);
 
   const journalEntries = React.useMemo(() => (
     !expanded || typeof window === "undefined" ? [] : loadPredictionJournalEntries()
@@ -76,13 +87,15 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
     () => expanded ? analyzeDgaAutoSuppJournal(journalEntries, history) : null,
     [expanded, history, journalEntries],
   );
-  if (!result || !journalAudit) {
+  if (!result || !journalAudit || !comparison) {
     return (
       <InlineCollapsibleCard
         id="dga-auto-supp-learning-audit"
         title="Auto Supp Learning & Self-Audit"
         subtitle="Known-eight role replay; observe-only"
-        collapsedSummary={`${DGA_AUTO_SUPP_AUDIT_VERSION} · Open Review to run this history-only audit. Closed audits do not delay draw-history refreshes.`}
+        collapsedSummary={<>{DGA_AUTO_SUPP_AUDIT_VERSION} · Open Review to run this history-only audit. Closed audits do not delay draw-history refreshes.
+          {onReviewFullFieldAudit && <span style={{ display: "block", marginTop: 6 }}>For the separate full-45 recurrence and exclusion-cost test:{" "}<HigButton size="compact" onClick={onReviewFullFieldAudit}>Review full-field supp audit</HigButton></span>}
+        </>}
         expanded={expanded}
         onExpandedChange={setExpanded}
         collapsedLabel="Review"
@@ -112,10 +125,16 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
           For each historical draw, Windfall reveals the eight drawn numbers but conceals which two were supplementary. Every method then chooses two using earlier draws only. This does not test whether the app could have found those eight numbers beforehand, and it does not change DGA Auto supps or candidate generation.
         </div>
 
+        {onReviewFullFieldAudit && <p style={finePrintStyle}>For choosing two numbers from all 45 before a draw, use the separate full-field recurrence and exclusion-cost audit in Signals.{" "}
+          <HigButton size="compact" onClick={onReviewFullFieldAudit}>Review full-field supp audit</HigButton>
+        </p>}
+
         <div style={scopeStyle}>
           <span>{result.validHistoryDraws} valid scheduled real draws</span>
-          <span>Champion lookback {result.activeWindowSize} draw{result.activeWindowSize === 1 ? "" : "s"} · mirrors current WFMQYH length</span>
+          <span>Historical replay lookback {result.activeWindowSize} draws · newest-N replay, not the live custom date range</span>
           <span>Warm-up {result.minHistory} draws</span>
+          <span>{result.skippedTargets} targets skipped for unavailable method evidence</span>
+          <span>Source includes all valid real draws, including the opening partial month</span>
           {result.excludedHistoryRows > 0 ? <span>{result.excludedHistoryRows} simulated, invalid, duplicate, conflicting, or off-schedule row{result.excludedHistoryRows === 1 ? "" : "s"} excluded</span> : null}
         </div>
 
@@ -123,7 +142,7 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
           <Metric label="Scored draws" value={String(result.records.length)} detail="strict walk-forward targets" />
           <Metric label="Random mean" value={formatDecimal(DGA_AUTO_SUPP_RANDOM_MEAN_HITS)} detail="supp hits from two of known eight" />
           <Metric label="Random exact pair" value={formatPercent(DGA_AUTO_SUPP_RANDOM_EXACT_RATE)} detail="1 of 28 possible pairs" />
-          <Metric label="Historical policy" value={formatDecimal(result.policyAverageHits)} detail="method selected before each draw" />
+          <Metric label="Historical policy" value={formatDecimal(result.records.length ? result.policyAverageHits : null)} detail="method selected before each draw" />
           <Metric label="Live-method verdict" value={CURRENT_GATE_LABELS[result.currentMethodGate.status]} detail="against exact random references" compact />
           <Metric label="Audit policy" value={selectedModelLabel} detail="observe-only; no app change" compact />
           <Metric label="Journal sample" value={String(journalAudit.scoredEntries)} detail={`${journalAudit.pendingEntries} awaiting a real target`} />
@@ -132,28 +151,37 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
         <section aria-labelledby="auto-supp-current-comparison-title" style={sectionStyle}>
           <div id="auto-supp-current-comparison-title" style={sectionHeaderStyle}>
             <span>Current selected-eight comparison</span>
-            <span style={sectionHeaderMetaStyle}>{result.selectedNumbers.length}/8 selected</span>
+            <span style={sectionHeaderMetaStyle}>{comparison.selectedNumbers.length}/8 selected</span>
           </div>
-          {result.currentPairs.length ? (
+          <p style={finePrintStyle}>Live comparison uses the actual {comparison.activeDates.length} WFMQYH rows: {comparison.activeDates[0] ?? "empty"}{comparison.activeDates.length ? ` to ${comparison.activeDates[comparison.activeDates.length-1]}` : ""}; active fingerprint {comparison.activeFingerprint}. The historical replay above is a separate newest-N experiment.</p>
+          {!comparison.scopeValid ? <p role="alert">The source contains invalid, conflicting, unmatched or non-chronological rows. Current pairs and freezing are withheld; no replacement scope or order was substituted.</p> : null}
+          {comparison.pairs.length ? (
             <div style={pairGridStyle}>
-              {result.currentPairs.map((row) => (
+              {comparison.pairs.map((row) => (
                 <div key={row.model} style={pairCardStyle(row.model === result.selectedModel)}>
                   <div style={metricLabelStyle}>{row.label}</div>
                   <div style={pairValueStyle}>{row.pair.join(" · ")}</div>
                   <div style={finePrintStyle}>
                     {row.model === "champion"
-                      ? "This is the pair currently displayed by DGA Auto supps."
+                      ? "Current method using the exact WFMQYH source, not a reconstructed draw count."
                       : row.model === result.selectedModel
                         ? "Clears the observe-only historical gate; DGA remains unchanged."
                         : "Challenger pair for comparison only."}
                   </div>
                 </div>
               ))}
+              {currentTempered?.pair ? <div style={pairCardStyle(false)}>
+                <div style={metricLabelStyle}>Tempered recency · TSR-1</div>
+                <div style={pairValueStyle}>{currentTempered.pair.join(" · ")}</div>
+                <div style={finePrintStyle}>Separate audit-only challenger. Not eligible for the original historical policy and never applied to DGA.</div>
+              </div> : null}
             </div>
           ) : (
-            <div style={emptyStyle}>Select exactly eight available numbers in either DGA simulation strip to compare the current method with both challengers.</div>
+            <div style={emptyStyle}>Select exactly eight available numbers in either DGA simulation strip to compare the current method with the three challengers.</div>
           )}
         </section>
+
+        <DgaAutoSuppForwardAudit history={history} activeHistory={activeHistory} comparison={comparison} />
 
         <section aria-labelledby="auto-supp-history-title" style={sectionStyle}>
           <div id="auto-supp-history-title" style={sectionHeaderStyle}>Historical known-eight replay</div>
@@ -184,7 +212,7 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
                           : null}
                     </td>
                     <td style={tdStyle}>{summary.trials}</td>
-                    <td style={tdStyle}>{formatDecimal(summary.meanHits)}</td>
+                    <td style={tdStyle}>{formatDecimal(summary.trials ? summary.meanHits : null)}</td>
                     <td style={tdStyle}>{summary.zeroHits}</td>
                     <td style={tdStyle}>{summary.oneHit}</td>
                     <td style={tdStyle}>{summary.twoHits}</td>
@@ -220,16 +248,18 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
               <span>{CURRENT_GATE_LABELS[result.currentMethodGate.status]}</span>
             </div>
             <div style={gateDeltaStyle}>{formatSigned(result.currentMethodGate.averageDifferenceFromRandom)} hits/draw</div>
-            <div style={finePrintStyle}>Serial-adjusted approximate 95% interval: {formatCi(result.currentMethodGate.differenceFromRandomCi)}</div>
+            <div style={finePrintStyle}>Repeated-check score bounds vs random: {formatCi(result.currentMethodGate.differenceFromRandomCi)}</div>
             <div style={finePrintStyle}>{result.currentMethodGate.reason}</div>
           </div>
           <div style={gateGridStyle}>
             {result.gates.map((gate) => <GateCard key={gate.model} gate={gate} />)}
           </div>
           <div style={finePrintStyle}>
-            Promotion requires at least 60 paired draws, a serial-adjusted approximate 95% interval wholly above zero, average hits above random, and exact-pair performance no worse than both the current method and random. The audit decision is reversible as subsequent real draws arrive; it does not replace the live Auto supp method.
+            Historical screening requires 60 paired targets across six months, lower score-difference bounds above zero against both current and random, and no observed exact-pair sacrifice. Bounded-score Hoeffding/Azuma bounds allocate a total 5% error budget across five fixed comparisons and all repeated looks (alpha at look n = 0.05 / [5 × n × (n+1)]). These conservative bounds concern average conditional score differences, not winning probabilities. They cover one fixed protocol and scope, not searching many WFMQYH windows. Historical screens remain exploratory; they do not replace the live Auto supp method.
           </div>
         </section>
+
+        <TemperedSuppReview history={history} legacy={result} comparison={comparison} />
 
         <section aria-labelledby="auto-supp-journal-title" style={sectionStyle}>
           <div id="auto-supp-journal-title" style={sectionHeaderStyle}>
@@ -243,7 +273,12 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
                 <Metric label="0 hit" value={String(journalAudit.zeroHits)} detail="miss" />
                 <Metric label="1 hit" value={String(journalAudit.oneHit)} detail="partial" />
                 <Metric label="2 hit" value={String(journalAudit.twoHits)} detail="exact pair" />
+                <Metric label="No role opportunity" value={String(journalAudit.noOpportunityEntries)} detail="neither actual supp was in the saved eight" />
+                <Metric label="One / both available" value={`${journalAudit.oneAvailableEntries} / ${journalAudit.bothAvailableEntries}`} detail="saved-eight role opportunities" />
+                <Metric label="Reviewed pre-close" value={String(journalAudit.reviewedPreCloseEntries)} detail="timing flag only; voluntary sample" />
+                <Metric label="Uniform role reference" value={formatDecimal(journalAudit.expectedRandomHits)} detail="available actual supps ÷ 4; not always 0.50" />
               </div>
+              <p style={finePrintStyle}>A zero hit is not automatically an assignment failure. With no true supps among the saved eight, no pair could have hit. One available gives a 0.25 uniform mean; two gives 0.50. Journal rows remain descriptive, never train the model, and do not receive a formal advantage verdict. {journalAudit.invalidEntries} malformed captures excluded.</p>
               <div style={journalScrollStyle}>
                 <table style={{ ...tableStyle, minWidth: 620 }}>
                   <thead>
@@ -252,6 +287,8 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
                       <th style={thLeftStyle}>Suggested supps</th>
                       <th style={thLeftStyle}>Actual supps</th>
                       <th style={thStyle}>Hits</th>
+                      <th style={thLeftStyle}>Role opportunity</th>
+                      <th style={thLeftStyle}>Timing</th>
                       <th style={thLeftStyle}>Entry state</th>
                     </tr>
                   </thead>
@@ -262,6 +299,8 @@ const DgaAutoSuppLearningAuditPanel: React.FC<Props> = ({
                         <td style={tdLeftStyle}>{formatNumbers(row.predictedSupp)}</td>
                         <td style={tdLeftStyle}>{formatNumbers(row.actualSupp)}</td>
                         <td style={tdStyle}>{row.hits}/2</td>
+                        <td style={tdLeftStyle}>{row.availableSupps === 0 ? "No true supps in eight" : `${row.availableSupps}/2 true supps available`}; uniform mean {formatDecimal(row.expectedRandomHits)}</td>
+                        <td style={tdLeftStyle}>{row.timingEligible ? "Reviewed pre-close · descriptive" : "Descriptive only"}<details><summary>Timing detail</summary>{row.timingReason}</details></td>
                         <td style={tdLeftStyle}>{row.archived ? "Archived" : "Active"}</td>
                       </tr>
                     ))}
@@ -324,7 +363,8 @@ const GateCard: React.FC<{ gate: DgaAutoSuppChallengerGate }> = ({ gate }) => (
       <span>{GATE_LABELS[gate.status]}</span>
     </div>
     <div style={gateDeltaStyle}>{formatSigned(gate.averagePairedDifference)} hits/draw</div>
-    <div style={finePrintStyle}>Paired 95% interval: {formatCi(gate.pairedDifferenceCi)}</div>
+    <div style={finePrintStyle}>Repeated-check bounds vs current: {formatCi(gate.pairedDifferenceCi)}</div>
+    <div style={finePrintStyle}>Bounds vs random: {formatCi(gate.differenceFromRandomCi)}; mean difference {formatSigned(gate.averageDifferenceFromRandom)}</div>
     <div style={finePrintStyle}>{gate.reason}</div>
   </div>
 );
@@ -346,7 +386,7 @@ const LedgerRow: React.FC<{ record: DgaAutoSuppAuditRecord }> = ({ record }) => 
 );
 
 const formatNumbers = (numbers: readonly number[]): string => numbers.length ? numbers.join(", ") : "none";
-const formatDecimal = (value: number): string => value.toFixed(2);
+const formatDecimal = (value: number|null): string => value === null ? "Unavailable" : value.toFixed(2);
 const formatPercent = (value: number): string => `${(value * 100).toFixed(1)}%`;
 const formatSigned = (value: number): string => `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
 const formatCi = (ci: [number, number] | null): string => ci

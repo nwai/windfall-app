@@ -1,0 +1,30 @@
+#supplementary-role-audit { scroll-margin-top: 76px; }
+.supp-role-audit { color: var(--wf-text); font-size: 12px; line-height: 1.5; }
+.supp-role-audit p { margin: 6px 0 10px; }
+.supp-role-audit > section { border-top: 1px solid var(--wf-rule); margin-top: 14px; padding-top: 10px; }
+.supp-role-audit h4 { font-size: 14px; margin: 0 0 6px; }
+.supp-role-boundary { border-left: 3px solid var(--wf-primary); padding-left: 10px; }
+.supp-role-scope { color: var(--wf-muted); }
+.supp-role-audit select { min-height: 32px; max-width: 100%; }
+.supp-role-audit .supp-role-scroll { max-height: 380px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.supp-role-scroll table { width: 100%; min-width: 780px; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.supp-role-scroll th, .supp-role-scroll td { padding: 7px 9px; text-align: right; border-bottom: 1px solid var(--wf-soft-rule); white-space: nowrap; }
+.supp-role-scroll th:first-child, .supp-role-scroll th[scope="row"], .supp-role-scroll .supp-role-verdict { text-align: left; }
+.supp-role-scroll th[scope="row"] { font-weight: 600; }
+.supp-role-scroll th[scope="col"] { background: var(--wf-table-header-surface); }
+.supp-role-scroll small { display: block; color: var(--wf-muted); font-size: 11px; font-weight: 400; }
+.supp-role-reference { background: #f5f7fa; }
+.supp-role-numbers { font-weight: 750; }
+.supp-role-numbers--probe { color: #1757a6; }
+.supp-role-numbers--supp { color: var(--wf-valid); }
+.supp-role-numbers--main { color: var(--wf-danger); }
+.supp-role-numbers--absent { color: #626c79; }
+.supp-role-current { padding-left: 20px; }
+.supp-role-current li { padding: 4px 0; }
+.supp-role-method { border-top: 1px solid var(--wf-rule); margin-top: 14px; }
+.supp-role-method summary { min-height: 32px; cursor: pointer; padding: 8px 0; font-weight: 650; }
+@media (max-width: 650px) {
+  #supplementary-role-audit { scroll-margin-top: 112px; }
+  .supp-role-audit select { min-height: 44px; width: 100%; }
+  .supp-role-method summary { min-height: 44px; }
+}

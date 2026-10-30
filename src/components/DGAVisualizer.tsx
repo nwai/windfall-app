@@ -4,6 +4,11 @@ import { isCellInShape } from '../lib/diamondShapes';
 import type { Diamond as DGADiamond } from '../dga';
 import { DiamondShapeSelector } from './controls/DiamondShapeSelector';
 import InlineCollapsibleCard from './shared/InlineCollapsibleCard';
+import { buildDgaFrequencyPreview, buildDgaRowFrequency, dgaFrequencyColor, type DgaRowShadingMode } from '../lib/dgaRowFrequency';
+import { DgaRowShadingControls } from './DgaRowShadingControls';
+import { buildDgaDrawAxis, groupDgaMonthHeaders } from '../lib/dgaDrawAxis';
+import { HigButton } from './shared/HigControls';
+import './DGAVisualizer.css';
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
@@ -64,9 +69,8 @@ export interface DGAVisualizerProps {
   predictions: number[];
   drawLabels: string[];
   numberLabels: string[];
-  numberCounts: number[];
-  minCount: number;
-  maxCount: number;
+  activeDrawIndices?: number[];
+  drawDates?: string[];
   highlights: HighlightShape[];
   setHighlights: React.Dispatch<React.SetStateAction<HighlightShape[]>>;
   controlsPosition?: 'above' | 'below'; // default 'above'
@@ -100,6 +104,8 @@ type ExportPayload = {
     solveMode: SolveMode;
     defaultDiamondFill: string;
     defaultDiamondEdge: string;
+    rowShadingMode?: DgaRowShadingMode;
+    previewSelectedNumbers?: boolean;
   };
   diamonds: Diamond[];
   highlights: (Omit<HighlightShape, 'cellsSet'> & { digital: boolean })[];
@@ -118,15 +124,6 @@ const HATCH_WIDTH = 2;
 const HATCH_GAP = 4;
 const MAX_STICKY_WFMQYH_COLUMNS = 60;
 const NEXT_COLUMN_WIDTH = 36;
-
-function getHeatmapColor(count: number, min: number, max: number) {
-  if (max === min) return '#fff';
-  const t = (count - min) / (max - min);
-  const r = Math.round(255 * t);
-  const g = Math.round(220 * (1 - t) + 50 * t);
-  const b = Math.round(255 * (1 - t));
-  return `rgba(${r},${g},${b},0.20)`;
-}
 
 function buildDigitalCells(
   r1: number,
@@ -217,9 +214,8 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   predictions,
   drawLabels,
   numberLabels,
-  numberCounts,
-  minCount,
-  maxCount,
+  activeDrawIndices,
+  drawDates,
   highlights,
   setHighlights,
   controlsPosition = 'above',
@@ -240,7 +236,6 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   predictions = predictions || [];
   drawLabels = drawLabels || [];
   numberLabels = numberLabels || [];
-  numberCounts = numberCounts || [];
   highlights = highlights || [];
   const atlasOverlaySet = useMemo(
     () => new Set(atlasOverlayNumbers.filter((number) => Number.isInteger(number) && number >= 1 && number <= 45)),
@@ -252,6 +247,33 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   // baseCols = number of labelled historical columns; grid may have one extra
   // synthetic column at index baseCols which becomes the "Next" column.
   const baseCols = drawLabels.length;
+  const drawAxis = useMemo(() => buildDgaDrawAxis(drawLabels, drawDates), [drawLabels, drawDates]);
+  const [rowShadingMode, setRowShadingMode] = useState<DgaRowShadingMode>('wfmqyh');
+  const [previewSelectedNumbers, setPreviewSelectedNumbers] = useState(false);
+  const rowFrequency = useMemo(() => buildDgaRowFrequency(grid, baseCols,
+    activeDrawIndices ?? Array.from({ length: Math.max(0, baseCols - Math.max(0, Math.floor(wfmqyhStart))) }, (_, index) => index + Math.max(0, Math.floor(wfmqyhStart)))),
+    [grid, baseCols, activeDrawIndices, wfmqyhStart]);
+  const shadingCounts = rowShadingMode === 'all-history' ? rowFrequency.allCounts : rowFrequency.activeCounts;
+  const shadingRange = rowShadingMode === 'all-history' ? rowFrequency.allRange : rowFrequency.activeRange;
+  const shadingDraws = rowShadingMode === 'all-history' ? baseCols : rowFrequency.activeColumns.length;
+  const frequencyPreview = useMemo(() => buildDgaFrequencyPreview(shadingCounts, grid, baseCols), [shadingCounts, grid, baseCols]);
+  const previewAvailable = rowShadingMode !== 'off' && shadingDraws > 0 && includeNextCol;
+  const previewActive = previewSelectedNumbers && previewAvailable && frequencyPreview.selectedRows.length > 0;
+  const colourCounts = previewActive ? frequencyPreview.counts : shadingCounts;
+  const colourRange = previewActive ? frequencyPreview.range : shadingRange;
+  const rowBaseColor = (row: number, column?: number): string => {
+    if (rowShadingMode === 'off' || shadingDraws === 0
+      || rowShadingMode === 'wfmqyh' && column !== undefined && column < baseCols && !rowFrequency.activeSet.has(column)) return '#fff';
+    return dgaFrequencyColor(colourCounts[row], ...colourRange);
+  };
+  const rowFrequencyDescription = (row: number, column?: number): string => {
+    const fraction = (count: number | undefined, total: number) => total > 0 && count !== undefined ? `${count}/${total}` : 'unavailable';
+    const outside = column !== undefined && column < baseCols && !rowFrequency.activeSet.has(column);
+    return `Appearance frequency (mains + supps): WFMQYH ${fraction(rowFrequency.activeCounts[row], rowFrequency.activeColumns.length)}; all real history ${fraction(rowFrequency.allCounts[row], baseCols)}.`
+      + ` Row shading: ${rowShadingMode === 'off' ? 'Off' : rowShadingMode === 'all-history' ? 'all-history summary' : outside ? 'neutral outside WFMQYH' : 'WFMQYH summary'}.`
+      + (previewActive ? ` Unsaved what-if colour preview: ${shadingCounts[row]} recorded + ${frequencyPreview.counts[row] - shadingCounts[row]} selected = ${frequencyPreview.counts[row]}/${shadingDraws + 1}; recorded counts unchanged.` : '')
+      + (column === baseCols ? ' Next is not counted in recorded history.' : ' Not temperature at this historical draw.');
+  };
   const effectiveCols = baseCols + (includeNextCol ? 1 : 0);
   const [useDigitalLine, setUseDigitalLine] = useState(true);
   const [useIndependentAngles, setUseIndependentAngles] = useState(true);
@@ -798,6 +820,8 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
         solveMode,
         defaultDiamondFill: diamondFillDefault,
         defaultDiamondEdge: diamondEdgeDefault,
+        rowShadingMode,
+        previewSelectedNumbers,
       },
       diamonds: customDiamonds,
       highlights: highlights.map(h => ({
@@ -925,6 +949,8 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
         if (s.solveMode === 'targets-only' || s.solveMode === 'center-and-targets') setSolveMode(s.solveMode);
         if (typeof s.defaultDiamondFill === 'string') setDiamondFillDefault(s.defaultDiamondFill);
         if (typeof s.defaultDiamondEdge === 'string') setDiamondEdgeDefault(s.defaultDiamondEdge);
+        if (s.rowShadingMode === 'wfmqyh' || s.rowShadingMode === 'all-history' || s.rowShadingMode === 'off') setRowShadingMode(s.rowShadingMode);
+        if (typeof s.previewSelectedNumbers === 'boolean') setPreviewSelectedNumbers(s.previewSelectedNumbers);
       }
 
       setImportMessage('Import successful.');
@@ -933,7 +959,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
     }
   }
 
-  const gridKey = grid.map(r => r.join(',')).join('|');
+  const gridKey = grid.map(r => r.slice(0, baseCols).join(',')).join('|');
   const highlightsKey = highlights
     .map(
       h =>
@@ -950,18 +976,18 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
         }`
     )
     .join('|');
-  const tableKey = `${gridKey}::${highlightsKey}::${diamondsKey}::next=${includeNextCol}::wfmqyh=${wfmqyhStart}`;
+  const activeColumnsKey = rowFrequency.activeColumns.join(',');
+  const tableKey = `${gridKey}::${highlightsKey}::${diamondsKey}::next=${includeNextCol}::wfmqyh=${activeColumnsKey}`;
 
   /**
    * Returns the CSS opacity for a given column index, combining:
-   *  - WFMQYH dimming: columns before wfmqyhStart are contextual history → 0.35
+   *  - WFMQYH dimming: historical columns outside the actual active set → 0.35
    *  - Focus dimming: when a column is focused, all other columns → 0.3
    * Focus takes precedence so the focused column is always clear.
    */
   const getColOpacity = (cIdx: number): number => {
-    const isFocusDimmed = focusedCol !== null && focusedCol !== cIdx;
-    const isHistoryDimmed = wfmqyhStart > 0 && cIdx < wfmqyhStart;
-    if (isFocusDimmed) return 0.3;
+    if (focusedCol !== null) return focusedCol === cIdx ? 1 : 0.3;
+    const isHistoryDimmed = cIdx < baseCols && !rowFrequency.activeSet.has(cIdx);
     if (isHistoryDimmed) return 0.35;
     return 1;
   };
@@ -974,28 +1000,29 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
   const mergeBoxShadows = (...shadows: Array<string | undefined>) => shadows.filter(Boolean).join(', ');
   const scrollShellRef = useRef<HTMLDivElement | null>(null);
   const lastAutoScrollSignatureRef = useRef<string>('');
-  const clampedWfmqyhStart = Math.max(0, Math.min(wfmqyhStart, baseCols));
-  const activeWfmqyhColumnCount = Math.max(0, baseCols - clampedWfmqyhStart);
+  const clampedWfmqyhStart = rowFrequency.activeColumns[0] ?? 0;
+  const activeWfmqyhColumnCount = rowFrequency.activeColumns.length;
   const stickyWfmqyhLensEnabled =
-    clampedWfmqyhStart > 0 &&
+    activeWfmqyhColumnCount < baseCols &&
     activeWfmqyhColumnCount > 0 &&
     activeWfmqyhColumnCount <= MAX_STICKY_WFMQYH_COLUMNS;
   const isStickyWfmqyhColumn = (cIdx: number): boolean =>
-    stickyWfmqyhLensEnabled && cIdx >= clampedWfmqyhStart && cIdx < baseCols;
+    stickyWfmqyhLensEnabled && rowFrequency.activeSet.has(cIdx);
   const stickyRightForWfmqyhColumn = (cIdx: number): number => {
-    const columnsToRight = Math.max(0, baseCols - 1 - cIdx);
+    const columnsToRight = Math.max(0, activeWfmqyhColumnCount - 1 - rowFrequency.activeColumns.indexOf(cIdx));
     return (includeNextCol ? NEXT_COLUMN_WIDTH : 0) + columnsToRight * tableCellSize;
   };
+  const monthHeaders = useMemo(() => groupDgaMonthHeaders(drawAxis, stickyWfmqyhLensEnabled ? rowFrequency.activeSet : new Set<number>()), [drawAxis, rowFrequency.activeSet, stickyWfmqyhLensEnabled]);
 
   useEffect(() => {
     if (!stickyWfmqyhLensEnabled) return;
     const scrollShell = scrollShellRef.current;
     if (!scrollShell) return;
-    const signature = `${baseCols}:${clampedWfmqyhStart}:${tableCellSize}:${includeNextCol ? 1 : 0}`;
+    const signature = `${baseCols}:${activeColumnsKey}:${tableCellSize}:${includeNextCol ? 1 : 0}`;
     if (lastAutoScrollSignatureRef.current === signature) return;
     lastAutoScrollSignatureRef.current = signature;
     scrollShell.scrollLeft = Math.max(0, clampedWfmqyhStart * tableCellSize - railCellWidth);
-  }, [baseCols, clampedWfmqyhStart, includeNextCol, railCellWidth, stickyWfmqyhLensEnabled, tableCellSize]);
+  }, [baseCols, activeColumnsKey, clampedWfmqyhStart, includeNextCol, railCellWidth, stickyWfmqyhLensEnabled, tableCellSize]);
 
   /* ------------------------------- Rendering ------------------------------ */
 
@@ -1660,10 +1687,13 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
 
   const renderGrid = () => (
     <div ref={scrollShellRef} style={{ overflowX: 'auto', border: 0, boxShadow: gridLineShadow('#ccc'), background: '#fff' }}>
-      <table className="windfall-table--custom-layout" key={tableKey} style={{ borderCollapse: 'collapse', fontSize: 13 }}>
+      <table className="windfall-table--custom-layout" key={tableKey} style={{ borderCollapse: 'collapse', fontSize: 13, tableLayout: 'fixed', width: railCellWidth + baseCols * tableCellSize + (includeNextCol ? NEXT_COLUMN_WIDTH : 0) }}>
+        <colgroup><col style={{ width: railCellWidth }} />{drawLabels.map((_, index) => <col key={index} style={{ width: tableCellSize }} />)}{includeNextCol ? <col style={{ width: NEXT_COLUMN_WIDTH }} /> : null}</colgroup>
         <thead>
-          <tr>
+          <tr className="windfall-dga-month-headers">
             <th
+              rowSpan={2}
+              aria-label="Number"
               style={{
                 position: 'sticky',
                 left: 0,
@@ -1671,17 +1701,28 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 background: '#f9f9f9',
                 minWidth: railCellWidth,
                 width: railCellWidth,
-                height: tableCellSize,
-                lineHeight: tableCellLineHeight,
+                height: 'var(--wf-dga-header-height)',
                 padding: 0,
                 boxSizing: 'border-box',
                 border: 0,
                 boxShadow: gridLineShadow(),
               }}
             ></th>
-            {drawLabels.map((label, cIdx) => (
+            {monthHeaders.map(group => <th key={group.start} colSpan={group.count} scope="colgroup" title={group.monthKey ?? 'Month unavailable'}
+              style={{ height: 'var(--wf-dga-month-header-height)', lineHeight: 'var(--wf-dga-month-header-height)', padding: 0, border: 0, boxSizing: 'border-box',
+                position: group.sticky ? 'sticky' : undefined, right: group.sticky ? stickyRightForWfmqyhColumn(group.start + group.count - 1) : undefined,
+                zIndex: group.sticky ? 6 : undefined, background: group.sticky ? '#f9f9f9' : '#f5f5f5',
+                color: '#334155', boxShadow: gridLineShadow(group.sticky ? '#bcd7ff' : '#ddd') }}>
+              <span className="windfall-dga-month-header-label" style={{ maxWidth: group.count * tableCellSize,
+                opacity: focusedCol !== null ? focusedCol >= group.start && focusedCol < group.start + group.count ? 1 : 0.3 : getColOpacity(group.start) }}>{group.monthKey ?? 'Month unavailable'}</span>
+            </th>)}
+            {includeNextCol ? <th aria-hidden="true" style={{ height: 'var(--wf-dga-month-header-height)', padding: 0, border: 0, position: stickyWfmqyhLensEnabled ? 'sticky' : undefined, right: stickyWfmqyhLensEnabled ? 0 : undefined, zIndex: stickyWfmqyhLensEnabled ? 7 : undefined, background: '#f0f7ff', boxShadow: gridLineShadow('#dbeaff') }} /> : null}
+          </tr>
+          <tr className="windfall-dga-position-headers">
+            {drawAxis.map((column, cIdx) => (
               <th
                 key={cIdx}
+                scope="col"
                 style={(() => {
                   const isSticky = isStickyWfmqyhColumn(cIdx);
                   return {
@@ -1690,13 +1731,11 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                     zIndex: isSticky ? 6 : undefined,
                     minWidth: tableCellSize,
                     width: tableCellSize,
-                    height: tableCellSize,
-                    lineHeight: tableCellLineHeight,
+                    height: 'var(--wf-dga-position-header-height)',
                     textAlign: 'center',
                     background: isSticky
-                      ? 'rgba(249,249,249,0.82)'
-                      : wfmqyhStart > 0 && cIdx < wfmqyhStart ? '#f5f5f5' : '#f9f9f9',
-                    opacity: getColOpacity(cIdx),
+                      ? '#f9f9f9'
+                      : !rowFrequency.activeSet.has(cIdx) ? '#f5f5f5' : '#f9f9f9',
                     cursor: 'pointer',
                     padding: 0,
                     boxSizing: 'border-box',
@@ -1704,9 +1743,9 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                     boxShadow: gridLineShadow(isSticky ? '#bcd7ff' : '#eee'),
                   } satisfies React.CSSProperties;
                 })()}
-                onClick={() => onColumnClick?.(cIdx)}
               >
-                {label}
+                <HigButton size="compact" variant="quiet" className="windfall-dga-position-button" style={{ opacity: getColOpacity(cIdx) }} aria-label={`Isolate ${column.description}`} title={column.description}
+                  aria-pressed={focusedCol === cIdx} onClick={() => onColumnClick?.(cIdx)}>{column.position ?? '?'}</HigButton>
               </th>
             ))}
             {includeNextCol && (
@@ -1717,21 +1756,18 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                   zIndex: stickyWfmqyhLensEnabled ? 7 : undefined,
                   width: NEXT_COLUMN_WIDTH,
                   minWidth: NEXT_COLUMN_WIDTH,
-                  height: tableCellSize,
-                  lineHeight: tableCellLineHeight,
+                  height: 'var(--wf-dga-position-header-height)',
                   textAlign: 'center',
-                  background: stickyWfmqyhLensEnabled ? 'rgba(240,247,255,0.86)' : '#f0f7ff',
-                  opacity: getColOpacity(drawLabels.length),
+                  background: '#f0f7ff',
                   cursor: 'pointer',
                   padding: 0,
                   boxSizing: 'border-box',
                   border: 0,
                   boxShadow: gridLineShadow('#dbeaff'),
                 }}
-                title="Next draw (synthetic column)"
-                onClick={() => onColumnClick?.(drawLabels.length)}
               >
-                Next
+                <HigButton size="compact" variant="quiet" className="windfall-dga-position-button" style={{ opacity: getColOpacity(baseCols) }} aria-label="Isolate Next draw column" title="Next draw (unsaved planning column)"
+                  aria-pressed={focusedCol === baseCols} onClick={() => onColumnClick?.(baseCols)}>Next</HigButton>
               </th>
             )}
           </tr>
@@ -1746,7 +1782,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
         <td
           style={{
             textAlign: 'right',
-            background: getHeatmapColor(numberCounts[rIdx], minCount, maxCount),
+            backgroundColor: rowBaseColor(rIdx),
             border: 0,
             fontWeight: 700,
             height: tableCellSize,
@@ -1763,7 +1799,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               isFocusedRow ? 'inset 0 0 0 9999px rgba(255,235,59,0.08)' : undefined,
             ),
           }}
-          title={isFocusedRow ? 'Focused number' : undefined}
+          title={`${isFocusedRow ? 'Focused number. ' : ''}${rowFrequencyDescription(rIdx)}`}
         >
           {numberLabels[rIdx]}
         </td>
@@ -1787,7 +1823,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
             }
           }
 
-          const baseHeat = getHeatmapColor(numberCounts[rIdx], minCount, maxCount);
+          const baseHeat = rowBaseColor(rIdx, cIdx);
           let background = baseHeat;
           let bgImage: string | undefined;
           let borderColor = '#eee';
@@ -1861,7 +1897,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               cellTitle += '\nDiamonds: ' + diamondsHere.join('; ');
             }
           }
-          cellTitle += `\nHot/Cold: ${numberCounts[rIdx]} times`;
+          cellTitle += `\n${rowFrequencyDescription(rIdx, cIdx)}`;
 
           return (
             <td
@@ -1877,7 +1913,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 position: isSticky ? 'sticky' : 'relative',
                 right: isSticky ? stickyRightForWfmqyhColumn(cIdx) : undefined,
                 zIndex: isSticky ? 4 : undefined,
-                background,
+                backgroundColor: background,
                 backgroundImage: bgImage,
                 backgroundSize: '6px 6px',
                 padding: 0,
@@ -1918,7 +1954,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 }
               }
 
-              const baseHeat = getHeatmapColor(numberCounts[rIdx], minCount, maxCount);
+              const baseHeat = rowBaseColor(rIdx, cIdx);
               let borderColor = '#eee';
               const style: React.CSSProperties = {
                 position: stickyWfmqyhLensEnabled ? 'sticky' : 'relative',
@@ -1929,7 +1965,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 lineHeight: tableCellLineHeight,
                 textAlign: 'center',
                 cursor: 'pointer',
-                background: baseHeat,
+                backgroundColor: baseHeat,
                 border: 0,
                 opacity,
                 padding: 0,
@@ -1941,16 +1977,16 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 if (firstHighlight?.renderStyle === 'hatch') {
                   style.backgroundImage = `repeating-linear-gradient(45deg, ${firstHighlight.color} 0 2px, transparent 2px 4px)`;
                 } else {
-                  style.background = firstHighlight?.color || baseHeat;
+                  style.backgroundColor = firstHighlight?.color || baseHeat;
                 }
               } else if (usedDiamond && showDiamonds && !usedDiamond.boundaryOnly) {
-                style.background = usedDiamond.fillColor || DEFAULT_DIAMOND_FILL;
+                style.backgroundColor = usedDiamond.fillColor || DEFAULT_DIAMOND_FILL;
               }
 
               if (!hasHighlight && usedDiamond && showDiamonds && diamondBoundary) {
                 borderColor = usedDiamond.edgeColor || DEFAULT_DIAMOND_EDGE;
                 if (usedDiamond.boundaryOnly) {
-                  style.background = baseHeat;
+                  style.backgroundColor = baseHeat;
                 }
               }
 
@@ -2000,7 +2036,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               if (showAtlasOverlay && atlasOverlaySet.has(rIdx + 1)) {
                 tt += `\nNeighbour Atlas: ${atlasOverlayLabels[rIdx + 1] || 'current cloud target'}; observe-only next-draw overlay`;
               }
-              tt += `\nOpacity: ${opacity}`;
+              tt += `\n${rowFrequencyDescription(rIdx, cIdx)}\nOpacity: ${opacity}`;
               return tt;
             })()}
           >
@@ -2066,9 +2102,20 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
   };
 
   return (
-    <section style={{ width: '100%' }}>
+    <section className="windfall-dga-visualizer" style={{ width: '100%' }}>
       {controlsPosition === 'above' && renderControls()}
       {gridToolbar ? <div style={{ margin: '8px 0' }}>{gridToolbar}</div> : null}
+      <DgaRowShadingControls mode={rowShadingMode} onChange={setRowShadingMode}
+        activeColumns={rowFrequency.activeColumns} drawLabels={drawLabels} drawDates={drawDates} numberLabels={numberLabels}
+        latestDraw={drawAxis[baseCols - 1]}
+        activeCounts={rowFrequency.activeCounts} allCounts={rowFrequency.allCounts} counts={shadingCounts} range={colourRange} scopeDraws={shadingDraws}
+        previewEnabled={previewSelectedNumbers} onPreviewChange={setPreviewSelectedNumbers}
+        preview={frequencyPreview} previewActive={previewActive} previewAvailable={previewAvailable} />
+      <p className="windfall-dga-column-inspection" role="status" aria-label="DGA column inspection">
+        {focusedCol !== null && drawAxis[focusedCol] ? <><strong>Isolated column</strong> · {drawAxis[focusedCol].description}</>
+          : focusedCol === baseCols && includeNextCol ? <><strong>Isolated column</strong> · Next · Unsaved planning column; no recorded draw number or date.</>
+            : <>Column inspection: None selected.</>}
+      </p>
       {renderGridWithSidecar()}
       {controlsPosition === 'below' && renderControls()}
     </section>

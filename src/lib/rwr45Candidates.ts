@@ -1,4 +1,8 @@
 import type { CandidateSet } from "../types";
+import { generateRwR45OddEven } from "./rwr45OddEven";
+import type { OddEvenRatioOption } from "./oddEvenRatios";
+import { selectedTerminalRuleSummary, type SelectedTerminalRule } from "./selectedTerminalRule";
+import { applyRwR45SelectedTerminal } from "./rwr45SelectedTerminal";
 import type {
   MonthlyBucketKey,
   MonthlyBucketSets,
@@ -14,12 +18,17 @@ export interface RwR45GenerationResult {
   candidates: CandidateSet[];
   supplementaryPool: number[];
   traceLines: string[];
+  oddEvenQuotas?: Record<string, number>;
+  error?: string;
 }
 
 export interface RwR45GenerationOptions {
   forcedNumbers?: readonly number[];
   excludedNumbers?: readonly number[];
   debug?: boolean;
+  oddEvenRatios?: readonly string[];
+  oddEvenRatioOptions?: readonly OddEvenRatioOption[];
+  selectedTerminalRule?: SelectedTerminalRule;
   monthlyAcceptanceNeeds?: {
     constraints: MonthlyFrequencyConstraints;
     buckets: MonthlyBucketSets;
@@ -498,6 +507,72 @@ export function generateRwR45Candidates(
         ],
       };
     }
+  }
+
+  if (options.selectedTerminalRule) {
+    const base = generateRwR45Candidates(rng, { ...options, selectedTerminalRule: undefined });
+    if (base.candidates.length !== 7) return base;
+    const result = applyRwR45SelectedTerminal(base.candidates, {
+      rule: options.selectedTerminalRule, available: eligibleNumbers, forced: forcedNumbers,
+      ratios: options.oddEvenRatios, ratioOptions: options.oddEvenRatioOptions, monthly: monthlyAcceptanceNeeds,
+    }, rng);
+    if (result.error) return {
+      candidates: [], supplementaryPool: [], error: result.error, oddEvenQuotas: base.oddEvenQuotas,
+      traceLines: [`[TRACE] PNUaRW45 selected terminal rules blocked: ${result.error}.`],
+    };
+    const mainCount = new Set(result.candidates.flatMap((row) => row.main)).size;
+    const supplementaryPool = ascendingNumbers([...new Set(result.candidates.flatMap((row) => row.supp))]);
+    const traceLines = [
+      "[TRACE] RwR45 / PNUaRW45 active: Count ignored; constructed 7 candidates.",
+      `[TRACE] PNUaRW45 selected terminal rules honored: ${selectedTerminalRuleSummary(options.selectedTerminalRule)}.`,
+      `[TRACE] PNUaRW45 active hard numbers: forced ${formatNumbers(forcedNumbers)}; excluded ${formatNumbers(excludedNumbers)}.`,
+      `[TRACE] PNUaRW45 odd/even targets: ${base.oddEvenQuotas ? Object.entries(base.oddEvenQuotas).map(([ratio, count]) => `${ratio}=${count}`).join(" · ") : "none; no odd/even quota"}.`,
+      `[TRACE] PNUaRW45 selected-terminal construction: ${result.rebuiltRows} rows rebuilt from feasible digit-count vectors, with integer monthly allocation; vectors chosen randomly, lower-use numbers/main roles preferred, random ties. Not uniform sampling or predictive evidence.`,
+      `[TRACE] PNUaRW45 actual final coverage: ${mainCount} distinct mains across 42 placements; actual supplementary union ${formatNumbers(supplementaryPool)}. Template repairs can reduce global no-replacement coverage; within-row uniqueness and active ratios, forced numbers, exclusions and monthly minimums remain mandatory.`,
+    ];
+    if (monthlyAcceptanceNeeds && hasMonthlyConstraints(monthlyAcceptanceNeeds.constraints)) traceLines.push(
+      `[TRACE] PNUaRW45 monthly Acceptance Needs honored: ${formatMonthlyConstraints(monthlyAcceptanceNeeds.constraints)} across all 8 numbers.`,
+      ...buildMonthlyQuotaPressureTraceLines(eligibleNumbers, monthlyAcceptanceNeeds));
+    traceLines.push(...buildGeneratedPoolConcentrationTraceLines(result.candidates, monthlyAcceptanceNeeds?.buckets));
+    if (options.debug) traceLines.push(...buildDebugRowTraceLines(result.candidates, monthlyAcceptanceNeeds));
+    return { candidates: result.candidates, supplementaryPool, traceLines, oddEvenQuotas: base.oddEvenQuotas };
+  }
+
+  if (options.oddEvenRatios?.some((ratio) => ratio.trim())) {
+    const result = generateRwR45OddEven({
+      ratios: options.oddEvenRatios,
+      ratioOptions: options.oddEvenRatioOptions,
+      eligibleNumbers,
+      forcedNumbers,
+      monthly: monthlyAcceptanceNeeds,
+    }, rng);
+    if (result.error) return {
+      candidates: [], supplementaryPool: [], oddEvenQuotas: result.quotas, error: result.error,
+      traceLines: ["[TRACE] RwR45 / PNUaRW45 active: Count ignored; no candidates generated.", `[TRACE] ${result.error}`],
+    };
+    const candidates = result.candidates;
+    const allMains = new Set(candidates.flatMap((row) => row.main));
+    const supplementaryPool = ascendingNumbers([...new Set(candidates.flatMap((row) => row.supp))]);
+    const quotaText = Object.entries(result.quotas).map(([ratio, count]) => `${ratio}=${count}`).join(" · ");
+    const traceLines = [
+      "[TRACE] RwR45 / PNUaRW45 active: Count ignored; generated exactly 7 candidates.",
+      `[TRACE] PNUaRW45 odd/even quotas honored across all 8 numbers: ${quotaText}; selected WFMQYH shares rounded to 7 rows by largest remainder. Zero-row allocations are possible.`,
+      `[TRACE] PNUaRW45 forced-aware constraints: forced=${forcedNumbers.length} ${formatNumbers(forcedNumbers)}; exclusions=${excludedNumbers.length} ${formatNumbers(excludedNumbers)}.`,
+      `[TRACE] PNUaRW45 actual coverage: ${allMains.size} distinct mains across 42 main placements; actual supplementary union ${formatNumbers(supplementaryPool)}.`,
+    ];
+    if (forcedRemovedByExclusion.length) traceLines.push(`[TRACE] PNUaRW45 exclusions overrode forced inclusions: removed ${formatNumbers(forcedRemovedByExclusion)}.`);
+    if (forcedOverflow.length) traceLines.push(`[TRACE] PNUaRW45 ignored forced inclusions beyond the 8-number candidate capacity: ${formatNumbers(forcedOverflow)}.`);
+    if (result.rebuiltRows) traceLines.push(
+      `[TRACE] PNUaRW45 row-safe fallback/adjustment: ${result.rebuiltRows} rows used joint parity/bucket construction; ${result.partitioned ? "monthly minimums required rebuilding initial partition rows" : "selected ratios or hard number rules prevent a global no-replacement main partition with a shared leftover supplementary pool"}. Feasible bucket/parity counts are randomly chosen; lower-use eligible numbers and lower main-use roles are preferred, with random ties (not uniform sampling). Within-row uniqueness and all selected constraints were preserved; global main reuse and a wider supplementary pool are permitted.`,
+    );
+    if (monthlyAcceptanceNeeds && hasMonthlyConstraints(monthlyAcceptanceNeeds.constraints)) {
+      traceLines.push(`[TRACE] PNUaRW45 monthly Acceptance Needs honored: ${formatMonthlyConstraints(monthlyAcceptanceNeeds.constraints)} checked jointly with odd/even ratios against all 8 numbers in every row.`,
+        ...buildMonthlyQuotaPressureTraceLines(eligibleNumbers, monthlyAcceptanceNeeds));
+    }
+    traceLines.push(...buildGeneratedPoolConcentrationTraceLines(candidates, monthlyAcceptanceNeeds?.buckets));
+    if (options.debug) traceLines.push(...buildDebugRowTraceLines(candidates, monthlyAcceptanceNeeds));
+    traceLines.push("[TRACE] PNUaRW45 honesty note: constrained random coverage, not predictive weighting; selected odd/even quotas, hard inclusions/exclusions and enabled constructive Acceptance Needs are honored. Other evidence and terminal quotas remain bypassed. Readiness/session post-filters can still reduce displayed rows.");
+    return { candidates, supplementaryPool, traceLines, oddEvenQuotas: result.quotas };
   }
 
   const mainFillSlotsPerCandidate = RWR45_MAIN_COUNT - forcedMain.length;

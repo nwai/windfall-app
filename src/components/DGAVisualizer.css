@@ -1,0 +1,31 @@
+.windfall-dga-visualizer {
+  --wf-dga-month-header-height: 24px;
+  --wf-dga-position-header-height: 32px;
+  --wf-dga-header-height: calc(var(--wf-dga-month-header-height) + var(--wf-dga-position-header-height));
+}
+.windfall-dga-visualizer .windfall-dga-visualizer-grid-row__sidecar { padding-top: var(--wf-dga-header-height); }
+.windfall-dga-month-header-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 700; }
+.windfall-dga-visualizer .windfall-dga-position-button {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: var(--wf-dga-position-header-height);
+  min-height: var(--wf-dga-position-header-height);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #334155;
+  box-shadow: none;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+.windfall-dga-visualizer .windfall-dga-position-button[aria-pressed="true"] { background: #dbeafe; color: #123c74; box-shadow: inset 0 -2px #2563eb; }
+.windfall-dga-visualizer .windfall-dga-position-button:focus-visible { outline: 2px solid #1565c0; outline-offset: -2px; }
+.windfall-dga-column-inspection { margin: 0 0 8px; font-size: 12px; line-height: 1.45; color: #344b5e; overflow-wrap: anywhere; }
+@media (max-width: 600px), (pointer: coarse) {
+  .windfall-dga-visualizer { --wf-dga-position-header-height: 44px; }
+}

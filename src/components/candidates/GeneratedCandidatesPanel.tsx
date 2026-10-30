@@ -31,6 +31,9 @@ import {
   removeUserExcludedNumbers,
 } from "../../lib/userExclusionLocks";
 import { normalizeManualPrizeCheckNumbers } from "../../lib/manualPrizeCheck";
+import { terminalRepetitionShapeForSelection } from "../../lib/terminalShapeQuotas";
+import { maximalTerminalDigitRuns } from "../../lib/terminalDigitRuns";
+import { selectedTerminalRuleSummary, type SelectedTerminalRule } from "../../lib/selectedTerminalRule";
 import {
   computeIdealMonthlyDraw,
   monthlyBucketDisplayForNumber,
@@ -69,6 +72,9 @@ export const formatGeneratedCandidatePlayCost = (candidateCount: number): string
 export interface ExportSettings {
   /** Random coverage mode: exactly 7 rows; hard inclusions/exclusions are honored before random fill. */
   rwr45Enabled?: boolean;
+  selectedTerminalRule?: SelectedTerminalRule;
+  terminalShapeQuotaOptions?: import("../../lib/terminalShapeQuotas").TerminalShapeQuotaOptions;
+  monthlyOriginProfile?: ReturnType<typeof import("../../lib/monthlyBucketOriginProfile").monthlyOriginSnapshot>;
   excludedNumbers: number[];
   /** HC3-excluded numbers (overlap of last two draws) — silently injected by generateCandidates */
   hc3Exclusions: number[];
@@ -131,6 +137,7 @@ const formatLastDrawOverlapExport = (settings: ExportSettings): string => {
 
 export interface GeneratedCandidatesPanelProps {
   generationPreflight?: GenerationPreflight;
+  monthlyOriginPlanningControls?: React.ReactNode;
   forcedRemovalNotice?: ForcedRemoval[];
   onDismissForcedRemovalNotice?: () => void;
   onReviewGenerationConflict?: (target: GenerationPreflightTarget) => void;
@@ -146,6 +153,11 @@ export interface GeneratedCandidatesPanelProps {
   setNumCandidates: (n: number) => void;
   rwr45Enabled?: boolean;
   setRwr45Enabled?: (enabled: boolean) => void;
+  useSelectedTerminalShape?: boolean;
+  useSelectedTerminalRuns?: boolean;
+  onUseSelectedTerminalShapeChange?: (enabled: boolean) => void;
+  onUseSelectedTerminalRunsChange?: (enabled: boolean) => void;
+  selectedTerminalStatus?: string;
   monthlyTransitionWatchProfile?: MonthlyBucketTransitionGovernorProfile;
   monthlyTransitionInfluenceProfile?: MonthlyBucketTransitionGovernorProfile;
   monthlyTransitionTargetDrawOrdinal?: number;
@@ -279,11 +291,17 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   setNumCandidates,
   rwr45Enabled = false,
   generationPreflight,
+  monthlyOriginPlanningControls,
   forcedRemovalNotice,
   onDismissForcedRemovalNotice,
   onReviewGenerationConflict,
   rwR45Composition,
   setRwr45Enabled,
+  useSelectedTerminalShape = false,
+  useSelectedTerminalRuns = false,
+  onUseSelectedTerminalShapeChange,
+  onUseSelectedTerminalRunsChange,
+  selectedTerminalStatus,
   monthlyTransitionWatchProfile,
   monthlyTransitionInfluenceProfile,
   monthlyTransitionTargetDrawOrdinal,
@@ -679,6 +697,10 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
       () => removeUserExcludedNumbers(normalizeUserSelectedNumbers(userSelectedNumbers), userExcludedNumbers),
       [userExcludedNumbers, userSelectedNumbers],
     );
+    const selectedTerminalComposition = useMemo(() => ({
+      shape: terminalRepetitionShapeForSelection(normalizedUserSelectedNumbers),
+      runs: maximalTerminalDigitRuns(normalizedUserSelectedNumbers).map((run) => run.key),
+    }), [normalizedUserSelectedNumbers]);
     const [manualPrizeCheckFollowsUserSelected, setManualPrizeCheckFollowsUserSelected] = useState(false);
     const syncedManualPrizeCheckNumbers = useMemo(
       () => normalizeManualPrizeCheckNumbers(userSelectedNumbers),
@@ -711,6 +733,11 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
     const clearUserSelection = useCallback((): void => {
       setUserSelectedNumbers([]);
     }, [setUserSelectedNumbers]);
+    const clearManualPrizeCheck = useCallback((): void => {
+      setManualPrizeCheckFollowsUserSelected(false);
+      setManualSimSelected([]);
+      onManualSimulationChanged?.([]);
+    }, [onManualSimulationChanged, setManualSimSelected]);
 
   const manualMainSet = useMemo(() => new Set(manualSimSelected.slice(0, 6)), [manualSimSelected]);
   const manualSuppSet = useMemo(() => new Set(manualSimSelected.slice(6, 8)), [manualSimSelected]);
@@ -2005,6 +2032,9 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
            ? "ON — Count ignored; 7 random coverage rows; hard inclusions/exclusions honored; evidence filters bypassed"
            : "OFF"
          );
+         tag("Selected terminal template", selectedTerminalRuleSummary(es.selectedTerminalRule));
+         if (es.terminalShapeQuotaOptions) tag("Terminal repetition shape quotas", JSON.stringify(es.terminalShapeQuotaOptions));
+         if (es.monthlyOriginProfile) tag("Monthly Bucket Origin Profile", JSON.stringify(es.monthlyOriginProfile));
 
          // All effective exclusions — user, SDE1, HC3 clearly separated
          const userExcl = es.excludedNumbers.length > 0
@@ -2207,6 +2237,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
            <div style={{ color: "#64748b" }}>Atlas evidence is unavailable. Candidate generation continues unchanged.</div>
          )}
        </div>
+       {monthlyOriginPlanningControls}
        {generationPreflight && onReviewGenerationConflict && <GenerationConflictSummary result={generationPreflight}
          removals={forcedRemovalNotice} onDismissRemovals={onDismissForcedRemovalNotice} onReview={onReviewGenerationConflict} />}
        <RwR45OutputSummary snapshot={rwR45Composition} />
@@ -2251,7 +2282,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
              />
              RwR45
              <InfoHelp label="RwR45 random coverage help">
-               PNUaRW45 is a random coverage mode. When On, Generate ignores Count and creates exactly 7 rows. Forced inclusions are seeded first and hard exclusions are removed before random fill. If Monthly Draws Summary Use counts is on, each row is checked against those Acceptance Needs bucket minimums. With no constraints, it assigns 42 globally unique main numbers and uses the 3 leftover numbers as the supplementary pool.
+               PNUaRW45 is a random coverage mode. When On, Generate ignores Count and constructs 7 rows. Active odd/even selections allocate those rows using rebalanced WFMQYH shares, rounded to whole rows, across all 8 numbers. Use shape and Use runs beneath the user-selection strip also apply. With no active ratios or selected terminal template, the original construction is unchanged. Forced inclusions, hard exclusions and Monthly Draws Summary Use counts remain honored. With no constraints, it assigns 42 globally unique mains and uses the 3 leftovers for supps. Constraints can require global main reuse; Trace discloses actual coverage. Readiness/session post-filters can reduce displayed rows.
              </InfoHelp>
            </label>
          )}
@@ -2484,6 +2515,48 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
          >
            Clear
          </button>
+         <div
+           role="group"
+           aria-label="User selected terminal composition"
+           aria-live="polite"
+           data-testid="selected-terminal-composition"
+           id="generated-selected-terminal-rules"
+           tabIndex={-1}
+           style={userSelectionComposition}
+         >
+           <span style={userSelectionCompositionMetric}>
+             <span>Terminal shape:</span>
+             <strong data-testid="selected-terminal-shape" style={{ overflowWrap: "anywhere" }}>
+               {selectedTerminalComposition.shape ?? "—"}
+             </strong>
+             {onUseSelectedTerminalShapeChange && <label style={{ display: "inline-flex", alignItems: "center", gap: 5, minHeight: 32 }}>
+               <input type="checkbox" aria-label="Use selected terminal shape as a generation rule" checked={useSelectedTerminalShape}
+                 disabled={isGenerating} onChange={(event) => onUseSelectedTerminalShapeChange(event.target.checked)} /> Use shape
+             </label>}
+           </span>
+           <span style={userSelectionCompositionMetric}>
+             <span>Terminal runs:</span>
+             <strong data-testid="selected-terminal-runs" style={{ overflowWrap: "anywhere" }}>
+               {normalizedUserSelectedNumbers.length
+                 ? selectedTerminalComposition.runs.join(" · ") || "None"
+                 : "—"}
+             </strong>
+             {onUseSelectedTerminalRunsChange && <label style={{ display: "inline-flex", alignItems: "center", gap: 5, minHeight: 32 }}>
+               <input type="checkbox" aria-label="Use selected terminal runs as a generation rule" checked={useSelectedTerminalRuns}
+                 disabled={isGenerating} onChange={(event) => onUseSelectedTerminalRunsChange(event.target.checked)} /> Use runs
+             </label>}
+           </span>
+           <InfoHelp label="About user selected terminal composition">
+             Uses all currently checked numbers, after active exclusions. Forced-only numbers are not added.
+             Shape counts each ending-digit family, largest count first; partial selections and pools larger than eight describe the selection, not a full eight-number candidate.
+             Runs are separate maximal sequences of ending digits, including wraparound such as 9-0-1. None means no two consecutive ending digits are present.
+             Use shape and Use runs are separate, default-off generation rules for normal, batch and RwR45 generation.
+             Select exactly eight numbers to use a template. No selection leaves the current behavior unchanged; a partial selection needs attention when a rule is on.
+             Shape matches the family counts without forcing particular numbers. Runs must match the full set of separate maximal runs exactly, with no extra runs; None requires no runs.
+             Other active rules still apply, and conflicts are reported rather than silently relaxed. RwR45 can reuse mains globally to satisfy the template; Trace reports actual coverage.
+           </InfoHelp>
+           {selectedTerminalStatus && <span style={{ flexBasis: "100%", fontSize: 11 }}>{selectedTerminalStatus}</span>}
+         </div>
          {numberConstraintSummary ?? <ForcedInclusionSummary numbers={forcedNumbers} sources={forcedInclusionSources} onReview={onReviewForcedInclusions} />}
        </div>
 
@@ -3502,6 +3575,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
          <ManualSim
           manualSimSelected={manualSimSelected}
           toggleManualPick={toggleManualPick}
+          onClearNumbers={clearManualPrizeCheck}
           followUserSelected={manualPrizeCheckFollowsUserSelected}
           onFollowUserSelectedChange={setManualPrizeCheckFollowsUserSelected}
           syncedUserSelectedNumbers={syncedManualPrizeCheckNumbers}
@@ -3976,6 +4050,7 @@ const officialDrawConfirmCheckStyle: React.CSSProperties = {
 const ManualSim: React.FC<{
   manualSimSelected: number[];
   toggleManualPick: (n: number) => void;
+  onClearNumbers: () => void;
   followUserSelected: boolean;
   onFollowUserSelectedChange: (checked: boolean) => void;
   syncedUserSelectedNumbers: number[];
@@ -3989,6 +4064,7 @@ const ManualSim: React.FC<{
 }> = ({
   manualSimSelected,
   toggleManualPick,
+  onClearNumbers,
   followUserSelected,
   onFollowUserSelectedChange,
   syncedUserSelectedNumbers,
@@ -4016,9 +4092,14 @@ const ManualSim: React.FC<{
         : "Prepare to save these 8 numbers as an official draw result.";
   const [showOfficialDrawConfirm, setShowOfficialDrawConfirm] = React.useState(false);
   const [officialResultConfirmed, setOfficialResultConfirmed] = React.useState(false);
+  const [clearNotice, setClearNotice] = React.useState("");
   const manualMainNumbers = manualSimSelected.slice(0, 6);
   const manualSuppNumbers = manualSimSelected.slice(6, 8);
   const officialCheck = useOfficialDrawCheck({ date: manualNextDrawDate ?? "", mains: manualMainNumbers, supps: manualSuppNumbers });
+
+  React.useEffect(() => {
+    if (manualSimSelected.length > 0) setClearNotice("");
+  }, [manualSimSelected]);
 
   React.useEffect(() => {
     if (canSaveAsNextDraw) return;
@@ -4090,6 +4171,20 @@ const ManualSim: React.FC<{
             />
             Use User Selected
           </label>
+          <HigButton
+            size="compact"
+            variant="quiet"
+            onClick={() => {
+              onClearNumbers();
+              setClearNotice(followUserSelected
+                ? "Prize check cleared. Use User Selected is now off; shared selections are unchanged."
+                : "Prize check cleared. Shared selections are unchanged.");
+            }}
+            disabled={manualSimSelected.length === 0 || isSavingManualAsNextDraw}
+            aria-label="Clear Manual Prize Check numbers"
+          >
+            Clear numbers
+          </HigButton>
           {onSaveManualAsNextDraw && (
             <HigButton
               size="compact"
@@ -4105,6 +4200,7 @@ const ManualSim: React.FC<{
             </HigButton>
           )}
       </div>
+      {clearNotice && <p role="status" style={{ margin: "0 0 8px", fontSize: 12, color: "#475569" }}>{clearNotice}</p>}
       {showOfficialDrawConfirm && (
         <div
           role="presentation"
@@ -4366,6 +4462,27 @@ const userSelectionMeta: React.CSSProperties = {
   flexDirection: "column",
   gap: 2,
   minWidth: 0,
+};
+const userSelectionComposition: React.CSSProperties = {
+  flex: "1 0 100%",
+  minWidth: 0,
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  columnGap: 20,
+  rowGap: 6,
+  paddingTop: 6,
+  borderTop: "1px solid #d1d5db",
+  fontSize: 12,
+  color: "#374151",
+};
+const userSelectionCompositionMetric: React.CSSProperties = {
+  display: "inline-flex",
+  flexWrap: "wrap",
+  alignItems: "baseline",
+  gap: 5,
+  minWidth: 0,
+  maxWidth: "100%",
 };
 const userSelectionTitle: React.CSSProperties = {
   fontSize: 11,

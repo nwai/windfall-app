@@ -3,11 +3,19 @@
 .windfall-predictor__disclaimer { padding: 12px; background: #f2f6fb; border-left: 3px solid #1766b5; }
 .windfall-predictor__actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .windfall-predictor__actions label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
-.windfall-predictor__actions .windfall-hig-field { max-width: 170px; }
-.windfall-predictor__actions input[type="number"] { width: 100%; box-sizing: border-box; min-height: 32px; }
+.windfall-predictor__seed-control { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.windfall-predictor__seed-control .windfall-hig-field { width: min(100%, 250px); row-gap: 2px; }
+.windfall-predictor__seed-control .windfall-hig-field__label { line-height: 1.45; }
+.windfall-predictor__seed-control input[type="number"] { width: 100%; box-sizing: border-box; min-height: 32px; }
+.windfall-predictor__seed-control .windfall-info-help { margin-top: 20px; }
+.windfall-predictor__seed-example { display: block; margin-bottom: 8px; }
+.windfall-predictor__seed-example:last-child { margin-bottom: 0; }
 .windfall-predictor .windfall-info-help__button { min-width: 32px; min-height: 32px; }
 .windfall-predictor__record { display: grid; gap: 10px; padding: 10px 0; border-top: 1px solid #d9dce0; }
 .windfall-predictor__meta { color: #385875; }
+.windfall-predictor__influences { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px 20px; margin: 0; padding: 8px 0; border-block: 1px solid #d9dce0; }
+.windfall-predictor__influences dt { font-weight: 700; }
+.windfall-predictor__influences dd { margin: 2px 0 0; }
 .windfall-predictor__fine { color: #58616c; font-size: 12px; }
 .windfall-predictor__notice { border-left: 3px solid #987124; padding-left: 10px; }
 .windfall-predictor__table { max-height: 400px; overflow: auto; }
@@ -19,9 +27,18 @@
 .windfall-predictor__supps, .windfall-predictor__prize { color: #237743; }
 .windfall-predictor__audit { border-top: 1px solid #d9dce0; padding-top: 12px; }
 .windfall-predictor__audit h3 { margin: 0 0 6px; font-size: 14px; }
+.windfall-predictor__composition { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #b8c5d2; border-radius: 6px; display: grid; gap: 10px; }
+.windfall-predictor__composition legend { padding: 0 5px; font-weight: 700; }
+.windfall-predictor__composition label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.windfall-predictor__count-choices { display: flex; gap: 12px; flex-wrap: wrap; }
+.windfall-predictor__game-count { flex: 0 1 440px; min-width: 0; margin: 0; padding: 8px 12px 10px; border: 1px solid #b8c5d2; border-radius: 6px; display: grid; gap: 6px; }
+.windfall-predictor__game-count legend { padding: 0 5px; font-weight: 700; }
+.windfall-predictor__advanced { min-width: 0; }
+.windfall-predictor__composition-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.windfall-predictor__composition .windfall-predictor__table { max-height: 300px; }
 .windfall-predictor details > summary { min-height: 32px; cursor: pointer; font-weight: 700; padding: 6px 0; }
 .windfall-predictor details > p { margin: 8px 0; }
 @media (pointer: coarse), (max-width: 600px) {
-  .windfall-predictor .windfall-hig-button, .windfall-predictor__actions label, .windfall-predictor__actions input[type="number"], .windfall-predictor details > summary, .windfall-predictor .windfall-info-help__button { min-height: 44px; }
+  .windfall-predictor .windfall-hig-button, .windfall-predictor__composition label, .windfall-predictor__actions label, .windfall-predictor__seed-control input[type="number"], .windfall-predictor details > summary, .windfall-predictor .windfall-info-help__button { min-height: 44px; }
   .windfall-predictor .windfall-info-help__button { min-width: 44px; }
 }

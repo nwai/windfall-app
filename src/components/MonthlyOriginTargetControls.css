@@ -1,0 +1,7 @@
+.monthly-origin-target { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; border-bottom: 1px solid #d1d5db; padding: 10px 0; margin: 8px 0; color: #263645; font-size: 13px; min-width: 0; }
+.monthly-origin-target .windfall-hig-field { min-width: 0; }
+.monthly-origin-target select { min-height: 44px; max-width: 100%; padding: 5px 8px; border: 1px solid #9ca3af; border-radius: 6px; background: #fff; color: #1f2937; }
+.monthly-origin-target__status { line-height: 1.5; flex: 1 1 240px; }
+.monthly-origin-target p { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; }
+.monthly-origin-target [role="alert"] { color: #a02828; }
+@media (max-width: 600px) { .monthly-origin-target .windfall-hig-field, .monthly-origin-target select { width: 100%; } }

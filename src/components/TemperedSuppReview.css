@@ -1,0 +1,14 @@
+.windfall-tempered-supp-review { min-width: 0; max-width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 14px 0; border-top: 1px solid #cbd6df; border-bottom: 1px solid #cbd6df; color: #334155; font-size: 12px; line-height: 1.5; }
+.windfall-tempered-supp-review > *, .windfall-tempered-supp-review details { min-width: 0; }
+.windfall-tempered-supp-review h4, .windfall-tempered-supp-review h5, .windfall-tempered-supp-review p { margin: 0; }
+.windfall-tempered-supp-review h4 { color: #203548; font-size: 14px; }
+.windfall-tempered-supp-review h5 { color: #203548; font-size: 12px; }
+.windfall-tempered-supp-review summary { min-height: 32px; padding: 5px 0; cursor: pointer; font-weight: 700; }
+.windfall-tempered-supp-review details p { margin: 7px 0; }
+.windfall-tempered-supp-review__table { min-width: 0; width: 100%; max-width: 100%; box-sizing: border-box; overflow: auto; max-height: 350px; border: 1px solid #dce5ed; }
+.windfall-tempered-supp-review__table table { width: 100%; min-width: 680px; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.windfall-tempered-supp-review__table th, .windfall-tempered-supp-review__table td { text-align: right; padding: 7px 8px; border-bottom: 1px solid #e5e9ee; white-space: nowrap; }
+.windfall-tempered-supp-review__table th:first-child { text-align: left; }
+.windfall-tempered-supp-review__table thead { position: sticky; top: 0; z-index: 2; background: #edf3f8; }
+.windfall-tempered-supp-review__current { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 10px 0; border-top: 1px solid #e5e9ee; }
+@media (max-width: 650px), (pointer: coarse) { .windfall-tempered-supp-review summary { min-height: 44px; } }

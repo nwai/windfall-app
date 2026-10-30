@@ -167,7 +167,9 @@ describe("DGA heatmap simulation strip wiring", () => {
 
     expect(gridBlock).toContain("<DGASimulateStrip");
     expect(gridBlock).toContain("cellSize={DGA_CELL_SIZE}");
-    expect(gridBlock).toContain("topOffsetPx={DGA_CELL_SIZE}");
+    expect(gridBlock).toContain("topOffsetPx={0}");
+    const visualizerCss = readFileSync(resolve(process.cwd(), "src/components/DGAVisualizer.css"), "utf8");
+    expect(visualizerCss).toContain("padding-top: var(--wf-dga-header-height)");
     expect(gridBlock).toContain("includeHeaderSpacer={false}");
   });
 

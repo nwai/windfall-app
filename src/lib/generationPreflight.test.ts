@@ -66,4 +66,14 @@ describe("generation preflight necessary-condition checks", () => {
     expect(generationPreflightTrace(check())[0]).toContain("not a complete feasibility proof");
     expect(generationPreflightTrace(check({ forcedNumbers: [7], excludedNumbers: [7] }))[0]).toContain("BLOCKED");
   });
+  it("checks RwR45 selected parity jointly with hard numbers and monthly buckets", () => {
+    expect(check({ mode: "rwr45", forcedNumbers: [7], ratios: ["0:8"] }).blockers[0].target).toBe("ratios");
+    const buckets = createEmptyMonthlyBucketSets(); buckets.undrawn = new Set([1, 3, 5, 7, 9]);
+    expect(check({ mode: "rwr45", ratios: ["2:6"], monthly: { buckets, counts: { ...zeroMonthlyFrequencyConstraints(), undrawn: 3 } } }).blockers[0].target).toBe("ratios");
+    expect(check({ mode: "rwr45", forcedNumbers: [7], ratios: [] }).blockers).toEqual([]);
+    expect(check({ mode: "rwr45", ratios: ["8:0"] }).blockers).toEqual([]);
+    const result = check({ mode: "rwr45", requested: 1, forcedNumbers: [7], ratios: ["0:8", "4:4"], ratioOptions: [{ ratio: "0:8", count: 1 }, { ratio: "4:4", count: 100 }] });
+    expect(result.blockers).toEqual([]); // The impossible ratio has a truthful zero-row allocation out of seven.
+    expect(result.notices.join(" ")).toContain("selected odd/even quotas");
+  });
 });

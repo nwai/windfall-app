@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { jsxOpeningTagText } from "./helpers/jsxSource";
 
 describe("Generated Candidates IDM wiring", () => {
   it("keeps Generated Candidates connected to the Monthly Draws Summary ideal state", () => {
     const appSource = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
-    const monthlySummaryCall = appSource.match(/<MonthlyDrawsSummaryPanel[\s\S]*?\/>/)?.[0] ?? "";
-    const generatedCandidatesCall = appSource.match(/<GeneratedCandidatesPanel[\s\S]*?\/>/)?.[0] ?? "";
+    const monthlySummaryCall = jsxOpeningTagText(appSource, "MonthlyDrawsSummaryPanel");
+    const generatedCandidatesCall = jsxOpeningTagText(appSource, "GeneratedCandidatesPanel");
 
     expect(appSource).toContain("monthlyIdealDrawState");
     expect(appSource).toContain("setMonthlyIdealDrawState");

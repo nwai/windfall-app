@@ -13,6 +13,7 @@ export const FAVORITE_PANEL_REGISTRY: FavoritePanelMeta[] = [
   { id: "number-trends", title: "Number Trends Table", workflow: "History" },
   { id: "odd-even-ratio-filters", title: "Draw Composition Quotas", workflow: "Signals" },
   { id: "odd-even-ratio-cadence", title: "Odd/Even Ratio Cadence", workflow: "Signals" },
+  { id: "supplementary-appearance-rankings", title: "Supplementary Appearance Rankings", workflow: "Signals" },
   { id: "scoring-system-diagnostics", title: "Scoring System Diagnostics", workflow: "Signals" },
   { id: "survival-analyzer", title: "Survival Analyzer", workflow: "Signals" },
   { id: "temperature-transition", title: "Temperature Transition", workflow: "Signals" },

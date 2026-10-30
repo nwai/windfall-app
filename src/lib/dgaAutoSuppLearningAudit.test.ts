@@ -6,7 +6,13 @@ import {
   DGA_AUTO_SUPP_AUDIT_VERSION,
   DGA_AUTO_SUPP_RANDOM_EXACT_RATE,
   DGA_AUTO_SUPP_RANDOM_MEAN_HITS,
+  boundedSuppAuditInterval,
+  buildDgaAutoSuppCurrentComparison,
+  evaluateDgaAutoSuppChallenger,
+  DGA_AUTO_SUPP_SCREEN,
+  type DgaAutoSuppAuditRecord,
 } from "./dgaAutoSuppLearningAudit";
+import { buildDgaSuppSuggestion } from "./dgaSuppSuggestion";
 
 const scheduledDates = (count: number): string[] => {
   const dates: string[] = [];
@@ -89,5 +95,49 @@ describe("analyzeDgaAutoSuppLearningAudit", () => {
 
     expect(result.validHistoryDraws).toBe(70);
     expect(result.excludedHistoryRows).toBeGreaterThanOrEqual(1);
+  });
+  it("uses the actual custom WFMQYH rows for current comparison, including an empty scope", () => {
+    const history=buildHistory(90), active=history.slice(3,16), selected=[...history[89].main,...history[89].supp];
+    const current=buildDgaAutoSuppCurrentComparison(history,active,selected);
+    expect(current.scopeValid).toBe(true);
+    expect(current.activeDates).toEqual(active.map(draw=>draw.date));
+    expect(current.pairs.find(row=>row.model==="champion")?.pair).toEqual(buildDgaSuppSuggestion(selected,active,history)?.supp);
+    expect(buildDgaAutoSuppCurrentComparison(history,[],selected).pairs.find(row=>row.model==="champion")?.pair).toEqual(buildDgaSuppSuggestion(selected,[],history)?.supp);
+    const altered=active.map((draw,index)=>index ? draw : {...draw,supp:[44,45]});
+    expect(buildDgaAutoSuppCurrentComparison(history,altered,selected).scopeValid).toBe(false);
+    expect(buildDgaAutoSuppCurrentComparison(history,altered,selected).pairs).toEqual([]);
+    expect(buildDgaAutoSuppCurrentComparison(history.slice().reverse(),active,selected).scopeValid).toBe(false);
+  });
+  it("reports a zero-length replay honestly and does not let live selections alter historical scores", () => {
+    const history=buildHistory(90), first=analyzeDgaAutoSuppLearningAudit(history,{activeWindowSize:0,selectedNumbers:[1,2,3,4,5,6,7,8]});
+    const second=analyzeDgaAutoSuppLearningAudit(history,{activeWindowSize:0,selectedNumbers:[11,12,13,14,15,16,17,18]});
+    expect(first.activeWindowSize).toBe(0);
+    expect(first.records.every(record=>record.activeWindowDraws===0)).toBe(true);
+    expect(first.records).toEqual(second.records);
+    expect(first.gates).toEqual(second.gates);
+  });
+  it("spends at most the declared error budget over repeated looks and five comparisons", () => {
+    let total=0;
+    for(let n=1;n<=10000;n++) total+=DGA_AUTO_SUPP_SCREEN.alpha/(n*(n+1));
+    expect(total).toBeLessThan(DGA_AUTO_SUPP_SCREEN.alpha);
+    expect(boundedSuppAuditInterval([0],-2,2)).toBeNull();
+    expect(boundedSuppAuditInterval(Array(500).fill(0.5),-0.5,1.5)![0]).toBeGreaterThan(0);
+    expect(()=>boundedSuppAuditInterval([0,3],-2,2)).toThrow(/bounds/);
+  });
+  it("does not clear a challenger merely for beating a weak current method while its random comparison is uncertain", () => {
+    // Score fixtures exercise gate arithmetic only; these are not historical draw results.
+    const records: DgaAutoSuppAuditRecord[]=Array.from({length:3000},(_,i)=> {
+      const hits=i<108 ? 2 : i<1398 ? 1 : 0;
+      const outcome=(hits:number)=>({pair:[1,2] as [number,number],hits,exact:hits===2,actualPairRank:1});
+      return {targetDate:new Date(Date.UTC(2020,0,1+i)).toISOString().slice(0,10),trainingDraws:24+i,activeWindowDraws:13,actualSupp:[1,2],
+        champion:outcome(0),roleRate:outcome(hits),pairBlend:outcome(hits),policyModelBeforeDraw:"champion",policyHits:0,gateStatusBeforeDraw:"retain-champion"};
+    });
+    const weak=evaluateDgaAutoSuppChallenger(records,"role-rate");
+    expect(weak.pairedDifferenceCi![0]).toBeGreaterThan(0);
+    expect(weak.averageDifferenceFromRandom).toBeGreaterThan(0);
+    expect(weak.differenceFromRandomCi![0]).toBeLessThan(0);
+    expect(weak.status).toBe("watch-challenger");
+    const strong=records.map(record=>({...record,roleRate:{...record.roleRate,hits:2,exact:true}}));
+    expect(evaluateDgaAutoSuppChallenger(strong,"role-rate").status).toBe("promote-challenger");
   });
 });

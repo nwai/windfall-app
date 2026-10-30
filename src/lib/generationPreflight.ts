@@ -6,8 +6,11 @@ import { violatesRepeatedTerminalDigitFamilyRule, type NormalizedRepeatedTermina
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
 import { buildOgaDecileGate, type OgaForecastBiasOptions } from "./ogaDecileAcceptance";
 import { monthlyDigitVectorFeasible } from "./terminalCompositionPlanner";
+import { analyzeRwR45OddEven } from "./rwr45OddEven";
+import { matchesSelectedTerminalVector, selectedTerminalRuleError, selectedTerminalRuleSummary, type SelectedTerminalRule } from "./selectedTerminalRule";
+import { prepareRwR45SelectedTerminal } from "./rwr45SelectedTerminal";
 
-export type GenerationPreflightTarget = "forcedExcluded" | "ratios" | "terminalShapes" | "terminalRuns" | "endingDigits" | "overlap" | "stageIdm" | "latestNeighbour" | "droughtGovernor" | "ogaForecast";
+export type GenerationPreflightTarget = "forcedExcluded" | "ratios" | "terminalShapes" | "terminalRuns" | "selectedTerminal" | "endingDigits" | "overlap" | "stageIdm" | "monthlyOrigin" | "latestNeighbour" | "droughtGovernor" | "ogaForecast";
 export interface GenerationPreflightIssue { message: string; target: GenerationPreflightTarget }
 export interface GenerationSetRequirement {
   label: string;
@@ -35,6 +38,9 @@ export interface GenerationPreflightOptions {
   monthly?: { counts: MonthlyFrequencyConstraints; buckets: MonthlyBucketSets | null } | null;
   bypassedRules?: string[];
   ogaForecast?: OgaForecastBiasOptions;
+  selectedTerminalRule?: SelectedTerminalRule;
+  selectedTerminalError?: string;
+  monthlyOriginError?: string;
 }
 export interface GenerationPreflight {
   mode: GenerationPreflightOptions["mode"];
@@ -58,7 +64,11 @@ export function removedForcedInclusions(inclusions: readonly NumberRuleSource[],
 export function analyzeGenerationPreflight(options: GenerationPreflightOptions): GenerationPreflight {
   const blockers: GenerationPreflightIssue[] = [], notices: string[] = [];
   const add = (target: GenerationPreflightTarget, message: string) => blockers.push({ target, message });
+  if (options.monthlyOriginError) add("monthlyOrigin", options.monthlyOriginError);
   const excluded = new Set(validNumbers(options.excludedNumbers));
+  const templateError = options.selectedTerminalError ?? selectedTerminalRuleError(options.selectedTerminalRule);
+  if (templateError) add("selectedTerminal", templateError);
+  if (options.selectedTerminalRule) notices.push(`Selected terminal rules: ${selectedTerminalRuleSummary(options.selectedTerminalRule)}.`);
   const available = Array.from({ length: 45 }, (_, i) => i + 1).filter((n) => !excluded.has(n));
   const forced = validNumbers(options.forcedNumbers), blockedForced = forced.filter((n) => excluded.has(n));
   if (blockedForced.length) add("forcedExcluded", `Forced inclusions also excluded: ${blockedForced.join(", ")}. Resolve the competing rules.`);
@@ -95,7 +105,22 @@ export function analyzeGenerationPreflight(options: GenerationPreflightOptions):
     }
   }
   if (options.mode === "rwr45") {
-    notices.push("RwR45 uses random coverage, hard inclusions/exclusions and enabled constructive Acceptance Needs. Standard composition quotas and evidence weights are not applied.");
+    if (!blockers.length && options.selectedTerminalRule) {
+      const prepared = prepareRwR45SelectedTerminal({
+        rule: options.selectedTerminalRule, available, forced: cleanForced, ratios: options.ratios, ratioOptions: options.ratioOptions,
+        monthly: options.monthly?.buckets ? { constraints: options.monthly.counts, buckets: options.monthly.buckets } : undefined,
+      });
+      if (prepared.error) add("selectedTerminal", prepared.error);
+    }
+    if (!blockers.length && options.ratios?.length) {
+      const analysis = analyzeRwR45OddEven({
+        ratios: options.ratios, ratioOptions: options.ratioOptions,
+        eligibleNumbers: available, forcedNumbers: cleanForced,
+        monthly: options.monthly?.buckets ? { constraints: options.monthly.counts, buckets: options.monthly.buckets } : undefined,
+      });
+      if (analysis.error) add("ratios", analysis.error);
+    }
+    notices.push("RwR45 honors active selected-number terminal templates, selected odd/even quotas across 7 full rows, hard inclusions/exclusions and enabled constructive Acceptance Needs. Without active templates or ratios, its original random coverage is unchanged. Separate terminal quotas and evidence weights are not applied.");
     if (options.bypassedRules?.length) notices.push(`Configured but bypassed: ${options.bypassedRules.join("; ")}.`);
     return { mode: options.mode, blockers, notices, eligibleCount: available.length, forcedNumbers: forced };
   }
@@ -135,14 +160,16 @@ export function analyzeGenerationPreflight(options: GenerationPreflightOptions):
     const repeatedAllowed = repeatedRule?.scope === "mainAndSupp" ? (count: number) => !violatesRepeatedTerminalDigitFamilyRule(count, repeatedRule) : undefined;
     const vectorNumbers = (vector: number[]) => vector.flatMap((count, digit) => count ? [digit || 10] : []);
     const vectorAllowed = (vector: number[]) => (!runs || satisfiesTerminalRunRule(vectorNumbers(vector), runs))
+      && matchesSelectedTerminalVector(vector, options.selectedTerminalRule)
       && monthlyDigitVectorFeasible(vector, available, cleanForced, options.monthly);
-    const needsCompositionCheck = !!shapes || !!runs || !!options.ratios?.length || !!repeatedAllowed || digitBounds.some((bound) => bound.min > 0 || bound.max < 8);
+    const needsCompositionCheck = !!options.selectedTerminalRule || !!shapes || !!runs || !!options.ratios?.length || !!repeatedAllowed || digitBounds.some((bound) => bound.min > 0 || bound.max < 8);
     if (needsCompositionCheck && compositionFeasibleCount(requested, ratios, shapeQuotas, available, cleanForced, digitBounds, repeatedAllowed, vectorAllowed) < requested) {
-      add(runs ? "terminalRuns" : shapes ? "terminalShapes" : options.ratios?.length ? "ratios" : "endingDigits", "Selected odd/even, terminal composition, monthly bucket minimums and hard number rules cannot jointly fill the requested allocation. Review forced inclusions and selected counts/shapes/runs.");
+      add(options.selectedTerminalRule ? "selectedTerminal" : runs ? "terminalRuns" : shapes ? "terminalShapes" : options.ratios?.length ? "ratios" : "endingDigits", "Selected odd/even, terminal composition (including selected-number templates), monthly bucket minimums and hard number rules cannot jointly fill the requested allocation. Review forced inclusions and selected counts/shapes/runs.");
     } else if (runs?.mode === "allocation") {
       const targets = buildTerminalRunQuotas(requested, runs);
       const feasible = compositionFeasibleCount(requested, ratios, targets, available, cleanForced, digitBounds, repeatedAllowed,
         (vector) => (!shapes || !!shapeQuotas[vector.filter(Boolean).sort((a, b) => b - a).join("+")])
+          && matchesSelectedTerminalVector(vector, options.selectedTerminalRule)
           && monthlyDigitVectorFeasible(vector, available, cleanForced, options.monthly),
         (vector) => selectedMaximalRuns(vectorNumbers(vector), runs));
       if (feasible < requested) add("terminalRuns", "Exact terminal run allocations conflict with selected ratios, shapes or hard number rules.");

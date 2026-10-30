@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { EffectiveSettings } from "./shared/EffectiveSettings";
 import { EvidencePortfolioRecord, type EvidencePortfolioSimulationSource } from "./EvidencePortfolioPanel";
 import { WindfallPredictorRecord } from "./WindfallPredictorPanel";
+import { JournalNumberGroup } from "./JournalNumberGroup";
+import { bestJournalNumberMatch, type JournalNumberMatch } from "../lib/journalNumberMatches";
 import { scoreWindfallPredictor, type PredictorGame } from "../lib/windfallPredictor";
 import type { PortfolioCandidate } from "../lib/evidencePortfolio";
 import { PREDICTION_JOURNAL_UPDATED_EVENT } from "../lib/predictionJournal";
@@ -280,47 +282,12 @@ const formatJournalNumbers = (numbers: number[] | undefined): string => (
   numbers?.length ? numbers.join(", ") : "none"
 );
 
-const pickedNumberPillStyle = (role: "main" | "supp" | "extra"): React.CSSProperties => {
-  const palette = {
-    main: { border: "#fecaca", background: "#fff1f2", color: "#b91c1c" },
-    supp: { border: "#bbf7d0", background: "#f0fdf4", color: "#166534" },
-    extra: { border: "#dbe3ec", background: "#f8fafc", color: "#475569" },
-  }[role];
-  return {
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    minWidth: 22,
-    height: 22,
-    border: `1px solid ${palette.border}`,
-    borderRadius: 999,
-    background: palette.background,
-    color: palette.color,
-    fontSize: 11,
-    fontWeight: 900,
-    fontVariantNumeric: "tabular-nums",
-    lineHeight: 1,
-  };
-};
-
 const renderPickedNumberGroup = (
   label: string,
   numbers: number[],
   role: "main" | "supp" | "extra",
 ): React.ReactNode => {
-  if (numbers.length === 0) return null;
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-      <span style={{ color: role === "main" ? "#b91c1c" : role === "supp" ? "#166534" : "#64748b", fontSize: 11, fontWeight: 900 }}>
-        {label}
-      </span>
-      {numbers.map((number) => (
-        <span key={`${role}-${number}`} data-picked-role={role} style={pickedNumberPillStyle(role)}>
-          {number}
-        </span>
-      ))}
-    </span>
-  );
+  return <JournalNumberGroup label={label} numbers={numbers} role={role} />;
 };
 
 const replayNumberPillStyle = (role: "main" | "supp" | "other"): React.CSSProperties => {
@@ -382,10 +349,17 @@ const renderReplayNumberPills = (
   );
 };
 
-const renderCollapsedPickedNumbers = (numbers: number[] | undefined, shortlist = false): React.ReactNode => {
+const renderCollapsedPickedNumbers = (
+  numbers: number[] | undefined,
+  shortlist = false,
+  match?: JournalNumberMatch,
+  gameLabel?: string,
+): React.ReactNode => {
   if (!numbers?.length) return null;
   if (shortlist) return <span data-testid="prediction-journal-collapsed-picked-numbers" style={{ display: "block", marginTop: 5, fontSize: 12, color: "#475569", overflowWrap: "anywhere" }}>
-    <strong>Shortlist ({numbers.length}):</strong> {numbers.join(", ")} · no main/supp roles
+    <strong>Shortlist ({numbers.length}):</strong>{" "}
+    <JournalNumberGroup numbers={numbers} role="extra" targetDraw={match?.draw} /> · no main/supp roles
+    {match ? <span style={{ display: "block", marginTop: 4, color: "#1d4ed8", fontWeight: 800 }}>Drawn from shortlist: {match.hits.length} · {match.draw.date} · not a game or prize</span> : null}
   </span>;
   const mainNumbers = numbers.slice(0, 6);
   const suppNumbers = numbers.slice(6, 8);
@@ -404,10 +378,13 @@ const renderCollapsedPickedNumbers = (numbers: number[] | undefined, shortlist =
         fontSize: 12,
       }}
     >
-      <span style={{ fontWeight: 850 }}>User picked numbers:</span>
-      {renderPickedNumberGroup("M", mainNumbers, "main")}
-      {renderPickedNumberGroup("S", suppNumbers, "supp")}
-      {renderPickedNumberGroup("+", extraNumbers, "extra")}
+      <span style={{ fontWeight: 850 }}>{gameLabel ?? "User picked numbers:"}</span>
+      <JournalNumberGroup label="M" numbers={mainNumbers} role="main" targetDraw={match?.draw} />
+      <JournalNumberGroup label="S" numbers={suppNumbers} role="supp" targetDraw={match?.draw} />
+      <JournalNumberGroup label="+" numbers={extraNumbers} role="extra" targetDraw={match?.draw} />
+      {match ? <span data-testid="prediction-entry-number-matches" style={{ color: "#1d4ed8", fontSize: 11, fontWeight: 850 }}>
+        Target matches {match.hits.length}/{new Set(numbers).size} · {match.draw.date}
+      </span> : null}
     </span>
   );
 };
@@ -715,6 +692,7 @@ const renderPredictionCaptureScorecard = (
   onSimulateGame?: (numbers: number[]) => void,
 ) => {
   const score = targetDraw ? scorePredictionCaptureBatch(batch, targetDraw) : null;
+  const highlightDraw = bestJournalNumberMatch(batch.games.map(game => game.numbers), targetDraw ? [targetDraw] : [])?.draw;
   return (
     <section
       data-testid="prediction-capture-entry-scorecard"
@@ -765,7 +743,7 @@ const renderPredictionCaptureScorecard = (
                   const game = batch.games.find((item) => item.id === gameScore.gameId);
                   return (
                     <tr key={gameScore.gameId}>
-                      <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{gameScore.numbers.join(", ")}</td>
+                      <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}><JournalNumberGroup numbers={gameScore.numbers} role="main" targetDraw={highlightDraw} /></td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", textAlign: "center" }}>{gameScore.quantity}</td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", textAlign: "center" }}>{gameScore.mainHits}</td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", textAlign: "center" }}>{gameScore.suppHits}</td>
@@ -3026,6 +3004,10 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
             </HigButton>
           ) : null}
         </div>
+        {visibleScoredEntries.length ? <p style={{ margin: "0 0 8px", color: "#526477", fontSize: 12 }}>
+          Blue outline + tick = drawn in the dated target draw, regardless of main/supp role. Red/green retain saved roles.
+          {" "}Multi-game or multi-draw summaries show the single game/draw with the most matches, not pooled hits. Pending entries have no match marks.
+        </p> : null}
         {visibleScoredEntries.length === 0 ? (
           <div style={{ padding: 14, border: "1px dashed #cbd5e1", borderRadius: 8, color: "#657385" }}>
             {entries.length === 0 ? (
@@ -3062,6 +3044,15 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                   .filter(game => game.division && game.division !== "—")
                   .sort((a, b) => rankWeekdayWindfallPrizeDivision(a.division!) - rankWeekdayWindfallPrizeDivision(b.division!))[0] : undefined;
                 const bestTargetPrize = targetPrizeRows[0] ?? (captureScore && captureScore.bestDivision !== "—" ? { division: captureScore.bestDivision } : predictorPrize?.division ? {division: predictorPrize.division} : null);
+                const savedLines = entry.captureBatch ? entry.captureBatch.games.map(game => game.numbers)
+                  : entry.windfallPredictor ? entry.windfallPredictor.games.map(game => [...game.main, ...game.supp])
+                  : entry.evidencePortfolio ? entry.evidencePortfolio.candidates.map(game => [...game.main, ...game.supp])
+                  : entry.inputs.numbers?.length ? [entry.inputs.numbers] : [];
+                const numberMatch = bestJournalNumberMatch(savedLines, entry.targetDraws);
+                const summaryLineIndex = numberMatch?.lineIndex ?? 0;
+                const gameLabel = savedLines.length > 1
+                  ? `Game ${summaryLineIndex + 1} of ${savedLines.length}${numberMatch ? " (most matches)" : ""}:`
+                  : undefined;
                 return (
                   <article key={entry.id} style={{ border: "1px solid #dbe3ec", borderRadius: 8, background: "#fff", overflow: "hidden" }}>
                     <button
@@ -3090,7 +3081,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                         <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                           <span style={{ fontWeight: 800 }}>{targetLabels[entry.targetKind]}</span>
                           {entry.evidencePortfolio ? <span style={{ color: "#15559a", fontSize: 12, fontWeight: 700 }}>Evidence Portfolio · 4 forecasts</span> : null}
-                          {entry.windfallPredictor ? <span data-testid="prediction-predictor-badge" style={{ color: "#15559a", fontSize: 12, fontWeight: 700 }}>Created by Predictor · {entry.windfallPredictor.version} · 4 games</span> : null}
+                          {entry.windfallPredictor ? <span data-testid="prediction-predictor-badge" style={{ color: "#15559a", fontSize: 12, fontWeight: 700 }}>Created by Predictor · {entry.windfallPredictor.version} · {entry.windfallPredictor.games.length} games{entry.windfallPredictor.composition ? " · composition constrained" : ""}</span> : null}
                           {targetDrawDate ? <span style={{ color: "#475569", fontSize: 12, fontWeight: 800 }}>{targetDrawDate}</span> : null}
                           <span style={statusPillStyle(entry.status)}>{statusLabels[entry.status]}</span>
                           <span style={reviewPillStyle(normalizedReviewStatus)}>{reviewStatusLabels[normalizedReviewStatus]}</span>
@@ -3109,7 +3100,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                           {inputSummary.length ? ` · ${inputSummary.join(" · ")}` : ""}
                           {entry.canEdit ? " · Editable until first target draw appears" : " · Locked after target draw arrived"}
                         </span>
-                        {renderCollapsedPickedNumbers(entry.inputs.numbers, entry.inputMode === "shortlist")}
+                        {renderCollapsedPickedNumbers(savedLines[summaryLineIndex], entry.inputMode === "shortlist", numberMatch, gameLabel)}
                         {entry.captureBatch ? (
                           <span style={{ display: "block", marginTop: 4, color: "#31506b", fontSize: 12, fontWeight: 850 }}>
                             Played portfolio: {entry.captureBatch.sourceSummary.distinctGames} distinct game{entry.captureBatch.sourceSummary.distinctGames === 1 ? "" : "s"} · {entry.captureBatch.sourceSummary.purchasedLines} line{entry.captureBatch.sourceSummary.purchasedLines === 1 ? "" : "s"}
@@ -3187,8 +3178,8 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                         ) : null}
                         {entry.provenance && !entry.windfallPredictor && entry.inputMode !== "playedGames" && entry.inputMode !== "shortlist" ? renderStructuredProvenance(entry.provenance) : null}
                         {entry.captureBatch ? renderPredictionCaptureScorecard(entry.captureBatch, entry.targetDraws[0], normalizedReviewStatus, history, entry.anchorLatestDrawDate, onSimulateGame) : null}
-                        {entry.evidencePortfolio ? <EvidencePortfolioRecord snapshot={entry.evidencePortfolio} history={history} onSimulate={onSimulateEvidencePortfolioCandidate} /> : null}
-                        {entry.windfallPredictor ? <WindfallPredictorRecord snapshot={entry.windfallPredictor} history={history} onSimulate={onSimulatePredictorGame} /> : null}
+                        {entry.evidencePortfolio ? <EvidencePortfolioRecord snapshot={entry.evidencePortfolio} history={history} onSimulate={onSimulateEvidencePortfolioCandidate} highlightTargetDraw={numberMatch?.draw} /> : null}
+                        {entry.windfallPredictor ? <WindfallPredictorRecord snapshot={entry.windfallPredictor} history={history} onSimulate={onSimulatePredictorGame} highlightTargetDraw={numberMatch?.draw} savedTiming={entry} /> : null}
                         {entry.setupSnapshot?.effectiveSettingsLedger && <EffectiveSettings ledger={entry.setupSnapshot.effectiveSettingsLedger} status="Captured setup for this entry; not the current setup." />}
                         {terminalDigitHistory ? renderTerminalDigitHistory(terminalDigitHistory) : null}
                         {historicalPrizeCollision ? renderHistoricalPrizeCollision(historicalPrizeCollision, "entry", entry.inputMode === "shortlist") : null}

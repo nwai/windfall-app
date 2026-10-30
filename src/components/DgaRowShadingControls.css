@@ -1,0 +1,17 @@
+.windfall-dga-row-shading { display: grid; gap: 8px; padding: 10px 0; min-width: 0; font-size: 12px; line-height: 1.45; }
+.windfall-dga-row-shading p { margin: 0; }
+.windfall-dga-row-shading__controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; }
+.windfall-dga-row-shading__controls select { min-height: 32px; max-width: 100%; }
+.windfall-dga-row-shading__legend { display: flex; flex-wrap: wrap; gap: 8px 20px; color: #405260; }
+.windfall-dga-row-shading__legend span { display: inline-flex; align-items: center; gap: 6px; }
+.windfall-dga-row-shading__legend i { width: 18px; height: 18px; border: 1px solid #bbc8d2; display: inline-block; }
+.windfall-dga-row-shading__inspection { color: #344b5e; }
+.windfall-dga-row-shading__latest strong { color: #b42318; }
+.windfall-dga-row-shading__preview-control { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; max-width: 100%; cursor: pointer; }
+.windfall-dga-row-shading__preview-control input { flex: 0 0 auto; }
+.windfall-dga-row-shading__preview-status, .windfall-dga-row-shading__preview-inspection { color: #344b5e; }
+@media (max-width: 600px), (pointer: coarse) {
+  .windfall-dga-row-shading__preview-control { min-height: 44px; }
+  .windfall-dga-row-shading__controls select, .windfall-dga-row-shading__controls button { min-height: 44px; }
+  .windfall-dga-row-shading__controls .windfall-info-help__button { min-width: 44px; }
+}

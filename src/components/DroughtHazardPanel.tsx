@@ -24,6 +24,7 @@ import {
 } from "../lib/droughtShortlistSourceReplay";
 import DroughtHazardCalibrationAuditPanel from "./DroughtHazardCalibrationAuditPanel";
 import DroughtLearningAuditPanel from "./DroughtLearningAuditPanel";
+import { BucketAwareDroughtPanel } from "./BucketAwareDroughtPanel";
 
 type DroughtDisplayMode = "strict" | "empirical";
 type DroughtReplayScope = "all-baseline" | "wfmqyh";
@@ -357,6 +358,14 @@ export const DroughtHazardPanel: React.FC<{
             targetDrawOrdinal={targetDrawOrdinal}
             targetMonthExpectedDrawCount={targetMonthExpectedDrawCount}
           />
+        </div>
+      ) : null}
+      {targetDrawDate && targetMonthLabel && targetDrawOrdinal && targetMonthExpectedDrawCount ? (
+        <div style={{ marginTop: 12 }}>
+          <BucketAwareDroughtPanel history={fullHistory?.length ? fullHistory : history}
+            targetDrawDate={targetDrawDate} targetMonthLabel={targetMonthLabel} targetDrawOrdinal={targetDrawOrdinal}
+            targetMonthExpectedDrawCount={targetMonthExpectedDrawCount} threshold={strict.threshold} topK={top}
+            strictNumbers={strictRows.map(row => row.number)} empiricalNumbers={empiricalRows.map(row => row.number)} />
         </div>
       ) : null}
     </section>

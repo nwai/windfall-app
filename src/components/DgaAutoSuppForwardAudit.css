@@ -1,0 +1,15 @@
+.windfall-auto-supp-forward { display: grid; gap: 10px; border-top: 1px solid #dbe4ec; padding-top: 12px; font-size: 13px; }
+.windfall-auto-supp-forward h4, .windfall-auto-supp-forward p { margin: 0; }
+.windfall-auto-supp-forward h4 { font-size: 14px; }
+.windfall-auto-supp-forward__actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.windfall-auto-supp-forward__actions label { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; }
+.windfall-auto-supp-forward__fine { color: #52606d; font-size: 12px; }
+.windfall-auto-supp-forward__table { max-height: 360px; overflow: auto; }
+.windfall-auto-supp-forward__table table { width: 100%; border-collapse: collapse; min-width: 730px; font-size: 12px; }
+.windfall-auto-supp-forward__table th, .windfall-auto-supp-forward__table td { text-align: left; vertical-align: top; border-bottom: 1px solid #dbe4ec; padding: 8px; overflow-wrap: anywhere; max-width: 300px; }
+.windfall-auto-supp-forward__table thead { position: sticky; top: 0; z-index: 1; background: #f4f7fb; }
+.windfall-auto-supp-forward__table summary { cursor: pointer; min-height: 32px; padding: 6px 0; }
+.windfall-auto-supp-forward__pair { color: #237743; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px), (pointer: coarse) {
+  .windfall-auto-supp-forward__actions label, .windfall-auto-supp-forward__actions button, .windfall-auto-supp-forward__table summary { min-height: 44px; }
+}

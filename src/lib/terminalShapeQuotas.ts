@@ -4,6 +4,7 @@ import { isParseableDrawDate } from "./strictDrawValidation";
 import { buildOddEvenRatioQuotas, candidateOddEvenRatio, type OddEvenRatioOption } from "./oddEvenRatios";
 
 export interface TerminalShapeOption { shape: string; count: number; percent: number }
+export type TerminalShapeSelectionMode = "observed" | "unseen" | "custom";
 export interface TerminalShapeQuotaOptions {
   enabled: boolean;
   selectedShapes: string[];
@@ -11,6 +12,7 @@ export interface TerminalShapeQuotaOptions {
   finalRequested?: number;
   sourceError?: string | null;
   allocationBasis?: "history" | "equal";
+  selectionMode?: TerminalShapeSelectionMode;
 }
 type Candidate = { main: number[]; supp?: number[] };
 
@@ -22,12 +24,35 @@ const partitions = (remaining: number, maximum: number, prefix: number[] = []): 
 export const TERMINAL_REPETITION_SHAPES = partitions(8, 5);
 const shapeSet = new Set(TERMINAL_REPETITION_SHAPES);
 
-export function terminalRepetitionShape(numbers: number[]): string | null {
-  if (numbers.length !== 8 || new Set(numbers).size !== 8
+export function normalizeTerminalShapeSelectionMode(value: unknown): TerminalShapeSelectionMode {
+  return value === "observed" || value === "unseen" ? value : "custom";
+}
+
+export function terminalShapeSelectionModeLabel(mode: TerminalShapeSelectionMode = "custom"): string {
+  return mode === "observed" ? "All observed in WFMQYH" : mode === "unseen" ? "All not seen in WFMQYH" : "Custom";
+}
+
+export function resolveTerminalShapeSelection(mode: TerminalShapeSelectionMode, customShapes: readonly string[],
+  shapeOptions: readonly TerminalShapeOption[], customAllocationBasis: "history" | "equal" = "history") {
+  const observed = new Set(shapeOptions.filter(item => Number.isInteger(item.count) && item.count > 0).map(item => item.shape));
+  const selectedShapes = mode === "custom" ? [...new Set(customShapes)]
+    : TERMINAL_REPETITION_SHAPES.filter(shape => mode === "observed" ? observed.has(shape) : !observed.has(shape));
+  const includesUnseen = selectedShapes.some(shape => shapeSet.has(shape) && !observed.has(shape));
+  const allocationBasis = mode === "observed" ? "history" as const
+    : mode === "unseen" || includesUnseen ? "equal" as const : customAllocationBasis;
+  return { selectedShapes, allocationBasis, includesUnseen };
+}
+
+export function terminalRepetitionShapeForSelection(numbers: readonly number[]): string | null {
+  if (!numbers.length || new Set(numbers).size !== numbers.length
     || numbers.some((n) => !Number.isInteger(n) || n < 1 || n > 45)) return null;
   const counts = Array<number>(10).fill(0);
   numbers.forEach((n) => counts[n % 10]++);
   return counts.filter(Boolean).sort((a, b) => b - a).join("+");
+}
+
+export function terminalRepetitionShape(numbers: number[]): string | null {
+  return numbers.length === 8 ? terminalRepetitionShapeForSelection(numbers) : null;
 }
 
 export function buildTerminalShapeOptions(draws: Draw[]): TerminalShapeOption[] {
@@ -51,6 +76,7 @@ export function terminalShapeSelectionError(options: TerminalShapeQuotaOptions):
   if (options.allocationBasis !== undefined && options.allocationBasis !== "history" && options.allocationBasis !== "equal") return "Unknown terminal shape allocation basis";
   if (options.sourceError) return options.sourceError;
   const selected = [...new Set(options.selectedShapes)];
+  if (!selected.length && options.selectionMode === "unseen") return "No terminal shapes remain unseen in the active real WFMQYH window. Choose Custom or All observed";
   if (!selected.length) return "Terminal shape quotas are ON but no shapes are selected";
   const unavailable = selected.filter((shape) => !shapeSet.has(shape)
     || (options.allocationBasis !== "equal" && !options.shapeOptions.some((item) => item.shape === shape && Number.isInteger(item.count) && item.count > 0)));

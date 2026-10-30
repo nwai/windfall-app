@@ -10,7 +10,8 @@ describe("dynamic odd/even ratio filter wiring", () => {
 
     expect(appSource).toContain("buildOddEvenRatioActiveShares");
     expect(appSource).toContain("Source: {count} draw");
-    expect(appSource).toContain("Active: {activeShare.toFixed(1)}% · quota target {target}/{numCandidates}");
+    expect(appSource).toContain("Active: {activeShare.toFixed(1)}% · quota target {target}/{oddEvenQuotaRequested}");
+    expect(appSource).toContain("const oddEvenQuotaRequested = rwr45Enabled ? RWR45_CANDIDATE_COUNT : numCandidates;");
     expect(appSource).toContain("Selected ratios are rebalanced to 100% from their relative WFMQYH draw counts.");
   });
 
@@ -27,6 +28,19 @@ describe("dynamic odd/even ratio filter wiring", () => {
 
     expect(manual).toContain("The <strong>Active</strong> share is recalculated across only the ratios still selected");
     expect(manual).toContain("largest-remainder rounding");
-    expect(manual).toContain("later hard filters can still cause a shortfall");
+    expect(/later filters can still cause a shortfall/i.test(manual)).toBe(true);
+    expect(manual).toContain("7 rows in RwR45/PNUaRW45");
+  });
+
+  it("passes active ratios into RwR45 and reports target vs final output without enabling terminal quotas", () => {
+    const appSource = readProjectFile("src/App.tsx");
+    const rwrBranch = appSource.slice(appSource.indexOf("const result = generateRwR45Candidates"), appSource.indexOf("const entropyThresholdEff = entropyEnabled", appSource.indexOf("const result = generateRwR45Candidates")));
+    expect(rwrBranch.includes("oddEvenRatios: useTrickyRule ? [] : selectedRatios")).toBe(true);
+    expect(rwrBranch.includes("oddEvenRatioOptions: ratioOptions")).toBe(true);
+    expect(rwrBranch.includes("result.oddEvenQuotas")).toBe(true);
+    expect(rwrBranch.includes("quota shortfall after readiness/session post-filters")).toBe(true);
+    expect(rwrBranch.includes("no active odd/even ratios: original random-coverage construction used")).toBe(true);
+    expect(appSource.includes("bypasses odd/even quotas")).toBe(false);
+    expect(appSource.includes("terminal quotas bypassed")).toBe(true);
   });
 });

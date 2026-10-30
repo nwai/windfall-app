@@ -1,0 +1,30 @@
+.undrawn-validation { display: grid; gap: 12px; min-width: 0; border-top: 1px solid #d6dfe8; padding-top: 16px; font-size: 13px; line-height: 1.5; }
+.undrawn-validation h3, .undrawn-validation h4, .undrawn-validation p { margin: 0; }
+.undrawn-validation h3 { font-size: 17px; }
+.undrawn-validation h4 { font-size: 14px; }
+.undrawn-validation__heading { display: flex; align-items: center; gap: 8px; }
+.undrawn-validation__verdict { display: grid; gap: 4px; border-left: 3px solid #57738a; padding: 8px 12px; background: #f4f7f9; }
+.undrawn-validation__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.undrawn-validation__metrics > div { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid #d6dfe8; }
+.undrawn-validation__metrics strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.undrawn-validation__metrics small { color: #465563; }
+.undrawn-validation__details summary { min-height: 32px; cursor: pointer; font-weight: 600; padding: 4px 0; }
+.undrawn-validation__details p { margin-top: 8px; }
+.undrawn-validation__scroll { overflow: auto; max-height: 360px; min-width: 0; }
+.undrawn-validation__scroll table { border-collapse: collapse; width: 100%; min-width: 950px; font-size: 12px; }
+.undrawn-validation__scroll thead { position: sticky; top: 0; z-index: 1; background: #f4f7f9; }
+.undrawn-validation__scroll th, .undrawn-validation__scroll td { text-align: left; padding: 8px; border-bottom: 1px solid #d6dfe8; vertical-align: top; }
+.undrawn-validation__number { display: inline-block; margin-right: 5px; color: #263b4c; font-weight: 700; font-variant-numeric: tabular-nums; }
+.undrawn-validation__number--absent { color: #246944; }
+.undrawn-validation__number--drawn { color: #a32939; }
+.undrawn-validation__advice { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
+.undrawn-validation__advice section { min-width: 0; }
+.undrawn-validation__advice ol { margin: 8px 0 0; padding-left: 24px; }
+.undrawn-validation__advice li { padding: 8px 0; border-bottom: 1px solid #d6dfe8; }
+.undrawn-validation__advice li span { display: block; color: #465563; }
+.undrawn-validation__advice-number { color: #245a85; font-size: 16px; }
+.undrawn-validation__warnings { margin: 0; padding-left: 20px; }
+@media (max-width: 600px), (pointer: coarse) {
+  .undrawn-validation__details summary, .windfall-undrawn-patterns button, .windfall-undrawn-patterns input { min-height: 44px !important; }
+  .windfall-undrawn-patterns .windfall-info-help__button { min-width: 44px; }
+}

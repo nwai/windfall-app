@@ -52,6 +52,9 @@ export interface SupplementaryPairComparison {
   selectedNumbers: number[];
   windowDrawCount: number;
   fullDrawCount: number;
+  windowLatestDate: string | null;
+  fullLatestDate: string | null;
+  matchingAnchorDrawDates: string[];
   ignoredWindowRows: number;
   ignoredFullRows: number;
   current: SupplementaryPairChoice;
@@ -175,6 +178,9 @@ export function buildSupplementaryPairComparison(
     selectedNumbers,
     windowDrawCount: window.length,
     fullDrawCount: full.length,
+    windowLatestDate: window[window.length - 1]?.date ?? null,
+    fullLatestDate: full[full.length - 1]?.date ?? null,
+    matchingAnchorDrawDates: full.filter(draw => [...draw.main, ...draw.supp].every(number => selectedNumbers.includes(number))).map(draw => draw.date),
     ignoredWindowRows: activeHistory.length - window.length,
     ignoredFullRows: fullHistory.length - full.length,
     current: choice(rows, "autoRank", current !== null, "Current Auto supps"),

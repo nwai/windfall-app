@@ -78,4 +78,21 @@ describe("previousNeighbourAtlasEvidence", () => {
     expect(match.directionalCounts).toEqual({ "-2": 0, "-1": 1, "+1": 2, "+2": 0 });
     expect(match.directionalPattern).toBe("-2:0 -1:1 +1:2 +2:0");
   });
+
+  it("does not publish a later monthly draw as D1 evidence from a shortened WFMQYH source", () => {
+    const analysis = analyzePreviousNeighbourCountShapeAtlas([
+      draw("10/30/26", [1, 5, 10, 12, 20, 30], [40, 45]),
+      draw("11/4/26", [2, 6, 9, 11, 19, 31], [39, 44]),
+    ]);
+    const options = { historySource: "wfmqyh" as const, historySourceLabel: "Shortened WFMQYH" };
+    const d1 = buildPreviousNeighbourAtlasEvidence(analysis, { ...options, targetDrawOrdinal: 1 });
+    const d2 = buildPreviousNeighbourAtlasEvidence(analysis, { ...options, targetDrawOrdinal: 2 });
+
+    expect(d1.ordinalEvidence).toBeNull();
+    expect(d2.ordinalEvidence?.drawOrdinal).toBe(2);
+    expect(d2.ordinalEvidence?.trials).toBe(1);
+    expect(d2.observeOnly).toBe(true);
+    expect(d2.currentCloud).toEqual(d1.currentCloud);
+    expect(normalizePreviousNeighbourAtlasEvidence(JSON.parse(JSON.stringify(d2)))).toEqual(d2);
+  });
 });

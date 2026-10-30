@@ -21,5 +21,9 @@
 .terminal-run-quotas__selection { display: flex; min-height: 32px; min-width: 32px; justify-content: center; align-items: center; }
 .terminal-run-quotas small { display: block; font-weight: 400; color: #64707e; }
 .terminal-run-quotas [role="alert"] { color: #a52b22; }
+.terminal-run-quotas__choice { white-space: normal; min-width: 180px; max-width: 300px; text-align: left !important; line-height: 1.4; }
+.terminal-run-quotas__advanced summary { display: flex; align-items: center; gap: 8px; list-style: none; min-height: 44px; cursor: pointer; font-size: 13px; }
+.terminal-run-quotas__advanced summary::-webkit-details-marker { display: none; }
+.terminal-run-quotas__advanced[open] > summary .windfall-section__disclosure-icon { transform: rotate(90deg); }
 @media (pointer: coarse) { .terminal-run-quotas__selection { min-width: 44px; min-height: 44px; } .terminal-run-quotas__sort { min-height: 44px; } }
 @media (max-width: 600px) { .terminal-run-quotas__toolbar label { flex-wrap: wrap; } }

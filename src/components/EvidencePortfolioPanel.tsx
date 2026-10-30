@@ -9,38 +9,39 @@ import {
 import { loadPredictionJournalEntries, PREDICTION_JOURNAL_UPDATED_EVENT, type PredictionJournalEntry } from "../lib/predictionJournal";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 import { EvidencePortfolioReplayCard } from "./EvidencePortfolioReplayCard";
+import { JournalNumberGroup } from "./JournalNumberGroup";
 import "./EvidencePortfolioPanel.css";
 
 const numberText = (numbers: number[]): string => numbers.join(", ");
 const signed = (value: number): string => `${value > 0 ? "+" : ""}${value.toFixed(2)}`;
-const Numbers: React.FC<{ numbers: number[]; role: "main" | "supp" }> = ({ numbers, role }) => (
-  <span className={`ep-numbers ep-numbers--${role}`} aria-label={`${role === "main" ? "Mains" : "Supps"}: ${numberText(numbers)}`}>{numberText(numbers)}</span>
+const Numbers: React.FC<{ numbers: number[]; role: "main" | "supp"; targetDraw?: Draw }> = ({ numbers, role, targetDraw }) => (
+  <span className={`ep-numbers ep-numbers--${role}`} aria-label={`${role === "main" ? "Mains" : "Supps"}: ${numberText(numbers)}`}>{targetDraw ? <JournalNumberGroup numbers={numbers} role={role} targetDraw={targetDraw} /> : numberText(numbers)}</span>
 );
 
 export type EvidencePortfolioSimulationSource = "portfolio" | "shadow-baseline";
 type SimulatePortfolioCandidate = (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource) => void;
 
-const CandidateTable: React.FC<{ rows: PortfolioCandidate[]; snapshot: EvidencePortfolioSnapshot; history: Draw[]; shadow?: boolean; challenger?: boolean; onSimulate?: SimulatePortfolioCandidate }> = ({ rows, snapshot, history, shadow = false, challenger = false, onSimulate }) => {
+const CandidateTable: React.FC<{ rows: PortfolioCandidate[]; snapshot: EvidencePortfolioSnapshot; history: Draw[]; shadow?: boolean; challenger?: boolean; onSimulate?: SimulatePortfolioCandidate; highlightTargetDraw?: Draw }> = ({ rows, snapshot, history, shadow = false, challenger = false, onSimulate, highlightTargetDraw }) => {
   const score = useMemo(() => scoreEvidencePortfolio(snapshot, history), [snapshot, history]);
   const scores = challenger ? score.challenger : shadow ? score.shadowBaseline : score.candidates;
   return <div className="ep-table-scroll"><table>
     <thead><tr><th scope="col">Role</th><th scope="col">Six mains</th><th scope="col">Two supps</th><th scope="col">Ticket M / S hits</th><th scope="col">8-number hits</th><th scope="col">Supp-role hits</th><th scope="col">Six-main prize</th>{onSimulate ? <th scope="col">Simulation</th> : null}</tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.role}-${index}`}>
       <th scope="row">{shadow ? `Control ${index + 1}` : row.role === "Independent Evidence" ? "Cross-group Support" : row.role}{row.stageFallback ? <small>Stage gate unavailable; {challenger ? "coverage" : "consensus"} fallback</small> : null}</th>
-      <td><Numbers numbers={row.main} role="main" /></td><td><Numbers numbers={row.supp} role="supp" /></td>
+      <td><Numbers numbers={row.main} role="main" targetDraw={highlightTargetDraw} /></td><td><Numbers numbers={row.supp} role="supp" targetDraw={highlightTargetDraw} /></td>
       <td>{scores[index] ? `${scores[index].mainHits} / ${scores[index].ticketSuppHits}` : "Pending"}</td><td>{scores[index]?.uniqueHits ?? "Pending"}</td><td>{scores[index]?.supplementaryRoleHits ?? "Pending"}</td><td>{scores[index]?.division ?? "Pending"}</td>
       {onSimulate ? <td><HigButton size="compact" className="ep-simulate" aria-label={`Simulate ${shadow ? `control ${index + 1}` : row.role} in DGA`} onClick={() => onSimulate({ ...row, main: row.main.slice(), supp: row.supp.slice(), contributions: { ...row.contributions } }, shadow ? "shadow-baseline" : "portfolio")}>Simulate in DGA</HigButton></td> : null}
     </tr>)}</tbody>
   </table></div>;
 };
 
-export const EvidencePortfolioRecord: React.FC<{ snapshot: EvidencePortfolioSnapshot; history: Draw[]; onSimulate?: SimulatePortfolioCandidate }> = ({ snapshot, history, onSimulate }) => {
+export const EvidencePortfolioRecord: React.FC<{ snapshot: EvidencePortfolioSnapshot; history: Draw[]; onSimulate?: SimulatePortfolioCandidate; highlightTargetDraw?: Draw }> = ({ snapshot, history, onSimulate, highlightTargetDraw }) => {
   const score = useMemo(() => scoreEvidencePortfolio(snapshot, history), [snapshot, history]);
   return <section className="ep-record" aria-label={`Evidence Portfolio for ${snapshot.targetDate}`}>
     <div className="ep-meta"><span><b>{snapshot.modelVersion}</b> · target {snapshot.targetDate} · D{snapshot.targetOrdinal}/{snapshot.monthLength}</span><span>Frozen {new Date(snapshot.frozenAt).toLocaleString()}</span><span>Seed {snapshot.seed}</span></div>
     <p className="ep-scope">Cutoff {snapshot.cutoffDate} · WFMQYH {snapshot.scopes.windowLabel}: {snapshot.scopes.active} real draws · {snapshot.scopes.allReal} all real · {snapshot.scopes.baseline} baseline · {snapshot.poolSize.toLocaleString()} proposals.</p>
     <InfoHelp label="Ticket and prediction match measures">Ticket M / S counts actual mains and actual supplementaries found in the six listed mains only. That is the six-number ticket prize check. 8-number hits also includes the two extra suggestions, which are not part of a six-number ticket. Supp-role hits checks whether those two suggestions match the actual supplementary pair. Eight-number system entries are a different ticket.</InfoHelp>
-    <CandidateTable rows={snapshot.candidates} snapshot={snapshot} history={history} onSimulate={onSimulate} />
+    <CandidateTable rows={snapshot.candidates} snapshot={snapshot} history={history} onSimulate={onSimulate} highlightTargetDraw={highlightTargetDraw} />
     <p role="status">{score.reason}{score.averageHits !== null ? ` Mean 8-number hits: portfolio ${score.averageHits.toFixed(2)}, unplayed control ${score.baselineAverageHits!.toFixed(2)}.` : ""}</p>
     {snapshot.warnings.map(warning => <p key={warning} className="ep-notice">{warning}</p>)}
     <details><summary>Frozen evidence and rules</summary>
@@ -50,8 +51,8 @@ export const EvidencePortfolioRecord: React.FC<{ snapshot: EvidencePortfolioSnap
       <div className="ep-table-scroll"><table><thead><tr><th>Candidate</th>{snapshot.groups.map(group => <th key={group.id}>{group.label}</th>)}<th>Supp assignment</th></tr></thead><tbody>{snapshot.candidates.map(row => <tr key={row.role}><th>{row.role}</th>{snapshot.groups.map(group => <td key={group.id}>{row.contributions[group.id].toFixed(2)}</td>)}<td>{row.suppMethod}</td></tr>)}</tbody></table></div>
       <details><summary>All registered families</summary><div className="ep-table-scroll"><table><thead><tr><th>Family</th><th>Use</th><th>Reason</th></tr></thead><tbody>{snapshot.familyAvailability.map(family => <tr key={family.family}><th>{family.label}</th><td>{family.status}</td><td>{family.reason}</td></tr>)}</tbody></table></div></details>
     </details>
-    <details><summary>Unplayed shadow baseline</summary><p>Four seeded uniform eight-number controls with the same forced inclusions and exclusions. They are generated comparison rows, not recorded historical draws or recommended plays. Prize checks use only each row's six mains. The same seed and number constraints produce the same controls even when history changes; these controls do not learn.</p><CandidateTable rows={snapshot.shadowBaseline} snapshot={snapshot} history={history} shadow onSimulate={onSimulate} /></details>
-    {snapshot.challenger ? <details><summary>Unplayed experimental challenger · {snapshot.challenger.modelVersion}</summary><p>Frozen with this portfolio, using the same proposal pool and number constraints. Equal frequency counts share support, boundary ties stay together, broad families are discounted by their uncovered share of the 45-number field, and unavailable stage evidence uses a coverage fallback. These are unvalidated heuristics, not calibrated probabilities. EP-1 remains the active four-row model.</p><CandidateTable rows={snapshot.challenger.candidates} snapshot={snapshot} history={history} challenger /><div className="ep-table-scroll"><table><thead><tr><th>Group</th><th>State</th><th>Method</th></tr></thead><tbody>{snapshot.challenger.groups.map(group => <tr key={group.id}><th>{group.label}</th><td>{group.active ? "Shadow support" : "Unavailable"}</td><td>{group.reason}</td></tr>)}</tbody></table></div></details> : <p className="ep-scope">Legacy record: no EP-R1 challenger was frozen. It will not be reconstructed after the result.</p>}
+    <details><summary>Unplayed shadow baseline</summary><p>Four seeded uniform eight-number controls with the same forced inclusions and exclusions. They are generated comparison rows, not recorded historical draws or recommended plays. Prize checks use only each row's six mains. The same seed and number constraints produce the same controls even when history changes; these controls do not learn.</p><CandidateTable rows={snapshot.shadowBaseline} snapshot={snapshot} history={history} shadow onSimulate={onSimulate} highlightTargetDraw={highlightTargetDraw} /></details>
+    {snapshot.challenger ? <details><summary>Unplayed experimental challenger · {snapshot.challenger.modelVersion}</summary><p>Frozen with this portfolio, using the same proposal pool and number constraints. Equal frequency counts share support, boundary ties stay together, broad families are discounted by their uncovered share of the 45-number field, and unavailable stage evidence uses a coverage fallback. These are unvalidated heuristics, not calibrated probabilities. EP-1 remains the active four-row model.</p><CandidateTable rows={snapshot.challenger.candidates} snapshot={snapshot} history={history} challenger highlightTargetDraw={highlightTargetDraw} /><div className="ep-table-scroll"><table><thead><tr><th>Group</th><th>State</th><th>Method</th></tr></thead><tbody>{snapshot.challenger.groups.map(group => <tr key={group.id}><th>{group.label}</th><td>{group.active ? "Shadow support" : "Unavailable"}</td><td>{group.reason}</td></tr>)}</tbody></table></div></details> : <p className="ep-scope">Legacy record: no EP-R1 challenger was frozen. It will not be reconstructed after the result.</p>}
     <details><summary>Leave-one-group-out audit</summary>
       <p>The alternate portfolios were built and frozen before the result. Positive difference means this portfolio matched more of the actual eight numbers than its alternate without that group. One draw gives an observation, not a verdict.</p>
       <div className="ep-table-scroll"><table><thead><tr><th>Removed group</th><th>Without: mean hits</th><th>With minus without</th></tr></thead><tbody>{snapshot.groups.filter(group => snapshot.ablations[group.id]).map(group => {

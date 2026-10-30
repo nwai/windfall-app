@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthlyDigitVectorFeasible, terminalCompositionPreview } from "./terminalCompositionPlanner";
+import { monthlyDigitVectorFeasible, terminalCompositionPreview, terminalRunChoiceIssue } from "./terminalCompositionPlanner";
 import { terminalRunEvidence, type TerminalRunRuleOptions } from "./terminalDigitRuns";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets } from "./monthlyDrawSummary";
 import { analyzeGenerationPreflight } from "./generationPreflight";
@@ -7,6 +7,21 @@ const available = Array.from({ length: 45 }, (_, i) => i+1);
 const zeroMonthlyFrequencyConstraints = () => ({ undrawn: 0, times1: 0, times2: 0, times3: 0, times4: 0, times5: 0, times6: 0, times7: 0, times8: 0 });
 const runs: TerminalRunRuleOptions = { enabled: true, mode: "requireAll", selectedRuns: ["2-3-4-5-6", "8-9-0"], runOptions: terminalRunEvidence([]).options };
 describe("terminal composition planner structural checks", () => {
+  it("separates absent observations from touching runs and unavailable terminal families", () => {
+    const context = { available, forced: [] };
+    const selected = { ...runs, selectedRuns: ["1-2-3"] };
+    expect(terminalRunChoiceIssue("4-5", selected, context)).toContain("1-2-3-4-5");
+    expect(terminalRunChoiceIssue("5-6", selected, context)).toBeNull();
+    expect(terminalRunChoiceIssue("4-5", { ...selected, mode: "allocation", allocationBasis: "equal" }, context)).toBeNull();
+    expect(terminalRunChoiceIssue("9-0-1", { ...selected, selectedRuns: ["2-3"] }, context)).toContain("9-0-1-2-3");
+    expect(terminalRunChoiceIssue("1-2-3", { ...selected, mode: "allocation" }, {
+      available: available.filter(n => n % 10 !== 2), forced: [],
+    })).toContain("no eligible numbers ending in 2");
+    expect(terminalRunChoiceIssue("1-2-3", selected, { available, forced: [14] })).toContain("forced ending 4");
+    const blocked = terminalCompositionPreview({ ...selected, mode: "allocation", allocationBasis: "equal" }, available.filter(n => n % 10 !== 2), []);
+    expect(blocked.error).toContain("no eligible numbers ending in 2");
+    expect(blocked.shapes).toEqual([]);
+  });
   it("identifies the eight-distinct-digit composition without needing historical observations", () => {
     const preview = terminalCompositionPreview(runs, available, []);
     expect(preview.error).toBeNull(); expect(preview.shapes).toEqual(["1+1+1+1+1+1+1+1"]); expect(preview.ratios).toEqual(["3:5"]);

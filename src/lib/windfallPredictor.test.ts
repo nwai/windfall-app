@@ -137,8 +137,35 @@ describe("Predictor journal provenance and self-review", () => {
     expect(audit.targets).toBe(1); expect(audit.verdict).toContain("Learning");
     expect(auditSavedWindfallPredictors([{...entry,archivedAt:"2026-10-20"}],history).targets).toBe(0);
     expect(auditSavedWindfallPredictors([{...entry,reviewStatus:"notReviewed"}],history).targets).toBe(0);
-    expect(auditSavedWindfallPredictors([{...entry,reviewedAt:"2026-10-19T01:00:00Z"}],history).targets).toBe(0);
+    expect(auditSavedWindfallPredictors([{...entry,reviewedAt:"2026-10-19T09:30:00Z"}],history).targets).toBe(0);
+    expect(auditSavedWindfallPredictors([{...entry,reviewedAt:"2026-10-19T01:00:00Z"}],history).targets).toBe(1);
     expect(auditSavedWindfallPredictors([entry],history.slice(1)).targets).toBe(0);
+  });
+  it("reassesses legacy same-day receipts without rewriting them, using instant rather than string ordering", () => {
+    const legacy = {...structuredClone(snapshot),version:"WP-2" as const,frozenAt:"2026-10-19T07:23:00Z",formalTimingEligible:false};
+    delete legacy.auditTiming;
+    legacy.warnings.push("Created on/after the target Melbourne calendar date. Descriptive scoring only; excluded from formal prospective review.");
+    expect(isWindfallPredictorSnapshot(legacy)).toBe(true);
+    const entry = createWindfallPredictorEntry(legacy,true,"2026-10-19T07:31:00Z");
+    const earlier = {...entry,id:"earlier",createdAt:"2026-10-19T18:25:00+11:00",reviewedAt:"2026-10-19T07:26:00Z"};
+    const original = JSON.stringify([entry,earlier]);
+    const audit = auditSavedWindfallPredictors([entry,earlier],recorded);
+    expect(audit.targets).toBe(1); expect(audit.groups[0].key).toContain("WP-2");
+    expect(audit.rows[0].receiptId).toBe("earlier");
+    expect(audit.timingPolicy).toBe("entry-close-1");
+    expect(JSON.stringify([entry,earlier])).toBe(original);
+    expect(parsePredictionJournalBackup(serializePredictionJournalBackup([entry])).entries[0].windfallPredictor).toEqual(legacy);
+  });
+  it("freezes and validates the new timing-policy receipt, including exact closing boundaries", () => {
+    const early = buildWindfallPredictor({...options,now:"2026-10-19T20:29:59.999+11:00"});
+    const late = buildWindfallPredictor({...options,now:"2026-10-19T20:30:00+11:00"});
+    expect(early.formalTimingEligible).toBe(true); expect(late.formalTimingEligible).toBe(false);
+    expect(isWindfallPredictorSnapshot(early)).toBe(true); expect(isWindfallPredictorSnapshot(late)).toBe(true);
+    expect(early.games).toEqual(late.games);
+    expect(isWindfallPredictorSnapshot({...early,auditTiming:undefined})).toBe(false);
+    expect(isWindfallPredictorSnapshot({...early,formalTimingEligible:false})).toBe(false);
+    expect(isWindfallPredictorSnapshot({...early,auditTiming:{policy:"entry-close-1",cutoffAt:"2026-10-19T08:30:00Z"}})).toBe(false);
+    expect(() => buildWindfallPredictor({...options,now:"2026-10-19T18:30:00"})).toThrow(/explicit timezone/);
   });
   it("retains predictor metadata in local storage without affecting unrelated entries", () => {
     const entry = createWindfallPredictorEntry(snapshot,false,"2026-10-16T02:00:00Z");

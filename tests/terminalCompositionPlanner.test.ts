@@ -11,7 +11,7 @@ const props={runs,shapes:{enabled:false,selectedShapes:[],shapeOptions:[]},linke
 describe("one terminal composition plan",()=>{
   it("exposes intentions, structural compatibility and explicit ratio repair without invented evidence",()=>{
     const html=renderToStaticMarkup(React.createElement(TerminalCompositionPlanner,props));
-    expect(html).toContain("Follow history");expect(html).toContain("Test alternatives");expect(html).toContain("Require together");
+    expect(html).toContain("Spread runs using history");expect(html).toContain("Spread runs evenly across games");expect(html).toContain("Require every run in each game");
     expect(html).toContain("Compatible shapes:");expect(html).toContain("1+1+1+1+1+1+1+1");
     expect(html).toContain("Use compatible observed ratios: 3:5");
     expect(html).toContain("not a complete proof");

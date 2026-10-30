@@ -5,13 +5,16 @@ import {
   rankSupplementaryPairs,
 } from "./nextDrawEvidenceEnsemble";
 import { parseDrawDateToEpoch } from "./recentDraws";
+import { portfolioHistoryFingerprint, portfolioIsoDate, preparePortfolioHistory } from "./evidencePortfolio";
 
-export const DGA_AUTO_SUPP_AUDIT_VERSION = "DGA-ASLA-1";
+export const DGA_AUTO_SUPP_AUDIT_VERSION = "DGA-ASLA-2";
 export const DGA_AUTO_SUPP_RANDOM_MEAN_HITS = 0.5;
 export const DGA_AUTO_SUPP_RANDOM_EXACT_RATE = 1 / 28;
 export const DGA_AUTO_SUPP_RANDOM_ANY_HIT_RATE = 13 / 28;
 export const DGA_AUTO_SUPP_MIN_HISTORY = 24;
 export const DGA_AUTO_SUPP_PROMOTION_TRIALS = 60;
+export const DGA_AUTO_SUPP_SCREEN_MIN_MONTHS = 6;
+export const DGA_AUTO_SUPP_SCREEN = { alpha: 0.05, comparisons: 5, method: "bounded-alpha-spending-1" } as const;
 
 export type DgaAutoSuppAuditModel = "champion" | "role-rate" | "pair-blend";
 export type DgaAutoSuppGateStatus =
@@ -63,6 +66,8 @@ export interface DgaAutoSuppChallengerGate {
   trials: number;
   averagePairedDifference: number;
   pairedDifferenceCi: [number, number] | null;
+  averageDifferenceFromRandom: number;
+  differenceFromRandomCi: [number, number] | null;
   reason: string;
 }
 
@@ -82,6 +87,7 @@ export interface DgaAutoSuppCurrentPair {
 
 export interface DgaAutoSuppLearningAuditResult {
   modelVersion: typeof DGA_AUTO_SUPP_AUDIT_VERSION;
+  sourceFingerprint: string;
   validHistoryDraws: number;
   excludedHistoryRows: number;
   activeWindowSize: number;
@@ -94,6 +100,7 @@ export interface DgaAutoSuppLearningAuditResult {
   policyAverageHits: number;
   currentPairs: DgaAutoSuppCurrentPair[];
   selectedNumbers: number[];
+  skippedTargets: number;
 }
 
 interface RankedPair {
@@ -230,26 +237,15 @@ const mean = (values: readonly number[]): number => (
   values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
 );
 
-const serialAdjustedMeanCi = (values: readonly number[]): [number, number] | null => {
+export const boundedSuppAuditInterval = (values: readonly number[], lower: number, upper: number): [number, number] | null => {
   if (values.length < 2) return null;
+  if (values.some(value => !Number.isFinite(value) || value < lower || value > upper)) throw new Error("Audit scores must stay within their declared bounds.");
   const average = mean(values);
-  const centered = values.map((value) => value - average);
-  const maxLag = Math.min(6, values.length - 1);
-  let longRunVariance = centered.reduce((sum, value) => sum + (value ** 2), 0) / values.length;
-
-  for (let lag = 1; lag <= maxLag; lag += 1) {
-    let covariance = 0;
-    for (let index = lag; index < centered.length; index += 1) {
-      covariance += centered[index] * centered[index - lag];
-    }
-    covariance /= values.length;
-    const bartlettWeight = 1 - (lag / (maxLag + 1));
-    longRunVariance += 2 * bartlettWeight * covariance;
-  }
-
-  const standardError = Math.sqrt(Math.max(0, longRunVariance) / values.length);
-  const margin = 1.96 * standardError;
-  return [average - margin, average + margin];
+  // Hoeffding/Azuma bounds with summable alpha_n across five comparisons and all looks.
+  // This protects one fixed protocol/scope, not a search across WFMQYH windows.
+  const alphaAtLook = DGA_AUTO_SUPP_SCREEN.alpha / (DGA_AUTO_SUPP_SCREEN.comparisons * values.length * (values.length + 1));
+  const margin = (upper - lower) * Math.sqrt(Math.log(2 / alphaAtLook) / (2 * values.length));
+  return [Math.max(lower, average - margin), Math.min(upper, average + margin)];
 };
 
 const summarizeModel = (
@@ -272,31 +268,35 @@ const summarizeModel = (
   };
 };
 
-const evaluateChallenger = (
+export const evaluateDgaAutoSuppChallenger = (
   records: readonly DgaAutoSuppAuditRecord[],
   model: Exclude<DgaAutoSuppAuditModel, "champion">,
 ): DgaAutoSuppChallengerGate => {
   const differences = records.map((record) => (
     modelOutcome(record, model).hits - record.champion.hits
   ));
-  const pairedDifferenceCi = serialAdjustedMeanCi(differences);
+  const pairedDifferenceCi = boundedSuppAuditInterval(differences, -2, 2);
+  const randomDifferences = records.map(record => modelOutcome(record, model).hits - DGA_AUTO_SUPP_RANDOM_MEAN_HITS);
+  const differenceFromRandomCi = boundedSuppAuditInterval(randomDifferences, -0.5, 1.5);
+  const randomComparison = { averageDifferenceFromRandom: mean(randomDifferences), differenceFromRandomCi };
   const challenger = summarizeModel(records, model);
   const champion = summarizeModel(records, "champion");
   const averagePairedDifference = mean(differences);
 
-  if (records.length < DGA_AUTO_SUPP_PROMOTION_TRIALS) {
+  if (records.length < DGA_AUTO_SUPP_PROMOTION_TRIALS || new Set(records.map(record => portfolioIsoDate(record.targetDate).slice(0, 7))).size < DGA_AUTO_SUPP_SCREEN_MIN_MONTHS) {
     return {
       model,
       status: "insufficient",
       trials: records.length,
       averagePairedDifference,
       pairedDifferenceCi,
-      reason: `Needs at least ${DGA_AUTO_SUPP_PROMOTION_TRIALS} paired walk-forward draws before promotion can be considered.`,
+      ...randomComparison,
+      reason: `Needs at least ${DGA_AUTO_SUPP_PROMOTION_TRIALS} paired walk-forward draws across six months before a historical screen can clear.`,
     };
   }
 
   const clearsMeanGate = Boolean(pairedDifferenceCi && pairedDifferenceCi[0] > 0);
-  const clearsRandomGate = challenger.meanHits > DGA_AUTO_SUPP_RANDOM_MEAN_HITS;
+  const clearsRandomGate = Boolean(differenceFromRandomCi && differenceFromRandomCi[0] > 0);
   const preservesExactPairs = (
     challenger.exactRate >= champion.exactRate
     && challenger.exactRate >= DGA_AUTO_SUPP_RANDOM_EXACT_RATE
@@ -309,7 +309,8 @@ const evaluateChallenger = (
       trials: records.length,
       averagePairedDifference,
       pairedDifferenceCi,
-      reason: "The challenger clears the paired mean-hit gate, exceeds random mean hits, and does not sacrifice exact-pair performance.",
+      ...randomComparison,
+      reason: "Clears the conservative repeated-check bounds against both current and random, with no observed exact-pair sacrifice. Historical screen only; no automatic adoption.",
     };
   }
 
@@ -320,6 +321,7 @@ const evaluateChallenger = (
       trials: records.length,
       averagePairedDifference,
       pairedDifferenceCi,
+      ...randomComparison,
       reason: clearsMeanGate && clearsRandomGate
         ? "Mean-hit evidence is positive, but exact-pair performance has not cleared the conservative preservation gate."
         : "The challenger is ahead descriptively, but uncertainty or the random baseline still prevents promotion.",
@@ -332,6 +334,7 @@ const evaluateChallenger = (
     trials: records.length,
     averagePairedDifference,
     pairedDifferenceCi,
+    ...randomComparison,
     reason: "The challenger has not improved average supplementary hits over the current Auto supp method.",
   };
 };
@@ -343,16 +346,16 @@ const evaluateCurrentMethod = (
   const differences = records.map((record) => (
     record.champion.hits - DGA_AUTO_SUPP_RANDOM_MEAN_HITS
   ));
-  const differenceFromRandomCi = serialAdjustedMeanCi(differences);
+  const differenceFromRandomCi = boundedSuppAuditInterval(differences, -0.5, 1.5);
   const averageDifferenceFromRandom = mean(differences);
 
-  if (records.length < DGA_AUTO_SUPP_PROMOTION_TRIALS) {
+  if (records.length < DGA_AUTO_SUPP_PROMOTION_TRIALS || new Set(records.map(record => portfolioIsoDate(record.targetDate).slice(0, 7))).size < DGA_AUTO_SUPP_SCREEN_MIN_MONTHS) {
     return {
       status: "insufficient",
       trials: records.length,
       averageDifferenceFromRandom,
       differenceFromRandomCi,
-      reason: `Needs at least ${DGA_AUTO_SUPP_PROMOTION_TRIALS} walk-forward targets before lift over random can be assessed.`,
+      reason: `Needs at least ${DGA_AUTO_SUPP_PROMOTION_TRIALS} walk-forward targets across six months before lift over random can be screened.`,
     };
   }
 
@@ -364,7 +367,7 @@ const evaluateCurrentMethod = (
       trials: records.length,
       averageDifferenceFromRandom,
       differenceFromRandomCi,
-      reason: "The live method clears the serial-adjusted mean-hit gate and its exact-pair rate is not below the exact random reference.",
+      reason: "Clears the conservative repeated-check bound against random, with observed exact-pair rate not below random. Historical screen only, not validated predictive lift.",
     };
   }
 
@@ -383,7 +386,7 @@ const selectModel = (
   records: readonly DgaAutoSuppAuditRecord[],
 ): { model: DgaAutoSuppAuditModel; status: DgaAutoSuppGateStatus } => {
   const promoted = (["role-rate", "pair-blend"] as const)
-    .map((model) => evaluateChallenger(records, model))
+    .map((model) => evaluateDgaAutoSuppChallenger(records, model))
     .filter((gate) => gate.status === "promote-challenger")
     .sort((left, right) => (
       (right.pairedDifferenceCi?.[0] ?? -Infinity) - (left.pairedDifferenceCi?.[0] ?? -Infinity)
@@ -413,25 +416,42 @@ const currentPairsForSelection = (
     .map(([model, rows]) => ({ model, label: MODEL_LABELS[model], pair: sortPair(rows[0].pair) }));
 };
 
+export function buildDgaAutoSuppCurrentComparison(history: readonly Draw[], activeHistory: readonly Draw[], selectedInput: readonly unknown[]) {
+  const full = preparePortfolioHistory(history).draws, active = preparePortfolioHistory(activeHistory).draws;
+  const dates = new Set(active.map(draw => portfolioIsoDate(draw.date)));
+  const scopeValid = full.length === history.length && active.length === activeHistory.length
+    && full.every((draw,index)=>portfolioIsoDate(draw.date)===portfolioIsoDate(history[index].date))
+    && active.every((draw,index)=>portfolioIsoDate(draw.date)===portfolioIsoDate(activeHistory[index].date))
+    && portfolioHistoryFingerprint(active) === portfolioHistoryFingerprint(full.filter(draw => dates.has(portfolioIsoDate(draw.date))));
+  const selectedNumbers = normalizeSelectedEight(selectedInput);
+  return { selectedNumbers, scopeValid, fullHistory: full, activeHistory: active,
+    fullFingerprint: portfolioHistoryFingerprint(full), activeFingerprint: portfolioHistoryFingerprint(active),
+    activeDates: active.map(draw => portfolioIsoDate(draw.date)),
+    pairs: scopeValid ? currentPairsForSelection(selectedNumbers, active, full) : [] };
+}
+
 export const analyzeDgaAutoSuppLearningAudit = (
   history: readonly Draw[],
   options: {
     activeWindowSize?: number;
     selectedNumbers?: readonly unknown[];
     minHistory?: number;
+    activeHistory?: readonly Draw[];
   } = {},
 ): DgaAutoSuppLearningAuditResult => {
   const prepared = prepareNextDrawEvidenceHistory(history);
   const draws = prepared.draws.filter(isScheduledWeekday);
   const invalidScheduleRows = prepared.draws.length - draws.length;
   const minHistory = Math.max(8, Math.floor(options.minHistory ?? DGA_AUTO_SUPP_MIN_HISTORY));
-  const requestedWindow = Math.max(1, Math.floor(options.activeWindowSize ?? (draws.length || 1)));
-  const activeWindowSize = Math.min(requestedWindow, Math.max(1, draws.length));
+  const requested = options.activeHistory?.length ?? options.activeWindowSize ?? draws.length;
+  const requestedWindow = Number.isFinite(requested) ? Math.max(0, Math.floor(requested)) : 0;
+  const activeWindowSize = Math.min(requestedWindow, draws.length);
   const records: DgaAutoSuppAuditRecord[] = [];
+  let skippedTargets = 0;
 
   for (let targetIndex = minHistory; targetIndex < draws.length; targetIndex += 1) {
     const priorDraws = draws.slice(0, targetIndex);
-    const activePriorDraws = priorDraws.slice(-activeWindowSize);
+    const activePriorDraws = activeWindowSize ? priorDraws.slice(-activeWindowSize) : [];
     const target = draws[targetIndex];
     const selectedEight = [...target.main, ...target.supp].sort((left, right) => left - right);
     const actualSupp = sortPair(target.supp);
@@ -441,7 +461,7 @@ export const analyzeDgaAutoSuppLearningAudit = (
     );
     const roleRate = outcomeForRanking(rankRoleRatePairs(selectedEight, priorDraws), actualSupp);
     const pairBlend = outcomeForRanking(rankPairBlendPairs(selectedEight, priorDraws), actualSupp);
-    if (!champion || !roleRate || !pairBlend) continue;
+    if (!champion || !roleRate || !pairBlend) { skippedTargets++; continue; }
 
     const gateBeforeDraw = selectModel(records);
     const provisional: DgaAutoSuppAuditRecord = {
@@ -464,12 +484,13 @@ export const analyzeDgaAutoSuppLearningAudit = (
 
   const finalSelection = selectModel(records);
   const selectedNumbers = normalizeSelectedEight(options.selectedNumbers);
-  const activeHistory = draws.slice(-activeWindowSize);
+  const activeHistory = options.activeHistory ?? (activeWindowSize ? draws.slice(-activeWindowSize) : []);
   const summaries = (["champion", "role-rate", "pair-blend"] as const)
     .map((model) => summarizeModel(records, model));
 
   return {
     modelVersion: DGA_AUTO_SUPP_AUDIT_VERSION,
+    sourceFingerprint: portfolioHistoryFingerprint(draws),
     validHistoryDraws: draws.length,
     excludedHistoryRows: prepared.ignoredSimulatedRows
       + prepared.ignoredInvalidRows
@@ -481,10 +502,11 @@ export const analyzeDgaAutoSuppLearningAudit = (
     records,
     summaries,
     currentMethodGate: evaluateCurrentMethod(records),
-    gates: (["role-rate", "pair-blend"] as const).map((model) => evaluateChallenger(records, model)),
+    gates: (["role-rate", "pair-blend"] as const).map((model) => evaluateDgaAutoSuppChallenger(records, model)),
     selectedModel: finalSelection.model,
     policyAverageHits: mean(records.map((record) => record.policyHits)),
     currentPairs: currentPairsForSelection(selectedNumbers, activeHistory, draws),
     selectedNumbers,
+    skippedTargets,
   };
 };

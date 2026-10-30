@@ -8,6 +8,7 @@ import {
 } from "../lib/selectionInsights";
 import type { PreviousNeighbourAtlasEvidenceSnapshot } from "../lib/previousNeighbourAtlasEvidence";
 import { computeOGA, getOGAPercentile } from "../utils/oga";
+import { InfoHelp } from "./shared/HigControls";
 
 export interface SelectionInsightsPanelProps {
   history: Draw[];
@@ -439,11 +440,13 @@ export const SelectionInsightsPredictionPanel: React.FC<SelectionInsightsPredict
     [windowAnalytics, allHistoryAnalytics],
   );
   const isCardScrollable = rows.length > CARD_SCROLL_ROW_THRESHOLD;
-  const cardBodyStyle = getCardBodyStyle(rows.length);
-  const predictedListStyle = isCardScrollable ? unboundedListStyle : scrollListStyle;
+  const predictedListStyle: React.CSSProperties = {
+    ...unboundedListStyle, maxHeight: isCardScrollable ? CARD_SCROLL_MAX_HEIGHT - 100 : 210,
+    overflow: "auto", overscrollBehavior: "contain", scrollbarGutter: "stable",
+  };
 
   return (
-    <section style={cardBodyStyle} data-scrollable={isCardScrollable || undefined}>
+    <section style={sectionStyle} data-scrollable={isCardScrollable || undefined}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", marginBottom: 8 }}>
         <span style={scopePillStyle}>{title}</span>
         <span style={mutedTextStyle}>{rows.length} ranked</span>
@@ -451,16 +454,28 @@ export const SelectionInsightsPredictionPanel: React.FC<SelectionInsightsPredict
       <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.35, marginBottom: 8 }}>
         Blends Windowed and All History companion rates. This is a shortlist diagnostic, not a calibrated probability.
       </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, fontSize: 11, color: "#475569" }}>
+        Rank 1 first · highest support first
+        <InfoHelp label="About predicted companion ranking">Numbers are ordered by unrounded blended support, highest first. Ties use Windowed co-draw count, then All History count, then number order. Rank is the resulting list position, not the lottery number. Rounded support values may look equal. W / All are co-draw counts, not odds.</InfoHelp>
+      </div>
       {rows.length ? (
-        <div style={predictedListStyle} aria-label="Predicted companion shortlist">
-          {rows.map((row, index) => (
-            <div key={row.n} style={rankRowStyle}>
-              <span style={rankStyle}>{index + 1}</span>
-              <b>#{row.n}</b>
-              <span style={{ marginLeft: "auto" }}>{row.supportScore.toFixed(1)}</span>
-              <span style={mutedTextStyle}>W {row.windowCount} · All {row.allCount}</span>
-            </div>
-          ))}
+        <div style={predictedListStyle} aria-label="Predicted companion shortlist" role="region" tabIndex={0}>
+          <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: 12 }}>
+            <thead><tr>
+              <th scope="col" aria-sort="ascending" style={thL}>Rank</th>
+              <th scope="col" style={thL}>Number</th>
+              <th scope="col" style={thR}>Support</th>
+              <th scope="col" style={thR}>W / All</th>
+            </tr></thead>
+            <tbody>{rows.map((row, index) => (
+              <tr key={row.n}>
+                <td style={{ ...tdL, ...rankStyle, textAlign: "left" }}>{index + 1}</td>
+                <th scope="row" style={tdL}>{row.n}</th>
+                <td style={tdR}>{row.supportScore.toFixed(1)}</td>
+                <td style={{ ...tdR, ...mutedTextStyle }}>{row.windowCount} / {row.allCount}</td>
+              </tr>
+            ))}</tbody>
+          </table>
         </div>
       ) : (
         <div style={mutedTextStyle}>Select at least one number to rank companion evidence.</div>

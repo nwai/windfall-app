@@ -12,6 +12,8 @@
 .supp-pairs-heading h4 { margin: 0; font-size: 14px; }
 .supp-pairs-status { color: var(--wf-valid); font-weight: 700; }
 .supp-pairs-scope { font-weight: 700; }
+.supp-pairs-anchors { font-weight: 750; }
+.supp-pairs-scope-dates { color: var(--wf-muted); }
 .supp-pairs-warning { color: var(--wf-caution); }
 .supp-pairs-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 10px 0; }
 .supp-pairs-choices > div { min-width: 0; }

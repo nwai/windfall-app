@@ -13,10 +13,13 @@ import { useSettingsPersistence } from "./hooks/useSettingsPersistence";
 import { EffectiveSettings } from "./components/shared/EffectiveSettings";
 import { SETTINGS_MODEL_VERSION, lastDrawBiasMultiplier, effectiveSettingsTrace, withRestoredSettingSources, type EffectiveSettingsLedger } from "./lib/settingsTransparency";
 import "./App.css";
+import DecadeMonthTotal from "./components/DecadeMonthTotal";
+import { countCurrentMonthDecades } from "./lib/decadeMonthTotals";
 import EvidencePortfolioPanel, { type EvidencePortfolioSimulationSource } from "./components/EvidencePortfolioPanel";
 import { WindfallPredictorPanel } from "./components/WindfallPredictorPanel";
 import { predictorConstraintKey, type PredictorGame, type WindfallPredictorSnapshot } from "./lib/windfallPredictor";
 import { createWindfallPredictorEntry } from "./lib/windfallPredictorJournal";
+import { freezePredictorComposition, type PredictorCompositionInput } from "./lib/predictorComposition";
 import { portfolioHistoryFingerprint, preparePortfolioHistory, type EvidencePortfolioSnapshot, type PortfolioCandidate } from "./lib/evidencePortfolio";
 
 import { LotteryPlatformShell } from "./components/lottery/LotteryPlatformShell";
@@ -37,6 +40,7 @@ import {
   buildDgaSuppSuggestion,
 } from "./lib/dgaSuppSuggestion";
 import { DGAVisualizer } from "./components/DGAVisualizer";
+import { dgaActiveDrawIndices } from "./lib/dgaRowFrequency";
 import { DGAConstellationDiagnosticPanel } from "./components/DGAConstellationDiagnosticPanel";
 import DgaAutoSuppLearningAuditPanel from "./components/DgaAutoSuppLearningAuditPanel";
 import {
@@ -48,6 +52,7 @@ import { computeOGA, getOGAPercentile } from "./utils/oga";
 import { ogaPercentileToSimilarity } from "./lib/ogaQuality";
 import { Draw, Knobs, CandidateSet, type KeptGeneratedCandidateRow } from "./types";
 import { GeneratedCandidatesPanel, ExportSettings } from "./components/candidates/GeneratedCandidatesPanel";
+import { buildSelectedTerminalRule, selectedTerminalRuleSummary } from "./lib/selectedTerminalRule";
 import { PasteWeightedCandidatesPanel } from "./components/candidates/PasteWeightedCandidatesPanel";
 import { PortfolioCompressionPanel, type PortfolioHotColdEvidenceRow } from "./components/candidates/PortfolioCompressionPanel";
 import { buildTrendWeights } from "./lib/trendBias";
@@ -136,11 +141,12 @@ import {
 import { useGenerateWorker, serializeMonthlyBuckets, serializeTrendMap } from "./hooks/useGenerateWorker";
 import { usePlanningDrawContext } from "./hooks/usePlanningDrawContext";
 import TerminalShapeQuotaControls from "./components/TerminalShapeQuotaControls";
-import { buildTerminalShapeOptions, buildTerminalShapeQuotas, applyCompositionQuotas, type TerminalShapeQuotaOptions } from "./lib/terminalShapeQuotas";
+import { buildTerminalShapeOptions, buildTerminalShapeQuotas, applyCompositionQuotas, resolveTerminalShapeSelection, normalizeTerminalShapeSelectionMode, terminalShapeSelectionModeLabel, type TerminalShapeSelectionMode, type TerminalShapeQuotaOptions } from "./lib/terminalShapeQuotas";
 import { terminalRunEvidence, linkedTerminalShapeEvidence, observedTerminalRunKeys, buildTerminalRunQuotas, TERMINAL_RUN_RULE_VERSION, type TerminalRunRuleOptions } from "./lib/terminalDigitRuns";
 import { applyTerminalRunCompositionQuotas } from "./lib/terminalRunQuotas";
 import TerminalRunQuotaControls from "./components/TerminalRunQuotaControls";
 import TerminalCompositionPlanner from "./components/TerminalCompositionPlanner";
+import { terminalCompositionPreview } from "./lib/terminalCompositionPlanner";
 import TerminalCompositionMirror from "./components/TerminalCompositionMirror";
 import { analyzeGenerationPreflight, generationPreflightTrace, removedForcedInclusions, type ForcedRemoval } from "./lib/generationPreflight";
 import { captureRwR45Composition, generatedCompositionTrace, type GeneratedCompositionSnapshot } from "./lib/generatedComposition";
@@ -161,6 +167,7 @@ import {
   mergeSelectionInsightAnchorNumbers,
 } from "./lib/selectionInsights";
 import { OddEvenRatioCadencePanel } from "./components/OddEvenRatioCadencePanel";
+import SupplementaryAppearancePanel from "./components/SupplementaryAppearancePanel";
 import { ScoringSystemDiagnosticsPanel } from "./components/ScoringSystemDiagnosticsPanel";
 import { analyzeScoringSystemDiagnostics } from "./lib/scoringSystemDiagnostics";
 import {
@@ -234,6 +241,8 @@ import MonthlyOverlapPanel from "./components/MonthlyOverlapPanel";
 import MonthlyDrawsSummaryPanel, { MONTHLY_DRAWS_STAGE_IDM_TARGET_ID, type AppliedBucketMixTarget, type MonthlyConstraintPayload, type MonthlyFrequencyConstraints, type MonthlyBucketSets, type MonthlyIdealDrawState, type StageIdealDrawState } from "./components/MonthlyDrawsSummaryPanel";
 import { computeIdealMonthlyDraw, type MonthlyBucketKey } from "./lib/monthlyDrawSummary";
 import MonthlyBucketTransitionLabPanel from "./components/MonthlyBucketTransitionLabPanel";
+import { analyzeMonthlyBucketOriginProfile, formatOriginMix, matchesMonthlyOriginMix, monthlyOriginGenerationError, monthlyOriginSnapshot, normalizeMonthlyOriginTargetMode, originCountsToConstraints, resolveMonthlyOriginPlanning, type MonthlyOriginScope, type MonthlyOriginTargetMode } from "./lib/monthlyBucketOriginProfile";
+import MonthlyOriginTargetControls from "./components/MonthlyOriginTargetControls";
 import DecadeMonthlyBucketWatchPanel from "./components/DecadeMonthlyBucketWatchPanel";
 import MonthlyFirstLastPanel from "./components/MonthlyFirstLastPanel";
 import MonthlyDigitOccurrencePanel from "./components/MonthlyDigitOccurrencePanel";
@@ -841,6 +850,7 @@ const GENERATION_SETUP_SUMMARY_TARGET_IDS = {
   compositionQuotas: "panel-odd-even-ratio-filters",
   terminalShapes: "windfall-terminal-shape-quotas",
   terminalRuns: "windfall-terminal-run-quotas",
+  selectedTerminal: "generated-selected-terminal-rules",
   endingDigits: ACTIVE_SETUP_PROVENANCE_TARGET_IDS.endingBuckets,
   overlap: ACTIVE_SETUP_PROVENANCE_TARGET_IDS.recencyLatestDraw,
   numbersDiagnostic: "windfall-generation-numbers-diagnostic",
@@ -852,6 +862,7 @@ const GENERATION_SETUP_SUMMARY_TARGET_IDS = {
   readinessFilters: "windfall-generation-readiness-hard-filters",
   carryOver: "windfall-generation-month-end-carry-over",
   stageIdm: MONTHLY_DRAWS_STAGE_IDM_TARGET_ID,
+  monthlyOrigin: "monthly-bucket-origin-profile",
   bucketPlan: "windfall-generation-bucket-coverage-planner",
 } as const;
 type GenerationSetupSummaryTarget = keyof typeof GENERATION_SETUP_SUMMARY_TARGET_IDS;
@@ -1475,6 +1486,10 @@ function AppInner(): JSX.Element {
   );
   const realHistory = realHistoryResult.history;
   const planningDrawContext = usePlanningDrawContext(realHistory);
+  const currentMonthDecadeTotals = useMemo(
+    () => countCurrentMonthDecades(history, planningDrawContext.todayIso),
+    [history, planningDrawContext.todayIso],
+  );
   const sde1Hc3ContextBacktest = useMemo(
     () => analyzeSde1Hc3ContextBacktest(realHistory, {
       targetDrawOrdinal: planningDrawContext.targetDrawOrdinal,
@@ -1991,6 +2006,8 @@ function AppInner(): JSX.Element {
   }, [scoringGenerationInfluence]);
   const [numCandidates, setNumCandidatesState] = useState<number>(DEFAULT_GENERATED_CANDIDATE_COUNT);
   const [rwr45Enabled, setRwr45Enabled] = useState<boolean>(false);
+  const [useSelectedTerminalShape, setUseSelectedTerminalShape] = useState(false);
+  const [useSelectedTerminalRuns, setUseSelectedTerminalRuns] = useState(false);
   const lastWindowDefaultNumCandidatesRef = useRef<number>(DEFAULT_GENERATED_CANDIDATE_COUNT);
   const setNumCandidates = useCallback((nextCount: number) => {
     setNumCandidatesState(
@@ -2017,6 +2034,23 @@ function AppInner(): JSX.Element {
   const [monthlyBucketLabels, setMonthlyBucketLabels] = useState<Record<number, string>>({});
   const [monthlyConstraintPayload, setMonthlyConstraintPayload] = useState<MonthlyConstraintPayload | null>(null);
   const [monthlyConstructiveEnabled, setMonthlyConstructiveEnabled] = useState<boolean>(false);
+  const [monthlyOriginEnabled, setMonthlyOriginEnabled] = useState(false);
+  const [monthlyOriginScope, setMonthlyOriginScope] = useState<MonthlyOriginScope>("target");
+  const [monthlyOriginTargetMode, setMonthlyOriginTargetMode] = useState<MonthlyOriginTargetMode>("calendar");
+  const monthlyOriginPlanning = useMemo(() => resolveMonthlyOriginPlanning(realHistory, {
+    targetDrawDate: planningDrawContext.targetDrawDate,
+    targetMonthLabel: planningDrawContext.targetMonthLabel,
+    targetDrawOrdinal: planningDrawContext.targetDrawOrdinal,
+    targetMonthExpectedDrawCount: planningDrawContext.targetMonthExpectedDrawCount,
+  }, monthlyOriginTargetMode), [realHistory, monthlyOriginTargetMode, planningDrawContext.targetDrawDate, planningDrawContext.targetMonthLabel,
+    planningDrawContext.targetDrawOrdinal, planningDrawContext.targetMonthExpectedDrawCount]);
+  const monthlyOriginProfile = useMemo(() => analyzeMonthlyBucketOriginProfile(realHistory, monthlyOriginPlanning.target, monthlyOriginScope),
+    [realHistory, monthlyOriginPlanning, monthlyOriginScope]);
+  const monthlyOriginCounts = useMemo(() => monthlyOriginEnabled && monthlyOriginProfile.targetRow
+    ? originCountsToConstraints(monthlyOriginProfile.targetRow.recipe.counts) : null, [monthlyOriginEnabled, monthlyOriginProfile]);
+  const monthlyOriginError = monthlyOriginEnabled ? monthlyOriginGenerationError(monthlyOriginProfile, monthlyOriginPlanning) : undefined;
+  const monthlyOriginRecord = monthlyOriginSnapshot(monthlyOriginProfile, monthlyOriginEnabled, monthlyOriginPlanning);
+  const monthlyOriginEvidenceLabel = monthlyOriginProfile.selectedLength === "all" ? "all month lengths" : `${monthlyOriginProfile.selectedLength}D`;
   const [monthlyBucketSetsAlways, setMonthlyBucketSetsAlways] = useState<MonthlyBucketSets | null>(null);
   const [monthlyIdealDrawState, setMonthlyIdealDrawState] = useState<MonthlyIdealDrawState | null>(null);
   const [stageIdealDrawState, setStageIdealDrawState] = useState<StageIdealDrawState | null>(null);
@@ -2178,7 +2212,6 @@ function AppInner(): JSX.Element {
   const [dgaDiamonds, setDgaDiamonds] = useState<any[]>([]);
   const [dgaPredictions, setDgaPredictions] = useState<number[]>([]);
   const [dgaDrawLabels, setDgaDrawLabels] = useState<string[]>([]);
-  const [dgaWfmqyhStart, setDgaWfmqyhStart] = useState<number>(0);
 
   // Compute current-month bucket sets directly from history so colour coding on the
   // Simulate Next strip is always available — even when Monthly Draws Summary panel
@@ -2225,9 +2258,6 @@ function AppInner(): JSX.Element {
     [dgaLiveMonthlyBuckets, monthlyBucketSetsAlways, monthlyConstraintPayload],
   );
 
-  const [numberCounts, setNumberCounts] = useState<number[]>([]);
-  const [minCount, setMinCount] = useState<number>(0);
-  const [maxCount, setMaxCount] = useState<number>(0);
   const [focusedDgaCol, setFocusedDgaCol] = useState<number | null>(null);
   const [dgaHoveredNumber, setDgaHoveredNumber] = useState<number | null>(null);
   const [engineRankingExpanded, setEngineRankingExpanded] = useState<boolean>(false);
@@ -2328,12 +2358,13 @@ function AppInner(): JSX.Element {
   const [independentTerminalShapeQuotaEnabled, setTerminalShapeQuotaEnabled] = useState(false);
   const [independentSelectedTerminalShapes, setSelectedTerminalShapes] = useState<string[]>([]);
   const [independentTerminalShapeAllocationBasis, setTerminalShapeAllocationBasis] = useState<"history" | "equal">("history");
+  const [terminalShapeSelectionMode, setTerminalShapeSelectionMode] = useState<TerminalShapeSelectionMode>("observed");
   const [terminalRunShapeLinkEnabled, setTerminalRunShapeLinkEnabled] = useState(false);
   const [terminalRunRuleEnabled, setTerminalRunRuleEnabled] = useState(false);
   const [manualTerminalRunMode, setTerminalRunMode] = useState<TerminalRunRuleOptions["mode"]>("allocation");
   const [manualSelectedTerminalRuns, setSelectedTerminalRuns] = useState<string[]>([]);
   const [terminalRunUseAllObserved, setTerminalRunUseAllObserved] = useState(false);
-  const [manualTerminalRunAllocationBasis, setTerminalRunAllocationBasis] = useState<"history" | "equal">("history");
+  const [manualTerminalRunAllocationBasis, setTerminalRunAllocationBasis] = useState<"history" | "equal">("equal");
   const [useTrickyRule, setUseTrickyRule] = useState<boolean>(false);
   const [trendLookback, setTrendLookback] = useState<number>(4);
   const [trendThreshold, setTrendThreshold] = useState<number>(0.02);
@@ -2456,6 +2487,8 @@ function AppInner(): JSX.Element {
     [filteredHistory],
   );
   const realFilteredHistory = realFilteredHistoryResult.history;
+  const dgaActiveColumns = useMemo(() => dgaActiveDrawIndices(realHistory, realFilteredHistory), [realHistory, realFilteredHistory]);
+  const dgaDrawDates = useMemo(() => realHistory.map(draw => draw.date), [realHistory]);
   const scoringGenerationProfile = useMemo(
     () => buildScoringGenerationProfile(realHistory, realFilteredHistory, {
       scope: "mains-plus-supps",
@@ -2886,9 +2919,10 @@ function AppInner(): JSX.Element {
     maxMonthlyFrequencyConstraints(
       monthlyConstraintPayload?.constraints,
       acceptanceNeedsEnabled ? effectiveMianCounts : null,
+      monthlyOriginCounts,
     )
-  ), [acceptanceNeedsEnabled, effectiveMianCounts, monthlyConstraintPayload]);
-  const activeRepeatMonthlyBuckets = monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
+  ), [acceptanceNeedsEnabled, effectiveMianCounts, monthlyConstraintPayload, monthlyOriginCounts]);
+  const activeRepeatMonthlyBuckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
   const repeatUnionMonthlyFeasibility = useMemo(() => {
     if (repeatUnionNumbers.size === 0 || !activeRepeatMonthlyBuckets) return null;
     const activeRequirements = MONTHLY_FREQUENCY_KEYS
@@ -2995,13 +3029,14 @@ function AppInner(): JSX.Element {
     maxMonthlyFrequencyConstraints(
       monthlyConstructiveEnabled ? monthlyConstraintPayload?.constraints : null,
       acceptanceNeedsEnabled ? effectiveMianCounts : null,
+      monthlyOriginCounts,
     )
-  ), [acceptanceNeedsEnabled, effectiveMianCounts, monthlyConstraintPayload, monthlyConstructiveEnabled]);
+  ), [acceptanceNeedsEnabled, effectiveMianCounts, monthlyConstraintPayload, monthlyConstructiveEnabled, monthlyOriginCounts]);
   const bucketCoveragePlannerCountTotal = useMemo(
     () => MONTHLY_FREQUENCY_KEYS.reduce((sum, key) => sum + Math.max(0, bucketCoveragePlannerCounts[key] ?? 0), 0),
     [bucketCoveragePlannerCounts],
   );
-  const bucketCoveragePlannerBuckets = monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
+  const bucketCoveragePlannerBuckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
   const bucketCoveragePlannerPoolSize = rwr45Enabled
     ? RWR45_CANDIDATE_COUNT
     : numCandidates * Math.max(1, overgenFactor);
@@ -3558,8 +3593,8 @@ function AppInner(): JSX.Element {
     if (typeof window === "undefined") return;
 
     const targetId = GENERATION_SETUP_SUMMARY_TARGET_IDS[target];
-    if (target === "terminalShapes" || target === "terminalRuns") {
-      const panel = document.getElementById(GENERATION_SETUP_SUMMARY_TARGET_IDS.compositionQuotas);
+    if (target === "terminalShapes" || target === "terminalRuns" || target === "selectedTerminal" || target === "monthlyOrigin") {
+      const panel = document.getElementById(target === "monthlyOrigin" ? "panel-monthly-bucket-transition-lab" : target === "selectedTerminal" ? "panel-generated-candidates" : GENERATION_SETUP_SUMMARY_TARGET_IDS.compositionQuotas);
       if (panel instanceof HTMLDetailsElement && !panel.open) {
         const summary = panel.querySelector("summary");
         if (summary instanceof HTMLElement) summary.click();
@@ -4223,21 +4258,15 @@ function AppInner(): JSX.Element {
 
   // Build DGA grid with a synthetic column only when simulatedDraw is set.
   // The grid always covers the FULL history so the user-exclusion strip on the
-  // right never leaves blank space.  Columns before wfmqyhStart are shown at
-  // reduced opacity by DGAVisualizer (those draws are outside the WFMQYH window).
+  // right never leaves blank space. DGAVisualizer receives the exact active
+  // column indices separately, including historical custom ranges.
   useEffect(() => {
     const allDraws = realHistory.length;
-    const winSize = realFilteredHistory.length;
-    if (winSize < 2) {
+    if (allDraws === 0) {
       setDgaDiamonds([]); setDgaPredictions([]); setDgaGrid([]); setDgaDrawLabels([]);
-      setDgaWfmqyhStart(0);
-      setNumberCounts([]); setMinCount(0); setMaxCount(0);
-      setHighlightMsg("Insufficient valid draws for visualization.");
+      setHighlightMsg("No real draws available for visualization.");
       return;
     }
-    // wfmqyhStart is the first 0-based column index that belongs to the
-    // WFMQYH window; everything before it is "full-history dim" context.
-    const winStart = Math.max(0, allDraws - winSize);
     let grid = buildDrawGrid(realHistory, 45, allDraws).map((row) => [...row, 0]);
     // drawLabels only covers the actual historical draws; the synthetic column
     // at grid index `allDraws` is exposed as the "Next" column inside DGAVisualizer.
@@ -4249,20 +4278,8 @@ function AppInner(): JSX.Element {
     const diamonds = findDiamondsAllRadii(grid, 1, 4);
     const predictions = getPredictedNumbers(diamonds, grid[0].length - 1);
     setDgaGrid(grid); setDgaDiamonds(diamonds); setDgaPredictions(predictions); setDgaDrawLabels(drawLabels);
-    setDgaWfmqyhStart(winStart);
-
-    // Heatmap counts are still based on the real windowed filteredHistory so they
-    // reflect analysis-relevant recency rather than all-time frequency.
-    const counts: number[] = Array(45).fill(0);
-    realFilteredHistory.forEach((draw) => {
-      draw.main.forEach((n) => (n >= 1 && n <= 45 ? counts[n - 1]++ : null));
-      draw.supp.forEach((n) => (n >= 1 && n <= 45 ? counts[n - 1]++ : null));
-    });
-    setNumberCounts(counts);
-    setMinCount(Math.min(...counts));
-    setMaxCount(Math.max(...counts));
     setHighlightMsg("");
-  }, [realHistory, realFilteredHistory, simulatedDraw]);
+  }, [realHistory, simulatedDraw]);
 
   useEffect(() => {
     const nextRatioOptions = computeOddEvenRatios(realFilteredHistory);
@@ -4285,16 +4302,28 @@ function AppInner(): JSX.Element {
     () => buildOddEvenRatioActiveShares(selectedRatios, ratioOptions),
     [ratioOptions, selectedRatios],
   );
+  const oddEvenQuotaRequested = rwr45Enabled ? RWR45_CANDIDATE_COUNT : numCandidates;
+  const selectedTerminalTemplate = useMemo(() => buildSelectedTerminalRule(
+    userSelectedNumbers, useSelectedTerminalShape, useSelectedTerminalRuns, selectionUnavailableNumbers,
+  ), [userSelectedNumbers, useSelectedTerminalShape, useSelectedTerminalRuns, selectionUnavailableNumbers]);
+  const selectedTerminalStatus = selectedTerminalTemplate.error ?? (selectedTerminalTemplate.rule
+    ? `Active across all 8 candidate numbers · ${useSelectedTerminalShape ? "shape" : ""}${useSelectedTerminalShape && useSelectedTerminalRuns ? " + " : ""}${useSelectedTerminalRuns ? "exact runs" : ""}`
+    : useSelectedTerminalShape || useSelectedTerminalRuns ? "Inactive: no numbers selected; current generation behavior unchanged." : "Off · current generation behavior unchanged.");
   const activeOddEvenRatioQuotas = useMemo(
-    () => buildOddEvenRatioQuotas(numCandidates, selectedRatios, ratioOptions),
-    [numCandidates, ratioOptions, selectedRatios],
+    () => buildOddEvenRatioQuotas(oddEvenQuotaRequested, selectedRatios, ratioOptions),
+    [oddEvenQuotaRequested, ratioOptions, selectedRatios],
   );
   const independentTerminalShapeOptions = useMemo(() => buildTerminalShapeOptions(realFilteredHistory), [realFilteredHistory]);
+  const independentShapeSelection = useMemo(() => resolveTerminalShapeSelection(terminalShapeSelectionMode,
+    independentSelectedTerminalShapes, independentTerminalShapeOptions, independentTerminalShapeAllocationBasis),
+  [terminalShapeSelectionMode, independentSelectedTerminalShapes, independentTerminalShapeOptions, independentTerminalShapeAllocationBasis]);
   const handleTerminalShapeEnabled = (enabled: boolean) => {
-    if (enabled && !independentSelectedTerminalShapes.length) {
-      setSelectedTerminalShapes(independentTerminalShapeOptions.filter((item) => item.count > 0).map((item) => item.shape));
-    }
     setTerminalShapeQuotaEnabled(enabled);
+  };
+  const handleTerminalShapeSelection = (shapes: string[]) => {
+    setTerminalShapeAllocationBasis(resolveTerminalShapeSelection("custom", shapes, independentTerminalShapeOptions, independentShapeSelection.allocationBasis).allocationBasis);
+    setSelectedTerminalShapes(shapes);
+    setTerminalShapeSelectionMode("custom");
   };
   const terminalRunHistoryEvidence = useMemo(() => terminalRunEvidence(realFilteredHistory, realHistory), [realFilteredHistory, realHistory]);
   const selectedTerminalRuns = useMemo(() => terminalRunUseAllObserved
@@ -4312,17 +4341,22 @@ function AppInner(): JSX.Element {
     ? linkedTerminalShapeEvidence(realFilteredHistory, terminalRunRuleOptions) : null,
   [terminalRunShapeLinkActive, realFilteredHistory, terminalRunRuleOptions]);
   const terminalShapeQuotaEnabled = terminalRunShapeLinkActive || independentTerminalShapeQuotaEnabled;
-  const selectedTerminalShapes = terminalShapeLinkEvidence?.selectedShapes ?? independentSelectedTerminalShapes;
+  const selectedTerminalShapes = terminalShapeLinkEvidence?.selectedShapes ?? independentShapeSelection.selectedShapes;
   const terminalShapeOptions = terminalShapeLinkEvidence?.shapeOptions ?? independentTerminalShapeOptions;
   const terminalShapeQuotaOptions = useMemo<TerminalShapeQuotaOptions>(() => ({
     enabled: terminalShapeQuotaEnabled, selectedShapes: selectedTerminalShapes,
     shapeOptions: terminalShapeOptions, finalRequested: numCandidates, sourceError: terminalShapeLinkEvidence?.error,
-    allocationBasis: terminalRunShapeLinkActive ? "history" : independentTerminalShapeAllocationBasis,
-  }), [terminalShapeQuotaEnabled, selectedTerminalShapes, terminalShapeOptions, numCandidates, terminalShapeLinkEvidence, terminalRunShapeLinkActive, independentTerminalShapeAllocationBasis]);
+    allocationBasis: terminalRunShapeLinkActive ? "history" : independentShapeSelection.allocationBasis,
+    selectionMode: terminalRunShapeLinkActive ? undefined : terminalShapeSelectionMode,
+  }), [terminalShapeQuotaEnabled, selectedTerminalShapes, terminalShapeOptions, numCandidates, terminalShapeLinkEvidence, terminalRunShapeLinkActive, independentShapeSelection.allocationBasis, terminalShapeSelectionMode]);
   const handleTerminalRunShapeLink = (enabled: boolean) => {
     setTerminalRunShapeLinkEnabled(enabled);
     if (enabled) setTerminalRunRuleEnabled(true);
   };
+  const predictorCompositionInput = useMemo<PredictorCompositionInput>(() => ({
+    history: realFilteredHistory, ratios: selectedRatios, shapes: terminalShapeQuotaOptions,
+    runs: terminalRunRuleOptions, linked: terminalRunShapeLinkActive,
+  }), [realFilteredHistory, selectedRatios, terminalShapeQuotaOptions, terminalRunRuleOptions, terminalRunShapeLinkActive]);
 
   // Minimum number of prior draws required for a stable OGA baseline.
   // Draws computed against fewer than this many draws produce unreliable scores
@@ -4796,6 +4830,7 @@ function AppInner(): JSX.Element {
   }
 
   function meetsMonthlyConstraints(candidate: CandidateSet): boolean {
+    if (monthlyOriginEnabled && !matchesMonthlyOriginMix(monthlyOriginProfile, [...candidate.main, ...candidate.supp])) return false;
     if (!monthlyConstraintPayload) return true;
     const { constraints, buckets } = monthlyConstraintPayload;
     const nums = [...candidate.main, ...candidate.supp];
@@ -4917,11 +4952,12 @@ function AppInner(): JSX.Element {
     if (!latestNeighbourSupportEnabled) return null;
     const hasMonthlyDrawSummaryCounts = !!monthlyConstraintPayload;
     const hasMianCounts = acceptanceNeedsEnabled;
-    if (!hasMonthlyDrawSummaryCounts && !hasMianCounts) return null;
+    if (!hasMonthlyDrawSummaryCounts && !hasMianCounts && !monthlyOriginEnabled) return null;
 
     const counts = maxMonthlyFrequencyConstraints(
       monthlyConstraintPayload?.constraints,
       hasMianCounts ? effectiveMianCounts : null,
+      monthlyOriginCounts,
     );
     const countSourceLabel = [
       hasMonthlyDrawSummaryCounts
@@ -4930,11 +4966,12 @@ function AppInner(): JSX.Element {
           : "Monthly Draws Summary post-filter counts"
         : null,
       hasMianCounts ? "MiAN post-filter counts" : null,
+      monthlyOriginEnabled ? "Monthly Origin exact mix" : null,
     ].filter(Boolean).join(" + ");
-    const analysisBuckets = monthlyConstructiveEnabled && monthlyConstraintPayload
+    const analysisBuckets = monthlyOriginEnabled && monthlyOriginProfile.currentBuckets ? monthlyOriginProfile.currentBuckets : monthlyConstructiveEnabled && monthlyConstraintPayload
       ? monthlyConstraintPayload!.buckets
       : monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? dgaLiveMonthlyBuckets;
-    const compatibilityBuckets = monthlyConstraintPayload?.buckets
+    const compatibilityBuckets = (monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : null) ?? monthlyConstraintPayload?.buckets
       ?? (hasMianCounts ? monthlyBucketSetsAlways ?? null : null);
 
     return buildLatestNeighbourStageMatchCompatibilityTrace({
@@ -4973,27 +5010,33 @@ function AppInner(): JSX.Element {
   };
 
   const terminalPlannerContext = useMemo(() => {
-    const buckets = monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
+    const buckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
     const hardBuckets = monthlyBucketSetsAlways ?? buckets;
     const excluded = new Set([...allExclusions, ...(acceptanceNeedsEnabled && acceptanceNeedsHardExclude && hardBuckets
       ? MONTHLY_FREQUENCY_KEYS.flatMap(key => effectiveMianCounts[key] === 0 ? [...hardBuckets[key]] : []) : [])]);
     return {
       available: Array.from({ length: 45 }, (_, i) => i + 1).filter(n => !excluded.has(n)),
       forced: generationForcedNumbers.filter(n => !excluded.has(n)),
-      monthly: { buckets, counts: maxMonthlyFrequencyConstraints(monthlyConstraintPayload?.constraints, acceptanceNeedsEnabled ? effectiveMianCounts : null) },
+      monthly: { buckets, counts: maxMonthlyFrequencyConstraints(monthlyConstraintPayload?.constraints, acceptanceNeedsEnabled ? effectiveMianCounts : null, monthlyOriginCounts) },
     };
-  }, [monthlyConstraintPayload, monthlyBucketSetsAlways, allExclusions, acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, generationForcedNumbers]);
+  }, [monthlyConstraintPayload, monthlyBucketSetsAlways, monthlyOriginEnabled, monthlyOriginProfile.currentBuckets, monthlyOriginCounts, allExclusions, acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, generationForcedNumbers]);
+  const terminalPlanPreview = useMemo(() => terminalRunRuleEnabled && selectedTerminalRuns.length && !rwr45Enabled
+    ? terminalCompositionPreview(terminalRunRuleOptions, terminalPlannerContext.available, terminalPlannerContext.forced, terminalPlannerContext.monthly) : null,
+  [terminalRunRuleEnabled, selectedTerminalRuns, rwr45Enabled, terminalRunRuleOptions, terminalPlannerContext]);
+  const terminalCompatibleShapes = useMemo(() => terminalPlanPreview && !terminalPlanPreview.error
+    ? [...new Set(terminalPlanPreview.cells.filter(cell => !selectedRatios.length || selectedRatios.includes(cell.ratio)).map(cell => cell.shape))] : undefined,
+  [terminalPlanPreview, selectedRatios]);
 
   const generationPreflight = useMemo(() => {
-    const counts = rwr45Enabled
+    const baseCounts = rwr45Enabled
       ? monthlyConstructiveEnabled && monthlyConstraintPayload ? monthlyConstraintPayload.constraints : zeroMonthlyFrequencyConstraints()
       : maxMonthlyFrequencyConstraints(monthlyConstraintPayload?.constraints, acceptanceNeedsEnabled ? effectiveMianCounts : null);
-    const buckets = monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
+    const counts = maxMonthlyFrequencyConstraints(baseCounts, monthlyOriginCounts);
+    const buckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
     const mianBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
     const mianExclusions = acceptanceNeedsEnabled && acceptanceNeedsHardExclude && mianBuckets
       ? MONTHLY_FREQUENCY_KEYS.flatMap((key) => effectiveMianCounts[key] === 0 ? [...mianBuckets[key]] : []) : [];
     const bypassedRules = [
-      selectedRatios.length ? "Odd/even quotas" : null,
       terminalShapeQuotaEnabled ? "Terminal shape quotas" : null,
       terminalRunRuleEnabled ? "Terminal run rules" : null,
       exactConstraintRows.some((row) => row.enabled) ? "Ending-digit count checks (derived hard exclusions still apply)" : null,
@@ -5003,15 +5046,19 @@ function AppInner(): JSX.Element {
       enableOGAForecastBias ? "OGA acceptance bias" : null,
     ].filter((label): label is string => !!label);
     return analyzeGenerationPreflight({
-      mode: rwr45Enabled ? "rwr45" : "standard", requested: numCandidates,
-      forcedNumbers: generationForcedNumbers, excludedNumbers: [...allExclusions, ...mianExclusions],
+      mode: rwr45Enabled ? "rwr45" : "standard", requested: oddEvenQuotaRequested,
+      forcedNumbers: generationForcedNumbers, excludedNumbers: [...allExclusions, ...mianExclusions,
+        ...(monthlyOriginEnabled && monthlyConstructiveEnabled && monthlyConstraintPayload?.boostPenalize && buckets ? [...buckets.undrawn] : [])],
       excludeUnselected: autoExcludeUnselected, userSelectedNumbers,
-      ratios: selectedRatios, ratioOptions, shapes: terminalShapeQuotaOptions, runs: terminalRunRuleOptions,
+      ratios: useTrickyRule ? [] : selectedRatios, ratioOptions, shapes: terminalShapeQuotaOptions, runs: terminalRunRuleOptions,
       endingDigits: [mainDigitGenerationOptions.main0, mainDigitGenerationOptions.main1, mainDigitGenerationOptions.main2,
         mainDigitGenerationOptions.main3, mainDigitGenerationOptions.main4, mainDigitGenerationOptions.main5,
         mainDigitGenerationOptions.main6, mainDigitGenerationOptions.main7, mainDigitGenerationOptions.main8, mainDigitGenerationOptions.main9],
       repeatedFamilies: repeatedTerminalFamiliesRule,
       monthly: { counts, buckets }, bypassedRules,
+      selectedTerminalRule: selectedTerminalTemplate.rule,
+      selectedTerminalError: selectedTerminalTemplate.error,
+      monthlyOriginError,
       ogaForecast: ogaForecastBiasOptions,
       requirements: [
         ...(previousNeighbourLatestDraw && (minRecentMatches > 0 || maxLastDrawMatchesEnabled) ? [{ label: "Last-draw overlap", numbers: [...previousNeighbourLatestDraw.main, ...previousNeighbourLatestDraw.supp],
@@ -5021,7 +5068,7 @@ function AppInner(): JSX.Element {
         ...(empiricalDroughtQuotaEffectiveMin > 0 ? [{ label: "Empirical drought quota", numbers: empiricalDroughtQuotaEligibleNumbers, min: empiricalDroughtQuotaEffectiveMin, target: "droughtGovernor" as const }] : []),
       ],
     });
-  }, [rwr45Enabled, numCandidates, monthlyConstructiveEnabled, monthlyConstraintPayload, acceptanceNeedsEnabled, acceptanceNeedsHardExclude,
+  }, [rwr45Enabled, oddEvenQuotaRequested, useTrickyRule, selectedTerminalTemplate, monthlyOriginCounts, monthlyOriginProfile, monthlyOriginEnabled, monthlyOriginError, monthlyConstructiveEnabled, monthlyConstraintPayload, acceptanceNeedsEnabled, acceptanceNeedsHardExclude,
     effectiveMianCounts, monthlyBucketSetsAlways, generationForcedNumbers, allExclusions, autoExcludeUnselected, userSelectedNumbers,
     selectedRatios, ratioOptions, terminalShapeQuotaOptions, terminalRunRuleOptions, mainDigitGenerationOptions, repeatedTerminalFamiliesRule,
     minRecentMatches, maxLastDrawMatchesEnabled, maxLastDrawMatchesValue, previousNeighbourLatestDraw, repeatUnionEnabled, repeatUnionNumbers,
@@ -5029,7 +5076,7 @@ function AppInner(): JSX.Element {
     terminalShapeQuotaEnabled, terminalRunRuleEnabled, exactConstraintRows, lastDrawOverlapRuleMode, latestNeighbourSupportEnabled, latestNeighbourSupportMode, enableOGAForecastBias, ogaForecastBiasOptions]);
 
   function buildGenerationCompatibilityAuditTraceLines(label: string, mode: "standard" | "rwr45" | "batch" = "standard"): string[] {
-    if (mode === "rwr45") return [`[TRACE] ${label} compatibility audit · RwR45 hard inclusions/exclusions and enabled constructive Acceptance Needs checked; standard evidence and terminal quotas bypassed; ${generationPreflight.blockers.length ? `blockers: ${generationPreflight.blockers.map((issue) => issue.message).join(" | ")}` : "no known conflict detected"}. Readiness post-filters can still reduce final rows.`];
+    if (mode === "rwr45") return [`[TRACE] ${label} compatibility audit · RwR45 selected-number terminal template, active odd/even quotas, hard inclusions/exclusions and enabled constructive Acceptance Needs checked jointly; standard evidence and separate terminal quotas bypassed; ${generationPreflight.blockers.length ? `blockers: ${generationPreflight.blockers.map((issue) => issue.message).join(" | ")}` : "no known conflict detected"}. Readiness/session post-filters can still reduce final rows.`];
     const activeHardGates: string[] = [];
     const blockers: string[] = [];
     const cautions: string[] = [];
@@ -5106,6 +5153,7 @@ function AppInner(): JSX.Element {
     const activeMonthlyCounts = maxMonthlyFrequencyConstraints(
       monthlyConstraintPayload?.constraints,
       acceptanceNeedsEnabled ? effectiveMianCounts : null,
+      monthlyOriginCounts,
     );
     const activeMonthlyTotal = MONTHLY_FREQUENCY_KEYS.reduce((sum, key) => sum + Math.max(0, activeMonthlyCounts[key] ?? 0), 0);
     const activeMonthlyParts = MONTHLY_FREQUENCY_KEYS
@@ -5116,7 +5164,7 @@ function AppInner(): JSX.Element {
       if (activeMonthlyTotal > 8) {
         blockers.push(`monthly bucket minimums total ${activeMonthlyTotal}/8`);
       }
-      const buckets = monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
+      const buckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
       if (!buckets) {
         cautions.push("monthly bucket counts are active but bucket state is unavailable");
       } else {
@@ -5233,8 +5281,10 @@ function AppInner(): JSX.Element {
     const lines = [
       `[TRACE] ${options.label} active setup · ${requestParts} · WFMQYH real ${realFilteredHistory.length}/${filteredHistory.length} · all real ${realHistory.length} · latest ${mostRecentDrawDateLabel}`,
       `[TRACE] ${options.label} active filters · hard ${hardFilterSummaryForTrace} · odd/even ${useTrickyRule ? "Tricky ON; ratio choices ignored" : ratioSummaryForTrace} · trend ${allowedTrendRatios.length ? allowedTrendRatios.join(", ") : "off"}`,
-      `[TRACE] ${options.label} terminal shape quotas ${terminalShapeQuotaEnabled ? `ON · shares ${terminalShapeQuotaOptions.allocationBasis === "equal" ? "manual equal (not historical support)" : "historical counts"} · ${terminalShapeLinkEvidence ? "matching run" : "WFMQYH"} valid eight-number draws ${terminalShapeOptions.reduce((sum, item) => sum + item.count, 0)} · requested targets ${Object.entries(buildTerminalShapeQuotas(options.requested, terminalShapeQuotaOptions)).map(([shape, count]) => `${shape}=${count}`).join(", ") || "none; selection needs attention"} · joint odd/even allocation${options.mode === "rwr45" ? " · bypassed by RwR45/PNUaRW45" : ""}` : "OFF"}`,
+      `[TRACE] ${options.label} terminal shape quotas ${terminalShapeQuotaEnabled ? `ON · selection ${terminalShapeLinkEvidence ? "Linked to runs" : terminalShapeSelectionModeLabel(terminalShapeSelectionMode)} · shares ${terminalShapeQuotaOptions.allocationBasis === "equal" ? "manual equal (not historical support)" : "historical counts"} · ${terminalShapeLinkEvidence ? "matching run" : "WFMQYH"} valid eight-number draws ${terminalShapeOptions.reduce((sum, item) => sum + item.count, 0)} · requested targets ${Object.entries(buildTerminalShapeQuotas(options.requested, terminalShapeQuotaOptions)).map(([shape, count]) => `${shape}=${count}`).join(", ") || "none; selection needs attention"} · joint odd/even allocation${options.mode === "rwr45" ? " · bypassed by RwR45/PNUaRW45" : ""}` : "OFF"}`,
       `[TRACE] ${options.label} terminal run rules ${terminalRunRuleEnabled ? `${terminalRunMode} · ${terminalRunUseAllObserved ? "all observed runs" : "manual selection"} · ${terminalRunHistoryEvidence.draws} valid real WFMQYH draws · selected ${selectedTerminalRuns.join(", ") || "none"} · ${terminalRunMode === "allocation" ? `${terminalRunAllocationBasis === "equal" ? "equal user allocation, not historical support" : "real WFMQYH count shares"} · assigned targets ${Object.entries(buildTerminalRunQuotas(options.requested, terminalRunRuleOptions)).map(([run, count]) => `${run}=${count}`).join(", ") || "none; selection needs attention"}` : "every selected run required"} · exact maximal circular runs; no sub-run credit${options.mode === "rwr45" ? " · bypassed by RwR45/PNUaRW45" : ""}` : "OFF"}`,
+      `[TRACE] ${options.label} selected-number terminal template: ${selectedTerminalTemplate.error ?? selectedTerminalRuleSummary(selectedTerminalTemplate.rule)}; requested shape ${useSelectedTerminalShape ? "ON" : "OFF"}, runs ${useSelectedTerminalRuns ? "ON" : "OFF"}.`,
+      `[TRACE] Monthly Bucket Origin Profile ${monthlyOriginEnabled ? `ON experimental ${monthlyOriginProfile.version}; target mode ${monthlyOriginTargetMode}; profile target ${monthlyOriginRecord.target.targetDrawDate} D${monthlyOriginRecord.target.targetDrawOrdinal}/${monthlyOriginRecord.target.targetMonthExpectedDrawCount}; calendar target ${monthlyOriginPlanning.calendarTarget.targetDrawDate}; profile-only target choice, other panel targets unchanged; evidence ${monthlyOriginEvidenceLabel}, ${monthlyOriginRecord.trials} completed months; means [${monthlyOriginRecord.originMean?.map(value => value.toFixed(3)).join(", ") ?? "none"}]; exact whole mix ${monthlyOriginRecord.wholeMix ? formatOriginMix(monthlyOriginRecord.wholeMix) : "unavailable"}; observed ${monthlyOriginRecord.wholeMixOccurrences}/${monthlyOriginRecord.trials}; nearest observed joint mix, not independent rounding; ${monthlyOriginTargetMode === "afterHistory" ? "configuration experiment, known-result tuning is retrospective; " : ""}${monthlyOriginError ?? "no validated predictive advantage claimed"}` : "OFF; inspection only; no generation effect"}.`,
       `[TRACE] Terminal run / shape link ${terminalShapeLinkEvidence ? `ON · ${terminalShapeLinkEvidence.modelVersion} · ${terminalRunMode === "requireAll" ? "all" : "any"} selected exact runs · ${terminalShapeLinkEvidence.matchingDraws}/${terminalShapeLinkEvidence.sourceDraws} matching valid real WFMQYH draws · counted once per draw · ${terminalShapeLinkEvidence.error ?? terminalShapeOptions.filter((row) => row.count > 0).map((row) => `${row.shape}: ${row.count} draws/${row.percent.toFixed(1)}%`).join(", ")}${options.mode === "rwr45" ? " · bypassed by RwR45/PNUaRW45" : ""}` : terminalRunShapeLinkEnabled ? "paused; run rules off; independent shape settings active" : "OFF; independent shape settings"}`,
       `[TRACE] ${options.label} active recency · ${latestNeighbourSupportTraceLabel(latestNeighbourSupportMode)} ${latestNeighbourSupportEnabled ? "ON" : "off"} · latest ±1/±2 forced ${previousNeighbourConstraintNumbers.length ? previousNeighbourConstraintNumbers.join(", ") : "off"} · drought quotas ${droughtQuotaSummary}`,
       previousNeighbourAtlasEvidence
@@ -5252,7 +5302,7 @@ function AppInner(): JSX.Element {
 	    }
       lines.push(...buildGenerationCompatibilityAuditTraceLines(options.label, options.mode));
       lines.push(...effectiveSettingsTrace(effectiveSettingsLedger));
-      if (options.mode === "rwr45") lines.push("[TRACE] Effective Settings above describe configured standard generation. RwR45 bypasses evidence weights and quotas as reported separately.");
+      if (options.mode === "rwr45") lines.push("[TRACE] Effective Settings above describe configured standard generation. RwR45 honors selected-number terminal templates, active odd/even quotas and constructive monthly minimums; evidence weights and separate terminal quotas are bypassed as reported separately.");
 
 	    return lines;
 	  }
@@ -5428,8 +5478,13 @@ function AppInner(): JSX.Element {
       const result = generateRwR45Candidates(Math.random, {
         forcedNumbers: generationForcedNumbers,
         excludedNumbers: rwr45ExcludedNumbers,
+        oddEvenRatios: useTrickyRule ? [] : selectedRatios,
+        oddEvenRatioOptions: ratioOptions,
+        selectedTerminalRule: selectedTerminalTemplate.rule,
         debug: traceVerbose,
-        monthlyAcceptanceNeeds: monthlyConstructiveEnabled && monthlyConstraintPayload
+        monthlyAcceptanceNeeds: monthlyOriginEnabled && monthlyOriginProfile.currentBuckets && monthlyOriginCounts
+          ? { constraints: maxMonthlyFrequencyConstraints(monthlyOriginCounts, monthlyConstructiveEnabled ? monthlyConstraintPayload?.constraints : null), buckets: monthlyOriginProfile.currentBuckets }
+          : monthlyConstructiveEnabled && monthlyConstraintPayload
           ? {
             constraints: monthlyConstraintPayload.constraints,
             buckets: monthlyConstraintPayload.buckets,
@@ -5441,11 +5496,15 @@ function AppInner(): JSX.Element {
         previousNeighbourLatestDraw,
         "mains-plus-supps",
       ));
+      if (monthlyOriginEnabled) {
+        processedCandidates = processedCandidates.filter(candidate => matchesMonthlyOriginMix(monthlyOriginProfile, [...candidate.main, ...candidate.supp]));
+        setTraceMaybe(lines => [...lines, `[TRACE] RwR45 Monthly Origin exact-mix check: ${processedCandidates.length}/${result.candidates.length} retained.`]);
+      }
       const readinessFilterResult = applyConfiguredReadinessHardFilters(processedCandidates);
       processedCandidates = readinessFilterResult.candidates;
       const dt = Math.round(performance.now() - t0);
       processedCandidates = captureGenerationSessionCandidates(processedCandidates);
-      const compositionBuckets = monthlyConstructiveEnabled && monthlyConstraintPayload
+      const compositionBuckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstructiveEnabled && monthlyConstraintPayload
         ? monthlyConstraintPayload.buckets : monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
       const composition = captureRwR45Composition(processedCandidates, compositionBuckets,
         `${planningDrawContext.targetMonthLabel} before D${planningDrawContext.targetDrawOrdinal}; latest real draw ${mostRecentDrawDateLabel}`);
@@ -5453,17 +5512,28 @@ function AppInner(): JSX.Element {
       recordPredictionCaptureOutput("generated", processedCandidates);
 
       setCandidates(processedCandidates);
-      setRatioSummary(summarizeOddEvenRatios(
+      const rwrRatioSummary = summarizeOddEvenRatios(
         processedCandidates,
         RWR45_CANDIDATE_COUNT,
         RWR45_CANDIDATE_COUNT,
-      ));
-      setQuotaWarning(undefined);
+        result.oddEvenQuotas,
+      );
+      const rwrRatioShortfalls = Object.entries(result.oddEvenQuotas ?? {})
+        .map(([ratio, target]) => ({ ratio, missing: target - (rwrRatioSummary.acceptedRatios[ratio] ?? 0) }))
+        .filter(({ missing }) => missing > 0);
+      const rwrRatioWarning = result.error ?? (rwrRatioShortfalls.length
+        ? `RwR45 odd/even quota shortfall after readiness/session post-filters: ${rwrRatioShortfalls.map(({ ratio, missing }) => `${ratio}:${missing}`).join(", ")}. Selected ratios were not relaxed.`
+        : undefined);
+      setRatioSummary(rwrRatioSummary);
+      setQuotaWarning(rwrRatioWarning);
       setSelectedCandidateIdx(0);
       setTraceMaybe((t) => [
         ...t,
+        ...(monthlyOriginEnabled ? ["[TRACE] RwR45 monthly constraint source: Monthly Bucket Origin Profile exact mix, merged with any enabled constructive Acceptance Needs. References to monthly Acceptance Needs below describe this shared bucket mechanism, not an automatic change to the user's Acceptance Needs switch."] : []),
         ...result.traceLines,
         ...generatedCompositionTrace(composition),
+        ...(rwrRatioWarning ? [`[TRACE] ${rwrRatioWarning}`] : []),
+        ...(result.oddEvenQuotas ? [`[TRACE] PNUaRW45 final odd/even allocation: ${Object.entries(result.oddEvenQuotas).map(([ratio, target]) => `${ratio} ${rwrRatioSummary.acceptedRatios[ratio] ?? 0}/${target}`).join(" · ")} (displayed/target).`] : [selectedTerminalTemplate.rule ? "[TRACE] PNUaRW45 no active odd/even ratios; selected terminal template remains enforced." : "[TRACE] PNUaRW45 no active odd/even ratios: original random-coverage construction used."]),
         ...(readinessHardFiltersActive || totalReadinessHardFilterRejects(readinessFilterResult.rejects) > 0 || readinessFilterResult.skipped.length > 0
           ? [
             `[TRACE] RwR45 / PNUaRW45: Rdy component hard filters ${readinessHardFilterSummary}; rejected IDM:${readinessFilterResult.rejects.idm} Conv:${readinessFilterResult.rejects.conv} OGA:${readinessFilterResult.rejects.oga}`,
@@ -5670,6 +5740,7 @@ function AppInner(): JSX.Element {
         : undefined,
       terminalShapeQuotaOptions,
       terminalRunRuleOptions,
+      selectedTerminalRule: selectedTerminalTemplate.rule,
     };
 
     // Trace callback: appends messages as they arrive from the worker
@@ -5705,7 +5776,7 @@ function AppInner(): JSX.Element {
         "mains-plus-supps",
       );
       let monthlyRejects = 0;
-      if (monthlyConstraintPayload) {
+      if (monthlyConstraintPayload || monthlyOriginEnabled) {
         processedCandidates = processedCandidates.filter((c) => {
           const ok = meetsMonthlyConstraints(c);
           if (!ok) monthlyRejects += 1;
@@ -5874,6 +5945,11 @@ function AppInner(): JSX.Element {
   };
 
   const runBatch = (target: number, traceLabel: string, options: { emitPreflight?: boolean } = {}) => {
+    if (monthlyOriginEnabled && generationPreflight.blockers.length) {
+      setTraceMaybe(lines => [...lines, ...generationPreflightTrace(generationPreflight)]);
+      setQuotaWarning(generationPreflight.blockers.map(issue => issue.message).join(" "));
+      throw new Error("Monthly origin experiment blocked by the conflicts listed in Trace.");
+    }
     const emitPreflight = options.emitPreflight ?? true;
     const entropyThresholdEff = entropyEnabled ? entropyThreshold : 0;
     const hammingThresholdEff = hammingEnabled ? hammingThreshold : 0;
@@ -6061,6 +6137,8 @@ function AppInner(): JSX.Element {
       undefined,
       { ...terminalShapeQuotaOptions, finalRequested: target },
       { ...terminalRunRuleOptions, finalRequested: target },
+      undefined,
+      selectedTerminalTemplate.rule,
     );
 
     const monthlyTrace = buildMonthlyTrace();
@@ -6078,7 +6156,7 @@ function AppInner(): JSX.Element {
       "mains-plus-supps",
     ));
     let monthlyRejects = 0;
-    if (monthlyConstraintPayload) {
+    if (monthlyConstraintPayload || monthlyOriginEnabled) {
       processed = processed.filter((c) => {
         const ok = meetsMonthlyConstraints(c);
         if (!ok) monthlyRejects += 1;
@@ -6531,7 +6609,7 @@ function AppInner(): JSX.Element {
       target: "endingBuckets",
       targetLabel: "Go to Shape & Bucket Quotas",
       items: [
-        { label: "Terminal shape quotas", value: terminalShapeQuotaEnabled ? `${terminalShapeLinkEvidence ? "Linked to runs; " : ""}${terminalShapeQuotaOptions.allocationBasis === "equal" ? "Equal manual shares; " : "Historical shares; "}${selectedTerminalShapes.join(", ") || "ON; none selected"}` : "off" },
+        { label: "Terminal shape quotas", value: terminalShapeQuotaEnabled ? `${terminalShapeLinkEvidence ? "Linked to runs" : terminalShapeSelectionModeLabel(terminalShapeSelectionMode)}; ${terminalShapeQuotaOptions.allocationBasis === "equal" ? "Equal manual shares; " : "Historical shares; "}${selectedTerminalShapes.join(", ") || "ON; none selected"}` : "off" },
         { label: "Exact terminal runs", value: terminalRunRuleEnabled ? `${terminalRunUseAllObserved ? "all observed" : "manual"} · ${terminalRunMode}${terminalRunMode === "allocation" ? ` (${terminalRunAllocationBasis === "equal" ? "equal user allocation" : "WFMQYH count shares"})` : ""}: ${selectedTerminalRuns.join(", ") || "none selected"}` : "off" },
         { label: "End limits", value: endDigitSetSummary },
         { label: "Repeated families", value: repeatedTerminalFamiliesSummary },
@@ -6568,6 +6646,7 @@ function AppInner(): JSX.Element {
     { key: "ratios", text: `Ratios ${selectedRatios.length ? selectedRatios.join(" ") : "off"}`, target: "ratios", targetLabel: "Go to odd/even ratio controls" },
     { key: "terminal-shapes", text: `Terminal shapes ${terminalShapeQuotaEnabled ? `${selectedTerminalShapes.length} ${terminalShapeLinkEvidence ? "linked" : "selected"}` : "off"}`, target: "terminalShapes", targetLabel: "Go to Terminal Repetition Shapes" },
     { key: "terminal-runs", text: `Terminal runs ${terminalRunRuleEnabled ? `${terminalRunMode} ${selectedTerminalRuns.length} selected` : "off"}`, target: "terminalRuns", targetLabel: "Go to Terminal Run Quotas" },
+    { key: "selected-terminal", text: `Selected terminal template ${selectedTerminalTemplate.rule ? "active" : selectedTerminalTemplate.error ? "needs 8 numbers" : "off"}`, target: "selectedTerminal", targetLabel: "Go to selected-number terminal rules" },
     { key: "numbers", text: `Numbers diagnostic ${formatScoringInfluenceLabel(scoringGenerationInfluence)}`, target: "numbersDiagnostic", targetLabel: "Go to Numbers diagnostic influence" },
     { key: "drought", text: `Drought governor ${droughtEvidenceGovernorProfile.summaryLabel}`, target: "droughtGovernor", targetLabel: "Go to Drought Evidence Governor" },
     { key: "monthly-transition", text: `Monthly transition ${monthlyTransitionDisplaySummary}`, target: "monthlyTransition", targetLabel: "Go to Monthly Bucket Transition Governor" },
@@ -6577,12 +6656,15 @@ function AppInner(): JSX.Element {
     { key: "carry-over", text: `Carry-over ${monthEndCarryOverBiasEnabled ? monthEndCarryOverStrengthSettings.label : "off"}`, target: "carryOver", targetLabel: "Go to month-end carry-over controls" },
     { key: "stage-idm", text: `Stage IDM ${stageIdealDrawState ? `${stageIdealDrawState.comparableMonthCount} comps` : "unavailable"}`, target: "stageIdm", targetLabel: "Go to Stage IDM in Monthly Draws Summary" },
     { key: "bucket-plan", text: `Bucket plan ${bucketCoveragePlannerEnabled ? `${bucketCoveragePlannerPreview.label}${bucketCoveragePlannerIgnoreUndrawn ? " · 0x random" : ""}` : "off"}`, target: "bucketPlan", targetLabel: "Go to Bucket Coverage Planner" },
+    { key: "monthly-origin", text: `Origin profile ${monthlyOriginEnabled ? monthlyOriginError ? "needs attention" : "on" : "off"}`, target: "monthlyOrigin", targetLabel: "Go to Monthly Bucket Origin Profile" },
   ];
 
   const effectiveSettingsLedger: EffectiveSettingsLedger = withRestoredSettingSources({
     version: SETTINGS_MODEL_VERSION,
     rows: [
-      { id: "generation-mode", label: "Generation mode", requested: rwr45Enabled ? "RwR45" : "Standard", applied: rwr45Enabled ? "Random coverage; evidence weights and quotas bypassed" : `Count ${numCandidates}; overgen ${overgenFactor}x; attempts ${attemptMultiplier} per pool row`, source: "Control", effect: "Generation path", scope: "Main generator", reason: "The rows below describe standard-mode configuration; RwR45 bypasses evidence settings. Trace reports each run's actual path." },
+      { id: "generation-mode", label: "Generation mode", requested: rwr45Enabled ? "RwR45" : "Standard", applied: rwr45Enabled ? "Random coverage; active odd/even quotas and constructive monthly counts honored; evidence weights and terminal quotas bypassed" : `Count ${numCandidates}; overgen ${overgenFactor}x; attempts ${attemptMultiplier} per pool row`, source: "Control", effect: "Generation path", scope: "Main generator", reason: "The rows below describe standard-mode configuration; RwR45 bypasses evidence settings. Trace reports each run's actual path." },
+      { id: "selected-terminal", label: "Selected-number terminal rules", requested: `Shape ${useSelectedTerminalShape ? "On" : "Off"}; runs ${useSelectedTerminalRuns ? "On" : "Off"}`, applied: selectedTerminalStatus, source: "Control", effect: "Hard composition filter", scope: "All 8 numbers; standard, batch and RwR45", reason: selectedTerminalRuleSummary(selectedTerminalTemplate.rule) },
+      { id: "monthly-origin", label: "Monthly Bucket Origin Profile", requested: monthlyOriginEnabled ? `On (experimental); ${monthlyOriginTargetMode}` : "Off", applied: monthlyOriginEnabled ? monthlyOriginError ?? (monthlyOriginRecord.wholeMix ? formatOriginMix(monthlyOriginRecord.wholeMix) : "No mix") : "Inspection only", source: "Control", effect: "Exact eight-number origin mix", scope: `${monthlyOriginEvidenceLabel} completed months; ${monthlyOriginRecord.target.targetDrawDate} D${monthlyOriginRecord.target.targetDrawOrdinal}; standard, batch, RwR45`, reason: `Nearest observed joint mix to unrounded means; ${monthlyOriginRecord.trials} months. Calendar target ${monthlyOriginPlanning.calendarTarget.targetDrawDate}; profile-only target choice. No predictive advantage established. Other rules and panel targets are not changed.` },
       { id: "oga-acceptance", label: "OGA acceptance bias", requested: enableOGAForecastBias ? "On" : "Off", applied: rwr45Enabled && enableOGAForecastBias ? "Bypassed by RwR45" : ogaForecastBiasSummary(ogaForecastBiasOptions), source: "Control", effect: "Candidate acceptance gate", scope: `${ogaForecastStats.n} active real draws; reference ${ogaForecastBiasOptions.baselineLabel}`, reason: "Selected deciles are authoritative; weights control algorithm acceptance, not quotas or winning probabilities. Low/Mid/High applies only with no detailed selections. Cutoff ties go to the lower interval." },
       { id: "numbers", label: "Numbers diagnostic influence", requested: scoringGenerationInfluence, applied: activeScoringGenerationProfile ? activeScoringGenerationProfile.traceLabel : "Off", source: "Control", effect: "Sampling and survivor ranking", scope: historyWindowName, reason: "Number ranks use Light 0.9-1.2x, Normal 0.75-1.55x, Strong 0.55-2.2x; tied scores are neutral. Diagnostic support, not win probability." },
       { id: "selected", label: "Selected-number boost", requested: selectedBoostEnabled ? `${selectedBoostFactor}x` : "Off", applied: selectedBoostEnabled ? `${selectedBoostFactor}x for [${userSelectedNumbers.join(", ") || "none"}]` : "Off", source: "Control", effect: "Sampling", scope: "User selection", reason: "Selection alone does not enable this boost. Forced inclusion is a separate constraint." },
@@ -6641,6 +6723,14 @@ function AppInner(): JSX.Element {
     });
   };
 
+  const [supplementaryRoleAuditRequest, setSupplementaryRoleAuditRequest] = useState(0);
+  const handleViewSupplementaryRoleAudit = () => {
+    setSupplementaryRoleAuditRequest(request => request + 1);
+    const panel = document.getElementById("panel-supplementary-appearance-rankings");
+    if (!(panel instanceof HTMLDetailsElement)) return;
+    if (!panel.open) (panel.querySelector("summary") as HTMLElement | null)?.click();
+  };
+
   const handleSaveEvidencePortfolio = (snapshot: EvidencePortfolioSnapshot, reviewed: boolean) => {
     const prepared = preparePortfolioHistory(realHistory).draws;
     if (portfolioHistoryFingerprint(prepared) !== snapshot.historyFingerprint || snapshot.targetDate !== planningDrawContext.targetDrawDate) {
@@ -6670,11 +6760,14 @@ function AppInner(): JSX.Element {
       || predictorConstraintKey(generationForcedNumbers, allExclusions) !== predictorConstraintKey(snapshot.constraints.forced, snapshot.constraints.excluded)) {
       throw new Error("History, target or number constraints changed. Create a new Predictor batch before saving.");
     }
+    if (snapshot.composition && JSON.stringify(freezePredictorComposition(predictorCompositionInput)) !== JSON.stringify(snapshot.composition.settings)) {
+      throw new Error("Composition settings or their source changed. Review a new Predictor batch before saving.");
+    }
     const entries = loadPredictionJournalEntries();
     if (entries.some(entry => entry.windfallPredictor?.id === snapshot.id)) return;
     const entry = createWindfallPredictorEntry(snapshot, reviewed);
     savePredictionJournalEntries([entry, ...entries]);
-    setTraceMaybe(lines => [...lines, `[TRACE] Windfall Predictor ${snapshot.version} saved: target ${snapshot.targetDate} D${snapshot.ordinal}/${snapshot.monthLength}; ${snapshot.liveDates.length} current-month live draws; ${snapshot.trainingMonths.length} completed training months; seed ${snapshot.seed}; 4 games + 4 unplayed controls; gated families ${snapshot.audits.filter(audit => audit.cleared).map(audit => audit.family).join(", ") || "none (neutral)"}; forced [${snapshot.constraints.forced.join(", ") || "none"}]; excluded [${snapshot.constraints.excluded.join(", ") || "none"}]; journal ${entry.id}. Entertainment only.`]);
+    setTraceMaybe(lines => [...lines, `[TRACE] Windfall Predictor ${snapshot.version} saved: target ${snapshot.targetDate} D${snapshot.ordinal}/${snapshot.monthLength}; ${snapshot.liveDates.length} current-month live draws; ${snapshot.trainingMonths.length} completed training months; seed ${snapshot.seed}; ${snapshot.games.length} games + ${snapshot.controls.length} unplayed controls; composition ${snapshot.composition ? `ON; ${snapshot.composition.countChoice}; targets ${JSON.stringify(snapshot.composition.targets)}; source ${snapshot.composition.settings.sourceFingerprint}` : "OFF"}; gated families ${snapshot.audits.filter(audit => audit.cleared).map(audit => audit.family).join(", ") || "none (neutral)"}; forced [${snapshot.constraints.forced.join(", ") || "none"}]; excluded [${snapshot.constraints.excluded.join(", ") || "none"}]; journal ${entry.id}. Entertainment only.`]);
   };
 
   const handleNextDrawEvidenceJournalDraft = (result: NextDrawEvidenceResult) => {
@@ -7646,9 +7739,9 @@ function AppInner(): JSX.Element {
                   <span style={{ display: "block", fontSize: 11, color: "#64748b" }}>
                     Source: {count} draw{count === 1 ? "" : "s"} · {realFilteredHistory.length ? `${(count / realFilteredHistory.length * 100).toFixed(1)}%` : "share unavailable"}
                   </span>
-                  {selected && !useTrickyRule && !rwr45Enabled && (
+                  {selected && !useTrickyRule && (
                     <span style={{ display: "block", fontSize: 11, color: "#174ea6", fontWeight: 800 }}>
-                      Active: {activeShare.toFixed(1)}% · quota target {target}/{numCandidates}
+                      Active: {activeShare.toFixed(1)}% · quota target {target}/{oddEvenQuotaRequested}
                     </span>
                   )}
                 </span>
@@ -7658,7 +7751,11 @@ function AppInner(): JSX.Element {
         </div>
         <div aria-live="polite" style={{ fontSize: 12, color: "#475569", marginTop: 10, lineHeight: 1.45 }}>
           {rwr45Enabled
-            ? "RwR45 / PNUaRW45 bypasses odd/even quotas, so these targets are not applied in that mode."
+            ? useTrickyRule
+              ? "Odd/even selections are paused by Tricky Rule. RwR45 bypasses Tricky Rule and uses its original random coverage. Turn Tricky Rule off to apply your ratios."
+              : selectedRatios.length
+                ? "RwR45 allocates 7 rows across the selected ratios using rebalanced WFMQYH shares and largest-remainder rounding. Small shares can receive 0 rows. Forced numbers, exclusions and enabled constructive monthly counts still apply; global main reuse is permitted if needed and disclosed in Trace. Later filters can reduce final rows."
+              : "RwR45 has no selected odd/even ratios. Original random coverage is used unless a selected-number terminal template is active."
             : selectedRatios.length > 0
               ? "Selected ratios are rebalanced to 100% from their relative WFMQYH draw counts. Deselecting a ratio redistributes its share; it does not reduce the requested candidate count. Integer quota targets use largest-remainder rounding. Later filters can still cause a reported shortfall."
               : "No odd/even quota is active. Select one or more ratios to allocate 100% of the requested candidates across them."}
@@ -7671,6 +7768,13 @@ function AppInner(): JSX.Element {
         </div>}
         <TerminalCompositionPlanner runs={terminalRunRuleOptions} shapes={terminalShapeQuotaOptions} linked={terminalRunShapeLinkActive}
           bypassed={rwr45Enabled} {...terminalPlannerContext} selectedRatios={selectedRatios} observedRatios={ratioOptionValues}
+          preview={terminalPlanPreview} busy={isGenerating || isBatching || isBatchSessionRunning}
+          onSimpleSetup={() => {
+            setSelectedTerminalRuns([...selectedTerminalRuns]);
+            setTerminalRunUseAllObserved(false);
+            setTerminalRunMode("allocation"); setTerminalRunAllocationBasis("equal");
+            setTerminalRunShapeLinkEnabled(false); setTerminalShapeQuotaEnabled(false);
+          }}
           blockers={generationPreflight.blockers} onEnabledChange={setTerminalRunRuleEnabled}
           onIntentChange={intent => { setTerminalRunMode(intent === "together" ? "requireAll" : "allocation"); setTerminalRunAllocationBasis(intent === "alternatives" ? "equal" : "history"); }}
           onShapeModeChange={mode => {
@@ -7679,13 +7783,9 @@ function AppInner(): JSX.Element {
             else handleTerminalShapeEnabled(mode === "independent");
           }}
           onRunsChange={setSelectedTerminalRuns} onRatiosChange={setSelectedRatios} />
-        <TerminalShapeQuotaControls options={terminalShapeQuotaOptions} requested={numCandidates} bypassed={rwr45Enabled}
-          outputSnapshot={rwR45Composition}
-          onEnabledChange={handleTerminalShapeEnabled} onSelectionChange={setSelectedTerminalShapes}
-          onAllocationBasisChange={setTerminalShapeAllocationBasis}
-          linkedEvidence={terminalShapeLinkEvidence ?? undefined} />
         <TerminalRunQuotaControls plannerManaged options={terminalRunRuleOptions} sourceDraws={terminalRunHistoryEvidence.draws} requested={numCandidates} bypassed={rwr45Enabled}
           outputSnapshot={rwR45Composition}
+          choiceContext={terminalPlannerContext} busy={isGenerating || isBatching || isBatchSessionRunning}
           onAllObservedChange={setTerminalRunUseAllObserved}
           shapeLink={{ enabled: terminalRunShapeLinkEnabled, active: terminalRunShapeLinkActive,
             matchingDraws: terminalShapeLinkEvidence?.matchingDraws ?? 0, shapeCount: terminalShapeLinkEvidence?.selectedShapes.length ?? 0,
@@ -7697,11 +7797,25 @@ function AppInner(): JSX.Element {
               setTerminalRunAllocationBasis(options.allocationBasis ?? "history");
             }
           }} />
+        <TerminalShapeQuotaControls options={terminalShapeQuotaOptions} requested={numCandidates} bypassed={rwr45Enabled}
+          outputSnapshot={rwR45Composition}
+          onEnabledChange={handleTerminalShapeEnabled} onSelectionChange={handleTerminalShapeSelection}
+          onSelectionModeChange={setTerminalShapeSelectionMode}
+          onEditIndependently={() => setTerminalRunShapeLinkEnabled(false)}
+          busy={isGenerating || isBatching || isBatchSessionRunning}
+          compatibleShapes={terminalCompatibleShapes}
+          onAllocationBasisChange={setTerminalShapeAllocationBasis}
+          linkedEvidence={terminalShapeLinkEvidence ?? undefined} />
         </div>
       </CollapsibleSection>
 
       <CollapsibleSection panelId="odd-even-ratio-cadence" title={<b>Odd/Even Ratio Cadence</b>} summaryHint="Observed ratio timeline and intervals" defaultOpen={false} deferContentWhileCollapsed>
         <OddEvenRatioCadencePanel draws={realFilteredHistory} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="supplementary-appearance-rankings" title={<b>Supplementary Appearance Rankings</b>}
+        summaryHint="Supp counts and ranks · All History, WFMQYH and selected month · observe-only" defaultOpen={false} deferContentWhileCollapsed>
+        <SupplementaryAppearancePanel history={history} windowHistory={realFilteredHistory} windowLabel={historyWindowName} auditReviewRequest={supplementaryRoleAuditRequest} />
       </CollapsibleSection>
 
       <CollapsibleSection
@@ -8152,6 +8266,9 @@ function AppInner(): JSX.Element {
           monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
           monthlyTransitionBypassed={rwr45Enabled}
           onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
+          originProfile={{ profile: monthlyOriginProfile, enabled: monthlyOriginEnabled, onEnabledChange: setMonthlyOriginEnabled, busy: isGenerating || isBatching || isBatchSessionRunning,
+            planning: monthlyOriginPlanning, onTargetModeChange: setMonthlyOriginTargetMode,
+            onScopeChange: setMonthlyOriginScope, generationError: monthlyOriginError ?? (monthlyOriginEnabled ? generationPreflight.blockers.map(issue => issue.message).join(" ") : undefined) }}
         />
       </CollapsibleSection>
 
@@ -8310,8 +8427,9 @@ function AppInner(): JSX.Element {
         summary="Create, compare, compress, and simulate candidate sets while keeping generation rules visible."
       />
 
-      <CollapsibleSection panelId="windfall-predictor" title="Windfall Predictor" summaryHint="entertainment-only experimental four-game suggestions and real-outcome review" defaultOpen={false} deferContentWhileCollapsed>
+      <CollapsibleSection panelId="windfall-predictor" title="Windfall Predictor" summaryHint="entertainment-only experimental suggestions and real-outcome review" defaultOpen={false} deferContentWhileCollapsed>
         <WindfallPredictorPanel history={realHistory} targetDate={planningDrawContext.targetDrawDate}
+          compositionInput={predictorCompositionInput}
           forced={generationForcedNumbers} excluded={allExclusions} onSave={handleSaveWindfallPredictor}
           onViewJournal={handleViewPredictionEntries} onSimulate={handleSimulatePredictorGame} />
       </CollapsibleSection>
@@ -9154,6 +9272,13 @@ function AppInner(): JSX.Element {
                       <div className="windfall-constraint-section__subtitle">
                         Boost or punish candidate-number decades without changing the hard ending limits above.
                       </div>
+                      <div className="windfall-constraint-section__subtitle">
+                        Current-month totals: {currentMonthDecadeTotals.month} · {currentMonthDecadeTotals.draws} valid recorded real draw{currentMonthDecadeTotals.draws === 1 ? "" : "s"}, mains + supps.
+                        {" "}Independent of WFMQYH; number chips and draw results below still use WFMQYH mains.
+                        {currentMonthDecadeTotals.draws === 0 && " No recorded draws this month yet; no earlier month is substituted."}
+                        {currentMonthDecadeTotals.omittedSourceRows > 0 && ` Source validation omitted ${currentMonthDecadeTotals.omittedSourceRows} simulated, invalid, duplicate, conflicting or off-schedule loaded rows.`}
+                        {currentMonthDecadeTotals.futureMonthRows > 0 && ` ${currentMonthDecadeTotals.futureMonthRows} future-dated month rows are not counted.`}
+                      </div>
                     </div>
                     <div className="windfall-constraint-section__grid windfall-constraint-section__grid--decade">
                     {mainDecadeConstraintRows.map(({ key, label, helper, badge, bias, setBias, title, bucketKey }) => {
@@ -9167,6 +9292,7 @@ function AppInner(): JSX.Element {
                           title={title}
                           style={{
                             display: "grid",
+                            alignContent: "start",
                             gap: 8,
                             padding: "6px 8px",
                             border: `1px solid ${isBoosted ? "#fbbf24" : isPunished ? "#93c5fd" : "#eee"}`,
@@ -9202,6 +9328,7 @@ function AppInner(): JSX.Element {
                               {isBoosted ? " • boosted in candidate-number sampling" : isPunished ? " • punished in candidate-number sampling" : ""}
                             </div>
                           </div>
+                          <DecadeMonthTotal month={currentMonthDecadeTotals.month} count={currentMonthDecadeTotals.totals[bucketKey]} label={label} />
                           <div className="windfall-influence-bias-grid">
                             <label style={{ display: "grid", gap: 2, fontSize: 10, color: "#666", fontWeight: 600 }} title="Signed weight adjustment for this candidate-number decade. Positive boosts, negative punishes across main and supp picks.">
                               <span>Bias</span>
@@ -9888,18 +10015,20 @@ function AppInner(): JSX.Element {
                       return (
                         <label
                           key={ratio}
-                          title={`${ratio}: WFMQYH source ${count} draws (${percent}%); ${selected ? `active share ${activeShare.toFixed(1)}%, quota target ${target}/${numCandidates}` : "not selected"}`}
+                          title={`${ratio}: WFMQYH source ${count} draws (${percent}%); ${selected ? `active share ${activeShare.toFixed(1)}%, quota target ${target}/${oddEvenQuotaRequested}` : "not selected"}`}
                           style={{ opacity: useTrickyRule ? 0.4 : 1 }}
                         >
                           <input type="checkbox" checked={selected} disabled={useTrickyRule} onChange={() => handleRatioToggle(ratio)} style={{ marginRight: 6 }} />
-                          {ratio}{selected ? ` · ${activeShare.toFixed(1)}%` : ""}
+                          {ratio}{selected ? ` · ${activeShare.toFixed(1)}% · ${target}/${oddEvenQuotaRequested} rows` : ""}
                         </label>
                       );
                     })}
                   </div>
                   <div aria-live="polite" style={{ marginTop: 6, fontSize: 11, color: "#64748b", lineHeight: 1.4 }}>
                     {rwr45Enabled
-                      ? "RwR45 bypasses these quotas."
+                      ? useTrickyRule ? "Ratio selections are paused by Tricky Rule; RwR45 uses original random coverage."
+                        : selectedRatios.length ? "RwR45 honors these quotas across 7 rows (all 8 numbers per row); shares are rounded to whole rows. Coverage relaxation and post-filter shortfalls are reported in Trace."
+                          : "No ratios selected: RwR45 uses original random coverage unless a selected-number terminal template is active."
                       : selectedRatios.length
                         ? `Selected shares rebalance to 100% of Count (${numCandidates}); final filters can still cause quota shortfalls.`
                         : "No odd/even quota is active."}
@@ -10707,6 +10836,7 @@ function AppInner(): JSX.Element {
       <CollapsibleSection panelId="generated-candidates" title={<b>Generated Candidates</b>} defaultOpen={false}>
         <div style={{ padding: 32, fontFamily: "sans-serif" }}>
           <GeneratedCandidatesPanel
+            monthlyOriginPlanningControls={monthlyOriginEnabled ? <MonthlyOriginTargetControls planning={monthlyOriginPlanning} onChange={setMonthlyOriginTargetMode} busy={isGenerating || isBatching || isBatchSessionRunning} /> : undefined}
             generationPreflight={generationPreflight}
             forcedRemovalNotice={forcedRemovalNotice}
             onDismissForcedRemovalNotice={() => setForcedRemovalNotice([])}
@@ -10721,6 +10851,11 @@ function AppInner(): JSX.Element {
             setNumCandidates={setNumCandidates}
             rwr45Enabled={rwr45Enabled}
             setRwr45Enabled={setRwr45Enabled}
+            useSelectedTerminalShape={useSelectedTerminalShape}
+            useSelectedTerminalRuns={useSelectedTerminalRuns}
+            onUseSelectedTerminalShapeChange={setUseSelectedTerminalShape}
+            onUseSelectedTerminalRunsChange={setUseSelectedTerminalRuns}
+            selectedTerminalStatus={selectedTerminalStatus}
             monthlyTransitionWatchProfile={monthlyBucketTransitionWatchProfile}
             monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
             monthlyTransitionTargetDrawOrdinal={planningDrawContext.targetDrawOrdinal}
@@ -10796,6 +10931,9 @@ function AppInner(): JSX.Element {
             ratioOptions={ratioOptions}
             exportSettings={({
               rwr45Enabled,
+              selectedTerminalRule: selectedTerminalTemplate.rule,
+              terminalShapeQuotaOptions,
+              monthlyOriginProfile: monthlyOriginRecord,
               excludedNumbers: effectiveExcludedNumbers,
               hc3Exclusions,
               sde1Exclusions,
@@ -11177,16 +11315,14 @@ function AppInner(): JSX.Element {
                     predictions={dgaPredictions}
                     drawLabels={dgaDrawLabels}
                     numberLabels={Array.from({ length: 45 }, (_, i) => String(i + 1))}
-                    numberCounts={numberCounts}
-                    minCount={minCount}
-                    maxCount={maxCount}
+                    activeDrawIndices={dgaActiveColumns}
+                    drawDates={dgaDrawDates}
                     highlights={highlights}
                     setHighlights={setHighlights}
                     controlsPosition="above"
                     focusNumber={focusNumber}
                     focusedCol={focusedDgaCol}
                     onColumnClick={(col) => setFocusedDgaCol((prev) => (prev === col ? null : col))}
-                    wfmqyhStart={dgaWfmqyhStart}
                     cellSize={DGA_CELL_SIZE}
                     gridToolbar={simScrollOriginY !== null ? (
                       <HigButton
@@ -11212,7 +11348,7 @@ function AppInner(): JSX.Element {
                         onHoverNumber={(value) => setDgaHoveredNumber(value)}
                         onChange={handleDgaStripChange}
                         includeHeaderSpacer={false}
-                        topOffsetPx={DGA_CELL_SIZE}
+                        topOffsetPx={0}
                         testIdPrefix="dga-grid-sim-strip"
                       />
                     )}
@@ -11230,8 +11366,9 @@ function AppInner(): JSX.Element {
           <div style={{ marginTop: 12 }}>
             <DgaAutoSuppLearningAuditPanel
               history={realHistory}
-              activeHistoryCount={realFilteredHistory.length}
+              activeHistory={realFilteredHistory}
               selectedNumbers={dgaStripSelectedNumbers}
+              onReviewFullFieldAudit={handleViewSupplementaryRoleAudit}
             />
           </div>
 
@@ -11315,11 +11452,15 @@ function AppInner(): JSX.Element {
       gpwf_floor,
       gpwf_scale_multiplier,
       selectedRatios: [...selectedRatios],
+      selectedTerminalControls: { useShape: useSelectedTerminalShape, useRuns: useSelectedTerminalRuns },
+      monthlyOriginControls: { enabled: monthlyOriginEnabled, scope: monthlyOriginScope, targetMode: monthlyOriginTargetMode },
+      monthlyOriginProfile: monthlyOriginRecord,
+      selectedTerminalRule: selectedTerminalTemplate.rule,
       terminalShapeQuotaEnabled,
       terminalShapeAllocationBasis: terminalShapeQuotaOptions.allocationBasis,
       selectedTerminalShapes: [...selectedTerminalShapes],
       terminalRunShapeLinkEnabled,
-      terminalShapeIndependentSettings: { enabled: independentTerminalShapeQuotaEnabled, selectedShapes: [...independentSelectedTerminalShapes], allocationBasis: independentTerminalShapeAllocationBasis },
+      terminalShapeIndependentSettings: { enabled: independentTerminalShapeQuotaEnabled, selectedShapes: [...independentSelectedTerminalShapes], allocationBasis: independentTerminalShapeAllocationBasis, selectionMode: terminalShapeSelectionMode },
       terminalShapeLinkEvidence: terminalShapeLinkEvidence ? {
         modelVersion: terminalShapeLinkEvidence.modelVersion, sourceDraws: terminalShapeLinkEvidence.sourceDraws,
         matchingDraws: terminalShapeLinkEvidence.matchingDraws, mode: terminalRunMode, selectedRuns: [...selectedTerminalRuns],
@@ -11580,6 +11721,11 @@ function AppInner(): JSX.Element {
   }
 
   function applySnapshot(s: AppPresetSnapshot) {
+    setUseSelectedTerminalShape(!!s.selectedTerminalControls?.useShape);
+    setMonthlyOriginEnabled(!!s.monthlyOriginControls?.enabled);
+    setMonthlyOriginScope(s.monthlyOriginControls?.scope ?? "target");
+    setMonthlyOriginTargetMode(normalizeMonthlyOriginTargetMode(s.monthlyOriginControls?.targetMode));
+    setUseSelectedTerminalRuns(!!s.selectedTerminalControls?.useRuns);
     restoredSettingsLedgerRef.current = s.effectiveSettingsLedger ?? null;
     settingsPersistence.setStatus("Restored setup; subsequent edits use current controls");
     setDrawWindowMode(s.drawWindowMode);
@@ -11606,6 +11752,7 @@ function AppInner(): JSX.Element {
     setTerminalShapeQuotaEnabled(s.terminalShapeIndependentSettings?.enabled ?? !!s.terminalShapeQuotaEnabled);
     setSelectedTerminalShapes(s.terminalShapeIndependentSettings?.selectedShapes ?? s.selectedTerminalShapes ?? []);
     setTerminalShapeAllocationBasis(s.terminalShapeIndependentSettings?.allocationBasis ?? s.terminalShapeAllocationBasis ?? "history");
+    setTerminalShapeSelectionMode(normalizeTerminalShapeSelectionMode(s.terminalShapeIndependentSettings?.selectionMode));
     setTerminalRunShapeLinkEnabled(!!s.terminalRunShapeLinkEnabled);
     setTerminalRunRuleEnabled(!!s.terminalRunRuleEnabled);
     setTerminalRunUseAllObserved(!!s.terminalRunUseAllObserved);

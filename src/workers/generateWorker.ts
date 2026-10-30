@@ -26,6 +26,7 @@ import type { MonthlyBucketTransitionGovernorProfile } from "../lib/monthlyBucke
 import type { MonthlyBucketKey } from "../lib/monthlyDrawSummary";
 import type { RepeatedTerminalDigitFamilyOptions } from "../lib/repeatedTerminalDigitFamilies";
 import type { TerminalShapeQuotaOptions } from "../lib/terminalShapeQuotas";
+import type { SelectedTerminalRule } from "../lib/selectedTerminalRule";
 import type { TerminalRunRuleOptions } from "../lib/terminalDigitRuns";
 import type { OgaForecastBiasOptions } from "../lib/ogaDecileAcceptance";
 
@@ -141,6 +142,7 @@ export interface GenerateWorkerArgs {
   repeatedTerminalDigitFamiliesOptions?: RepeatedTerminalDigitFamilyOptions;
   terminalShapeQuotaOptions?: TerminalShapeQuotaOptions;
   terminalRunRuleOptions?: TerminalRunRuleOptions;
+  selectedTerminalRule?: SelectedTerminalRule;
 }
 
 function deserializeMonthlyBuckets(
@@ -266,6 +268,8 @@ ctx.addEventListener("message", (e: MessageEvent) => {
       args.randomSeed === undefined ? Math.random : seededRandom(args.randomSeed),
       args.terminalShapeQuotaOptions,
       args.terminalRunRuleOptions,
+      undefined,
+      args.selectedTerminalRule,
     );
 
     ctx.postMessage({ type: "result", id, result });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeDroughtEvidenceGovernorSettings } from "./droughtEvidenceGovernor";
+import { buildSelectedTerminalRule } from "./selectedTerminalRule";
 import {
   DEFAULT_PRESET_ACCEPTANCE_NEEDS_COUNTS,
   DEFAULT_PRESET_MRB_BUCKET_BOOSTS,
@@ -46,7 +47,26 @@ function baseSnapshot(overrides: Partial<AppPresetSnapshot> = {}): AppPresetSnap
   };
 }
 
+describe("Monthly origin experiment presets", () => {
+  it("defaults legacy presets to Off and restores only explicit valid evidence scopes", () => {
+    expect(normalizeAppPresetSnapshot(baseSnapshot()).monthlyOriginControls).toEqual({ enabled: false, scope: "target", targetMode: "calendar" });
+    expect(normalizeAppPresetSnapshot(baseSnapshot({ monthlyOriginControls: { enabled: true, scope: 14 } })).monthlyOriginControls).toEqual({ enabled: true, scope: 14, targetMode: "calendar" });
+    expect(normalizeAppPresetSnapshot(baseSnapshot({ monthlyOriginControls: { enabled: false, scope: "all" } })).monthlyOriginControls).toEqual({ enabled: false, scope: "all", targetMode: "calendar" });
+    expect(normalizeAppPresetSnapshot(baseSnapshot({ monthlyOriginControls: { enabled: false, scope: 9 as 13 } })).monthlyOriginControls).toEqual({ enabled: false, scope: "target", targetMode: "calendar" });
+    expect(normalizeAppPresetSnapshot(baseSnapshot({ monthlyOriginControls: { enabled: true, scope: "target", targetMode: "afterHistory" } })).monthlyOriginControls).toEqual({ enabled: true, scope: "target", targetMode: "afterHistory" });
+  });
+});
+
 describe("normalizeAppPresetSnapshot", () => {
+  it("preserves selected terminal controls and frozen template without inventing one for legacy snapshots", () => {
+    const legacy = normalizeAppPresetSnapshot(baseSnapshot());
+    expect(legacy.selectedTerminalControls).toBeUndefined(); expect(legacy.selectedTerminalRule).toBeUndefined();
+    const rule = buildSelectedTerminalRule([2, 12, 7, 17, 21, 33, 34, 40], true, true).rule;
+    const saved = baseSnapshot({ selectedTerminalControls: { useShape: true, useRuns: true }, selectedTerminalRule: rule });
+    const restored = normalizeAppPresetSnapshot(JSON.parse(JSON.stringify(saved)));
+    expect(restored.selectedTerminalControls).toEqual(saved.selectedTerminalControls);
+    expect(restored.selectedTerminalRule).toEqual(rule);
+  });
   it("preserves shared Hot/Cold profile choices without inventing them in older snapshots", () => {
     expect(normalizeAppPresetSnapshot(baseSnapshot()).hotColdRankingSettings).toBeUndefined();
     const snapshot = baseSnapshot({ hotColdRankingSettings: {
@@ -99,7 +119,7 @@ describe("normalizeAppPresetSnapshot", () => {
     expect(restored.terminalRunShapeLinkEnabled).toBe(true);
     expect(restored.terminalShapeQuotaEnabled).toBe(true);
     expect(restored.selectedTerminalShapes).toEqual(["4+2+1+1"]);
-    expect(restored.terminalShapeIndependentSettings).toEqual({ enabled: false, selectedShapes: ["2+2+1+1+1+1"], allocationBasis: "history" });
+    expect(restored.terminalShapeIndependentSettings).toEqual({ enabled: false, selectedShapes: ["2+2+1+1+1+1"], allocationBasis: "history", selectionMode: "custom" });
     expect(restored.terminalShapeLinkEvidence).toEqual(snapshot.terminalShapeLinkEvidence);
   });
   it("retains manual shape allocations independently from effective historical linking", () => {
@@ -109,6 +129,11 @@ describe("normalizeAppPresetSnapshot", () => {
     expect(restored.terminalShapeAllocationBasis).toBe("history");
     expect(restored.terminalShapeIndependentSettings?.allocationBasis).toBe("equal");
     expect(restored.terminalShapeIndependentSettings?.selectedShapes).toEqual(["5+3"]);
+  });
+  it.each(["observed", "unseen", "custom"] as const)("preserves shape selection mode %s and the saved custom mix", selectionMode => {
+    const settings = { enabled: true, selectedShapes: ["3+3+1+1", "2+2+1+1+1+1"], allocationBasis: "history" as const, selectionMode };
+    const restored = normalizeAppPresetSnapshot(JSON.parse(JSON.stringify(baseSnapshot({ terminalShapeIndependentSettings: settings }))));
+    expect(restored.terminalShapeIndependentSettings).toEqual(settings);
   });
   it.each(["off", "auto", "light", "normal", "strong"] as const)("restores monthly transition mode %s and its recorded applied weights", (mode) => {
     const restored = normalizeAppPresetSnapshot(JSON.parse(JSON.stringify(baseSnapshot({

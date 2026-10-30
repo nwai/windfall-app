@@ -3,8 +3,11 @@ import { buildDgaSuppSuggestion } from "./dgaSuppSuggestion";
 import { portfolioCalendarDate, portfolioHistoryFingerprint, portfolioIsoDate, preparePortfolioHistory } from "./evidencePortfolio";
 import { buildPlanningDrawContext, countScheduledDrawsInMonth, isScheduledDrawDate, parseDrawDateParts } from "./planningDrawContext";
 import { computeWeekdayWindfallPrizeDivision } from "./prizeDivisions";
+import { compositionRowsMatch, freezePredictorComposition, isPredictorCompositionReceipt, PREDICTOR_COMPOSITION_LIMITS, PREDICTOR_JOINT_ALLOCATION_POLICY, predictorCompositionSlots, previewPredictorComposition, samplePredictorCompositionSlot,
+  type PredictorCompositionInput, type PredictorCompositionReceipt } from "./predictorComposition";
+import { assessPredictorTiming, predictorEntryClose, predictorTimestamp, PREDICTOR_TIMING_POLICY } from "./predictorAuditTiming";
 
-export const WINDFALL_PREDICTOR_VERSION = "WP-1";
+export const WINDFALL_PREDICTOR_VERSION = "WP-3";
 export const WINDFALL_PREDICTOR_FORMAT = "windfall-predictor";
 export const WINDFALL_PREDICTOR_DISCLAIMER = "Windfall is for entertainment only and must never be treated as anything else. These experimental suggestions are not a reliable forecast, financial advice or a promise of a prize.";
 export const PREDICTOR_FAMILIES = ["monthly-stage", "previous-neighbour", "terminal-digit"] as const;
@@ -29,24 +32,28 @@ export interface PredictorNumberEvidence {
 }
 export interface PredictorGame {
   recipe: typeof PREDICTOR_RECIPES[number]; main: number[]; supp: number[]; suppMethod: string;
+  terminalRunQuota?: string;
 }
 export interface PredictorRoleAudit {
   targets: number; months: number; meanHits: number | null; exactPairRate: number | null;
   interval: [number, number] | null; cleared: boolean; reason: string;
 }
 export interface WindfallPredictorSnapshot {
-  format: typeof WINDFALL_PREDICTOR_FORMAT; version: typeof WINDFALL_PREDICTOR_VERSION;
+  format: typeof WINDFALL_PREDICTOR_FORMAT; version: "WP-1" | "WP-2" | typeof WINDFALL_PREDICTOR_VERSION;
   id: string; frozenAt: string; targetDate: string; month: string; ordinal: number; monthLength: number;
   cutoffDate: string; cutoffDraw: Draw; historyFingerprint: string; seed: number;
   liveDates: string[]; trainingMonths: string[]; trainingDraws: number; excludedMonths: string[];
   constraints: { forced: number[]; excluded: number[] }; audits: PredictorAudit[];
   roleAudit: PredictorRoleAudit;
   numberEvidence: PredictorNumberEvidence[]; games: PredictorGame[]; controls: PredictorGame[];
+  gameCount?: number; composition?: PredictorCompositionReceipt;
   formalTimingEligible: boolean; warnings: string[];
+  auditTiming?: { policy: typeof PREDICTOR_TIMING_POLICY; cutoffAt: string };
 }
 export interface BuildWindfallPredictorOptions {
   history: readonly Draw[]; targetDate: string; now: string; seed: number;
   forced?: readonly number[]; excluded?: readonly number[];
+  composition?: { input: PredictorCompositionInput; gameCount: number; countChoice: "four" | "suggested" };
 }
 interface Counter { trials: number; hits: number }
 type Tables = Record<PredictorFamily, Map<string, Counter>>;
@@ -199,10 +206,43 @@ function constructGames(seed: number, evidence: PredictorNumberEvidence[], force
   return result;
 }
 
+function constructCompositionGames(seed: number, evidence: PredictorNumberEvidence[], forced: number[], excluded: number[], live: Draw[], training: Draw[],
+  rolesCleared: boolean, composition: PredictorCompositionReceipt, shadow = false): PredictorGame[] {
+  const rng = random(seed), slots = predictorCompositionSlots(composition.settings, composition.gameCount, forced, excluded,
+    composition.allocationPolicy === PREDICTOR_JOINT_ALLOCATION_POLICY ? (seed ^ 0xa110ca7e) >>> 0 : undefined).slots;
+  for (let i = slots.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
+  const seen = new Set<string>(), mains = new Set<string>(), used = new Map<number, number>(), games: PredictorGame[] = [];
+  for (const [index, slot] of slots.entries()) {
+    const recipe = PREDICTOR_RECIPES[index % PREDICTOR_RECIPES.length];
+    const families: PredictorFamily[] = recipe === "Monthly state" ? ["monthly-stage"] : recipe === "Neighbour / terminal" ? ["previous-neighbour", "terminal-digit"] : [...PREDICTOR_FAMILIES];
+    const weights = evidence.map(row => shadow ? 1 : Math.exp(mean(families.map(family => Math.log(row.factors[family]))))
+      * (recipe === "Coverage hedge" ? 1 / Math.sqrt(1 + (used.get(row.number) ?? 0)) : 1));
+    let accepted = false;
+    for (let attempt = 0; attempt < PREDICTOR_COMPOSITION_LIMITS.rowAttempts && !accepted; attempt++) {
+      const selected = samplePredictorCompositionSlot(slot, forced, excluded, weights, rng);
+      const key = selected.slice().sort((a, b) => a - b).join(",");
+      if (seen.has(key)) continue;
+      const suggestion = !shadow && rolesCleared ? buildDgaSuppSuggestion(selected, live, training) : null;
+      const ordered = selected.slice();
+      if (!suggestion) for (let i = ordered.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [ordered[i], ordered[j]] = [ordered[j], ordered[i]]; }
+      const supp = suggestion?.supp ?? ordered.slice(-2).sort((a, b) => a - b);
+      const main = suggestion?.main ?? selected.filter(n => !supp.includes(n)).sort((a, b) => a - b);
+      if (mains.has(main.join(","))) continue;
+      games.push({ recipe, main, supp, ...(slot.run ? { terminalRunQuota: slot.run } : {}),
+        suppMethod: suggestion ? "Prior-only known-eight role screen passed; existing DGA role policy. Not an eight-number prediction test."
+          : "Seeded uniform role assignment; no unvalidated supplementary preference." });
+      seen.add(key); mains.add(main.join(",")); selected.forEach(n => used.set(n, (used.get(n) ?? 0) + 1)); accepted = true;
+    }
+    if (!accepted) throw new Error(`Could not construct ${composition.gameCount} distinct games within the bounded composition search. No quotas were relaxed and no partial batch was substituted. Widen the selections or reduce the requested count.`);
+  }
+  if (!compositionRowsMatch(games, composition)) throw new Error("Composition verification failed. Nothing was substituted or saved.");
+  return games;
+}
+
 export function buildWindfallPredictor(options: BuildWindfallPredictorOptions): WindfallPredictorSnapshot {
   const parts = parseDrawDateParts(options.targetDate);
   if (!parts || !isScheduledDrawDate(parts) || portfolioIsoDate(options.targetDate) !== options.targetDate) throw new Error("Target must be a scheduled draw date in YYYY-MM-DD format.");
-  if (!Number.isFinite(Date.parse(options.now))) throw new Error("A valid freeze time is required.");
+  if (predictorTimestamp(options.now) === null) throw new Error("A valid freeze time with an explicit timezone is required.");
   if (!Number.isInteger(options.seed) || options.seed < 0 || options.seed > 4294967295) throw new Error("Seed must be a whole number from 0 to 4294967295.");
   const scope = predictorHistoryScope(options.history, options.targetDate), history = scope.prepared.draws;
   const latest = history[history.length - 1];
@@ -213,6 +253,21 @@ export function buildWindfallPredictor(options: BuildWindfallPredictorOptions): 
   if (scope.live.length !== ordinal - 1) throw new Error("Current month has missing scheduled draws. Stage evidence cannot be used across gaps.");
   const forced = cleanNumbers(options.forced ?? []), excluded = cleanNumbers(options.excluded ?? []);
   if (forced.length > 8 || forced.some(n => excluded.includes(n)) || 45 - excluded.length < 8) throw new Error("Resolve forced/excluded conflicts and leave at least eight eligible numbers.");
+  let composition: PredictorCompositionReceipt | undefined;
+  if (options.composition) {
+    const requested = options.composition;
+    const source = preparePortfolioHistory(requested.input.history).draws;
+    const dates = new Set(source.map(draw => portfolioIsoDate(draw.date)));
+    if (source.some(draw => portfolioIsoDate(draw.date) >= options.targetDate)
+      || portfolioHistoryFingerprint(source) !== portfolioHistoryFingerprint(history.filter(draw => dates.has(portfolioIsoDate(draw.date))))) {
+      throw new Error("Composition evidence must be an unchanged subset of the real pre-target history. Future or altered rows are not accepted.");
+    }
+    const plan = previewPredictorComposition(requested.input, forced, excluded);
+    const chosen = requested.countChoice === "four" ? plan.four : requested.countChoice === "suggested" ? plan.suggested : null;
+    if (!chosen || !chosen.feasible || chosen.count !== requested.gameCount) throw new Error(chosen?.error ?? "The confirmed composition count is no longer available. Review the plan again.");
+    composition = { settings: plan.settings, gameCount: chosen.count, targets: chosen.targets, countChoice: requested.countChoice, recommendedCount: plan.suggested?.count ?? null,
+      allocationPolicy: PREDICTOR_JOINT_ALLOCATION_POLICY };
+  }
   const monthLength = countScheduledDrawsInMonth(options.targetDate.slice(0, 7));
   const learned = learnPredictorEvidence(scope.complete), states = monthStates(scope.live, monthLength);
   const numberEvidence = states.map((state, index): PredictorNumberEvidence => ({ number: index + 1, bucket: state.bucket, monthGap: state.gap,
@@ -222,17 +277,22 @@ export function buildWindfallPredictor(options: BuildWindfallPredictorOptions): 
   }));
   const training = scope.complete.flatMap(month => month.draws);
   const fingerprint = portfolioHistoryFingerprint(history), cutoffDate = portfolioIsoDate(latest.date);
-  const key = `${fingerprint}-${options.seed.toString(16)}-${options.now.replace(/\D/g, "")}-${forced.join(".")}-${excluded.join(".")}`;
+  const compositionId = [...JSON.stringify(composition ?? null)].reduce((hash, char) => (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0, 0).toString(16);
+  const key = `${fingerprint}-${options.seed.toString(16)}-${options.now.replace(/\D/g, "")}-${forced.join(".")}-${excluded.join(".")}-${compositionId}`;
   return { format: WINDFALL_PREDICTOR_FORMAT, version: WINDFALL_PREDICTOR_VERSION, id: `wp-${key}`, frozenAt: options.now,
     targetDate: options.targetDate, month: options.targetDate.slice(0, 7), ordinal, monthLength, cutoffDate, cutoffDraw: clone(latest), historyFingerprint: fingerprint,
     seed: options.seed, liveDates: scope.live.map(draw => portfolioIsoDate(draw.date)), trainingMonths: scope.complete.map(month => month.month), trainingDraws: training.length,
     excludedMonths: scope.excludedMonths, constraints: {forced, excluded}, audits: learned.audits, roleAudit:learned.roleAudit, numberEvidence,
-    games: constructGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared),
-    controls: constructGames(options.seed ^ 0x9e3779b9, numberEvidence, forced, excluded, [], [], false, true),
-    formalTimingEligible: portfolioCalendarDate(options.now) < options.targetDate,
+    gameCount: composition?.gameCount ?? 4, ...(composition ? { composition } : {}),
+    games: composition ? constructCompositionGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared, composition)
+      : constructGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared),
+    controls: composition ? constructCompositionGames(options.seed ^ 0x9e3779b9, numberEvidence, forced, excluded, [], [], false, composition, true)
+      : constructGames(options.seed ^ 0x9e3779b9, numberEvidence, forced, excluded, [], [], false, true),
+    formalTimingEligible: assessPredictorTiming(options.targetDate, options.now).freezeEligible,
+    auditTiming: { policy: PREDICTOR_TIMING_POLICY, cutoffAt: predictorEntryClose(options.targetDate)! },
     warnings: [...scope.prepared.warnings, ...(!scope.live.length ? ["No draws have been recorded in the target month. Live context is empty; no previous-month draw is silently substituted."] : []),
       ...(!learned.audits.some(audit => audit.cleared) ? ["No evidence family cleared its retrospective gate. Suggestions use neutral sampling plus the explicitly labelled coverage hedge, not a demonstrated prediction advantage."] : []),
-      ...(portfolioCalendarDate(options.now) >= options.targetDate ? ["Created on/after the target Melbourne calendar date. Descriptive scoring only; excluded from formal prospective review."] : [])],
+      ...(!assessPredictorTiming(options.targetDate, options.now).freezeEligible ? ["Frozen at/after the official entry-close cutoff. Descriptive scoring only; excluded from formal prospective review."] : [])],
   };
 }
 
@@ -242,9 +302,19 @@ export function isWindfallPredictorSnapshot(value: unknown): value is WindfallPr
   const valid = (ns: unknown, size?: number): ns is number[] => Array.isArray(ns) && (size === undefined || ns.length === size) && ns.every(n => Number.isInteger(n) && n >= 1 && n <= 45) && new Set(ns).size === ns.length;
   const iso = (date: unknown): date is string => typeof date === "string" && portfolioIsoDate(date) === date && !!parseDrawDateParts(date) && isScheduledDrawDate(parseDrawDateParts(date)!);
   const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every(s => typeof s === "string");
-  if (item.format !== WINDFALL_PREDICTOR_FORMAT || item.version !== WINDFALL_PREDICTOR_VERSION || typeof item.id !== "string" || !item.id.startsWith("wp-")
+  const count = item.version === "WP-1" ? 4 : item.gameCount;
+  if (item.format !== WINDFALL_PREDICTOR_FORMAT || !["WP-1", "WP-2", WINDFALL_PREDICTOR_VERSION].includes(item.version) || typeof count !== "number" || !Number.isInteger(count) || count < 4 || count > 40
+    || item.version === "WP-1" && (item.composition !== undefined || item.gameCount !== undefined && item.gameCount !== 4)
+    || item.composition === undefined && count !== 4
+    || item.composition !== undefined && !isPredictorCompositionReceipt(item.composition, count, item.cutoffDate)
+    || typeof item.id !== "string" || !item.id.startsWith("wp-")
     || !iso(item.targetDate) || !iso(item.cutoffDate) || item.cutoffDate >= item.targetDate || !Number.isFinite(Date.parse(item.frozenAt))
-    || item.formalTimingEligible !== (portfolioCalendarDate(item.frozenAt) < item.targetDate) || !Number.isInteger(item.seed) || item.seed < 0 || item.seed > 4294967295
+    || (item.version === "WP-3" ? predictorTimestamp(item.frozenAt) === null
+      || item.formalTimingEligible !== assessPredictorTiming(item.targetDate, item.frozenAt).freezeEligible
+      || item.auditTiming?.policy !== PREDICTOR_TIMING_POLICY || item.auditTiming.cutoffAt !== predictorEntryClose(item.targetDate)
+      || item.composition !== undefined && item.composition.allocationPolicy !== PREDICTOR_JOINT_ALLOCATION_POLICY
+      : item.formalTimingEligible !== (portfolioCalendarDate(item.frozenAt) < item.targetDate))
+    || !Number.isInteger(item.seed) || item.seed < 0 || item.seed > 4294967295
     || !/^[a-f0-9]{8}$/.test(item.historyFingerprint) || item.month !== item.targetDate.slice(0, 7)
     || item.monthLength !== countScheduledDrawsInMonth(item.month) || item.ordinal !== countScheduledDrawsInMonth(item.month, parseDrawDateParts(item.targetDate)!.day)
     || !strings(item.liveDates) || item.liveDates.length !== item.ordinal - 1 || new Set(item.liveDates).size !== item.liveDates.length || !item.liveDates.every(date => iso(date) && date.startsWith(item.month) && date < item.targetDate)
@@ -271,15 +341,17 @@ export function isWindfallPredictorSnapshot(value: unknown): value is WindfallPr
     || !(role.exactPairRate === null || typeof role.exactPairRate === "number" && Number.isFinite(role.exactPairRate) && role.exactPairRate >= 0 && role.exactPairRate <= 1)
     || !(role.interval === null || Array.isArray(role.interval) && role.interval.length === 2 && role.interval.every(Number.isFinite))
     || role.cleared && !(role.targets >= 60 && role.months >= 6 && role.interval !== null && role.interval[0] > 0 && role.exactPairRate !== null && role.exactPairRate >= 1 / 28)) return false;
-  return [item.games, item.controls].every(rows => Array.isArray(rows) && rows.length === 4
-    && rows.every((row, i) => row?.recipe === PREDICTOR_RECIPES[i] && valid(row.main, 6) && valid(row.supp, 2) && new Set([...row.main, ...row.supp]).size === 8 && typeof row.suppMethod === "string"
+  return [item.games, item.controls].every(rows => Array.isArray(rows) && rows.length === count
+    && rows.every((row, i) => row?.recipe === PREDICTOR_RECIPES[i % PREDICTOR_RECIPES.length] && valid(row.main, 6) && valid(row.supp, 2) && new Set([...row.main, ...row.supp]).size === 8 && typeof row.suppMethod === "string"
       && item.constraints.forced.every(n => [...row.main, ...row.supp].includes(n)) && !item.constraints.excluded.some(n => [...row.main, ...row.supp].includes(n)))
-    && new Set(rows.map(row => row.main.slice().sort((a, b) => a - b).join(","))).size === 4
-    && new Set(rows.map(row => [...row.main, ...row.supp].sort((a, b) => a - b).join(","))).size === 4);
+    && new Set(rows.map(row => row.main.slice().sort((a, b) => a - b).join(","))).size === count
+    && new Set(rows.map(row => [...row.main, ...row.supp].sort((a, b) => a - b).join(","))).size === count
+    && (!item.composition || compositionRowsMatch(rows, item.composition)));
 }
 
 export function scoreWindfallPredictor(snapshot: WindfallPredictorSnapshot, history: readonly Draw[]) {
-  const actual = preparePortfolioHistory(history).draws.find(draw => portfolioIsoDate(draw.date) === snapshot.targetDate);
+  const prepared = preparePortfolioHistory(history).draws;
+  const actual = prepared.find(draw => portfolioIsoDate(draw.date) === snapshot.targetDate);
   const score = (rows: PredictorGame[]) => rows.map(row => {
     if (!actual) return { ...row, status: "Pending" as const, hits: null, mainHits: null, ticketSuppHits: null, suppHits: null, division: null };
     const hits = [...row.main, ...row.supp].filter(n => drawn(actual).includes(n)).length;
@@ -289,6 +361,15 @@ export function scoreWindfallPredictor(snapshot: WindfallPredictorSnapshot, hist
       division: computeWeekdayWindfallPrizeDivision(row.main, [], new Set(actual.main), new Set(actual.supp)) };
   });
   const games = score(snapshot.games), controls = score(snapshot.controls);
-  const historyMatches = portfolioHistoryFingerprint(preparePortfolioHistory(history).draws.filter(draw => portfolioIsoDate(draw.date) <= snapshot.cutoffDate)) === snapshot.historyFingerprint;
+  let compositionMatches = true;
+  if (snapshot.composition) {
+    try {
+      const settings = snapshot.composition.settings, dates = new Set(settings.sourceDates);
+      const rebuilt = freezePredictorComposition({history: prepared.filter(draw => dates.has(portfolioIsoDate(draw.date))),
+        ratios: settings.ratios, shapes: settings.shapes, runs: settings.runs, linked: settings.linked});
+      compositionMatches = JSON.stringify(rebuilt) === JSON.stringify(settings);
+    } catch { compositionMatches = false; }
+  }
+  const historyMatches = compositionMatches && portfolioHistoryFingerprint(prepared.filter(draw => portfolioIsoDate(draw.date) <= snapshot.cutoffDate)) === snapshot.historyFingerprint;
   return { actual, games, controls, historyMatches, meanMainHits: actual ? mean(games.map(row => row.mainHits!)) : null, controlMeanMainHits: actual ? mean(controls.map(row => row.mainHits!)) : null };
 }

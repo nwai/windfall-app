@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { usePanelFavorites } from "../../context/PanelFavoritesContext";
 import { getFavoritePanelDomId } from "../../lib/panelFavorites";
 import { PanelHelp } from "../shared/PanelHelp";
+import { DrawEntryCountdown } from "./DrawEntryCountdown";
 
 const WORKFLOW_LINKS = [
   { id: "workflow-history", label: "History" },
@@ -12,15 +13,37 @@ const WORKFLOW_LINKS = [
   { id: "workflow-patterns", label: "Patterns" },
 ] as const;
 
-export const AppWorkflowNav: React.FC = () => (
-  <nav className="windfall-workflow-nav" aria-label="Workflow sections">
-    {WORKFLOW_LINKS.map((link) => (
-      <a key={link.id} className="windfall-workflow-nav__link" data-workflow-home={link.id.slice("workflow-".length)} href={`#${link.id}`}>
-        {link.label}
-      </a>
-    ))}
-  </nav>
-);
+export const AppWorkflowNav: React.FC = () => {
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = document.documentElement, property = "--wf-workflow-nav-height";
+    const previous = root.style.getPropertyValue(property);
+    let lastHeight = 0;
+    const measure = () => {
+      const height = Math.ceil(navRef.current?.getBoundingClientRect().height ?? 0);
+      if (height > 0 && height !== lastHeight) { root.style.setProperty(property, `${height}px`); lastHeight = height; }
+    };
+    // Sticky panel headers must stay below the shortcut bar when it wraps on small screens.
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    if (navRef.current) observer?.observe(navRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect(); window.removeEventListener("resize", measure);
+      if (previous) root.style.setProperty(property, previous); else root.style.removeProperty(property);
+    };
+  }, []);
+  return <nav ref={navRef} className="windfall-workflow-nav" aria-label="Workflow sections">
+    <div className="windfall-workflow-nav__links">
+      {WORKFLOW_LINKS.map((link) => (
+        <a key={link.id} className="windfall-workflow-nav__link" data-workflow-home={link.id.slice("workflow-".length)} href={`#${link.id}`}>
+          {link.label}
+        </a>
+      ))}
+    </div>
+    <DrawEntryCountdown />
+  </nav>;
+};
 
 interface WorkflowAnchorProps {
   id: string;

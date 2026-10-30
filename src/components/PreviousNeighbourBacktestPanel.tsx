@@ -113,6 +113,7 @@ const tdStyle: React.CSSProperties = {
 };
 
 const cardStyle: React.CSSProperties = {
+  minWidth: 0,
   border: "1px solid #dfe5ee",
   borderRadius: 8,
   background: "#fff",
@@ -991,7 +992,9 @@ const PlanningCloudCard: React.FC<{
               <div style={{ marginTop: 3, fontSize: 11, color: "#64748b", lineHeight: 1.4 }}>
                 {ordinalEvidence
                   ? `${ordinalEvidence.trials} historical D${ordinalEvidence.drawOrdinal} trials · avg cloud ${formatNumber(ordinalEvidence.averageTargetCount, 1)}/45 (${formatPercent(ordinalEvidence.averageFieldCoverage, 0)}).`
-                  : "Planning ordinal unavailable in this source."}
+                  : planningTargetDrawOrdinal
+                    ? `No historical D${planningTargetDrawOrdinal} trials in this source. Broaden the history source for a same-stage comparison.`
+                    : "Planning ordinal unavailable."}
               </div>
               {leadingExactCounts.length ? (
                 <div style={{ marginTop: 5, fontSize: 11, color: "#4b5563", lineHeight: 1.4 }}>
@@ -1132,7 +1135,7 @@ const NeighbourCountShapeAtlas: React.FC<{
   const twoDigit = analysis.digitWidth.find((row) => row.key === "two-digit");
 
   return (
-    <div style={{ border: "1px solid #cbd5e1", borderRadius: 8, background: "#fff", padding: 12, display: "grid", gap: 12 }}>
+    <div style={{ border: "1px solid #cbd5e1", borderRadius: 8, background: "#fff", padding: 12, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minWidth: 0, gap: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
@@ -1178,6 +1181,9 @@ const NeighbourCountShapeAtlas: React.FC<{
           ? ` · Target draws from ${analysis.excludedTargetMonthLabels.join(", ")} are excluded, but their final draw may remain as source context for the following month.`
           : " · No target months are excluded from this selected slice."}
         {` · Scope ${analysis.scope === "mains" ? "mains only" : "mains + supps"}; lookback ${analysis.lookbackDraws}.`}
+        <div style={{ marginTop: 4 }}>
+          Monthly positions follow the Monday/Wednesday/Friday draw calendar, not the start of WFMQYH. D1 can use the previous month&apos;s final available draw; the first {analysis.lookbackDraws === 1 ? "source row is" : "two source rows are"} context only, not tested targets.
+        </div>
       </div>
 
       {analysis.warnings.length ? (
@@ -1203,8 +1209,8 @@ const NeighbourCountShapeAtlas: React.FC<{
         onToggleUserSelectedNumber={onToggleUserSelectedNumber}
       />
 
-      <div role="tabpanel" hidden={view !== "count"}>
-        <div style={{ display: "grid", gap: 10 }}>
+      <div role="tabpanel" hidden={view !== "count"} style={{ minWidth: 0 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
           <CountDistributionTable analysis={analysis} />
           <OrdinalCountMatrix rows={analysis.byDrawOrdinal} drawSize={analysis.drawSize} planningTargetDrawOrdinal={planningTargetDrawOrdinal} />
           <CloudSizeControlledTable
@@ -1215,11 +1221,11 @@ const NeighbourCountShapeAtlas: React.FC<{
         </div>
       </div>
 
-      <div role="tabpanel" hidden={view !== "direction"}>
+      <div role="tabpanel" hidden={view !== "direction"} style={{ minWidth: 0 }}>
         <AtlasDirectionalView analysis={analysis} planningTargetDrawOrdinal={planningTargetDrawOrdinal} />
       </div>
 
-      <div role="tabpanel" hidden={view !== "composition"}>
+      <div role="tabpanel" hidden={view !== "composition"} style={{ minWidth: 0 }}>
         <div style={{ display: "grid", gap: 10 }}>
           <div role="note" style={{ border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1e3a8a", borderRadius: 8, padding: 10, fontSize: 12, lineHeight: 1.45 }}>
             <b>Read lift, not raw totals.</b> Odd/even has a 23/22 population split; one-digit/two-digit has a much larger 9/36 split. A class can lead the raw count while performing no better than its eligible-cloud expectation.
@@ -1232,7 +1238,7 @@ const NeighbourCountShapeAtlas: React.FC<{
         </div>
       </div>
 
-      <div role="tabpanel" hidden={view !== "ledger"}>
+      <div role="tabpanel" hidden={view !== "ledger"} style={{ minWidth: 0 }}>
         <AtlasTransitionLedger rows={analysis.transitions} />
       </div>
     </div>
@@ -1534,7 +1540,7 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
   );
 
   return (
-    <section aria-label="Previous ±1/±2 Neighbour Diagnostics" style={{ display: "grid", gap: 12 }}>
+    <section aria-label="Previous ±1/±2 Neighbour Diagnostics" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
         <div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

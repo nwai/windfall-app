@@ -16,12 +16,14 @@ import MonthlyStageEvidenceAuditCard from "./MonthlyStageEvidenceAuditCard";
 import type { MonthlyBucketTransitionGovernorProfile } from "../lib/monthlyBucketTransitionGovernor";
 import { MonthlyTransitionInfluenceSummary } from "./MonthlyTransitionInfluenceSummary";
 import { HigField, InfoHelp } from "./shared/HigControls";
+import MonthlyBucketOriginProfile, { type MonthlyBucketOriginProfileProps } from "./MonthlyBucketOriginProfile";
 
 interface MonthlyBucketTransitionLabPanelProps {
   history: Draw[];
   monthlyTransitionInfluenceProfile?: MonthlyBucketTransitionGovernorProfile | null;
   monthlyTransitionBypassed?: boolean;
   onEditMonthlyTransitionInfluence?: () => void;
+  originProfile?: MonthlyBucketOriginProfileProps;
 }
 
 type MonthLengthControl = "auto" | MonthlyTransitionLengthFilter;
@@ -477,6 +479,7 @@ export const MonthlyBucketTransitionLabPanel: React.FC<MonthlyBucketTransitionLa
   monthlyTransitionInfluenceProfile,
   monthlyTransitionBypassed = false,
   onEditMonthlyTransitionInfluence,
+  originProfile,
 }) => {
   const [includeSupp, setIncludeSupp] = useState(true);
   const [monthLengthControl, setMonthLengthControl] = useState<MonthLengthControl>("auto");
@@ -505,7 +508,7 @@ export const MonthlyBucketTransitionLabPanel: React.FC<MonthlyBucketTransitionLa
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={noteStyle}>
-            Observe-only transition evidence for monthly bucket movement. The lab asks what happened next from a known before-draw state; it does not influence generation.
+            Historical transition evidence for monthly bucket movement. Analysis is observe-only; the separate Origin Profile experiment affects generation only when explicitly enabled below.
           </div>
           <div style={{ ...noteStyle, marginTop: 4 }}>
             Scope: {analysis.scopeLabel}. Rates are empirical diagnostics, not calibrated lottery probabilities.
@@ -582,6 +585,7 @@ export const MonthlyBucketTransitionLabPanel: React.FC<MonthlyBucketTransitionLa
       )}
 
       <MonthlyStageEvidenceAuditCard history={history} />
+      {originProfile && <MonthlyBucketOriginProfile {...originProfile} />}
 
       <div style={sectionStyle}>
         <SectionHeader title="Current-Stage Transition Expectation" helpLabel="Current-stage transition expectation help">

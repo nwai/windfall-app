@@ -1,7 +1,7 @@
 import React from "react";
 import type { GeneratedCompositionSnapshot } from "../lib/generatedComposition";
 import { HigButton, InfoHelp } from "./shared/HigControls";
-import { buildTerminalShapeQuotas, terminalShapeSelectionError, terminalShapeShares, type TerminalShapeQuotaOptions } from "../lib/terminalShapeQuotas";
+import { buildTerminalShapeQuotas, terminalShapeSelectionError, terminalShapeShares, terminalShapeSelectionModeLabel, type TerminalShapeQuotaOptions } from "../lib/terminalShapeQuotas";
 import { buildTerminalRunQuotas, terminalRunSelectionError, terminalRunShares, type TerminalRunRuleOptions } from "../lib/terminalDigitRuns";
 import "./TerminalCompositionMirror.css";
 
@@ -27,7 +27,7 @@ export default function TerminalCompositionMirror({ shapes, runs, requested, byp
     {
       key: "terminalShapes" as const, title: "Terminal Repetition Shapes", enabled: shapes.enabled,
       selected: [...new Set(shapes.selectedShapes)], error: shapeError, shares: shapeShares, targets: shapeTargets,
-      mode: linked ? "Linked to selected runs" : `Independent shapes · ${shapes.allocationBasis === "equal" ? "equal manual shares" : "WFMQYH count shares"}`, requireAll: false,
+      mode: linked ? "Linked to selected runs" : `Independent shapes · ${terminalShapeSelectionModeLabel(shapes.selectionMode)} · ${shapes.allocationBasis === "equal" ? "equal manual shares" : "WFMQYH count shares"}`, requireAll: false,
     },
     {
       key: "terminalRuns" as const, title: "Terminal Run Quotas", enabled: runs.enabled,

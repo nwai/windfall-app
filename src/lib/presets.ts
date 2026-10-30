@@ -12,6 +12,9 @@ import {
   type RepeatedTerminalDigitFamilyScope,
 } from "./repeatedTerminalDigitFamilies";
 import type { SelectionInsightsSnapshot } from "./selectionInsights";
+import type { SelectedTerminalRule } from "./selectedTerminalRule";
+import { normalizeTerminalShapeSelectionMode, type TerminalShapeSelectionMode } from "./terminalShapeQuotas";
+import { normalizeMonthlyOriginTargetMode, type MonthlyOriginScope, type MonthlyOriginTargetMode, type monthlyOriginSnapshot } from "./monthlyBucketOriginProfile";
 import type { PreviousNeighbourAtlasEvidenceSnapshot } from "./previousNeighbourAtlasEvidence";
 import { normalizeDroughtEvidenceGovernorMode, normalizeDroughtEvidenceGovernorSettings, type DroughtEvidenceGovernorMode, type DroughtEvidenceGovernorSettings } from "./droughtEvidenceGovernor";
 import { normalizeWeightedTargetNumbers, normalizeWeightedTargets } from "./weightedTargets";
@@ -129,11 +132,15 @@ export interface AppPresetSnapshot {
 
   // Odd/Even ratios and tricky rule
   selectedRatios: string[];
+  selectedTerminalControls?: { useShape: boolean; useRuns: boolean };
+  monthlyOriginControls?: { enabled: boolean; scope: MonthlyOriginScope; targetMode?: MonthlyOriginTargetMode };
+  monthlyOriginProfile?: ReturnType<typeof monthlyOriginSnapshot>;
+  selectedTerminalRule?: SelectedTerminalRule;
   terminalShapeQuotaEnabled?: boolean;
   terminalShapeAllocationBasis?: "history" | "equal";
   selectedTerminalShapes?: string[];
   terminalRunShapeLinkEnabled?: boolean;
-  terminalShapeIndependentSettings?: { enabled: boolean; selectedShapes: string[]; allocationBasis?: "history" | "equal" };
+  terminalShapeIndependentSettings?: { enabled: boolean; selectedShapes: string[]; allocationBasis?: "history" | "equal"; selectionMode?: TerminalShapeSelectionMode };
   terminalShapeLinkEvidence?: {
     modelVersion: string;
     sourceDraws: number;
@@ -561,6 +568,7 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
     terminalRunShapeLinkEnabled: !!snapshot.terminalRunShapeLinkEnabled,
     terminalShapeIndependentSettings: snapshot.terminalShapeIndependentSettings ? {
       enabled: !!snapshot.terminalShapeIndependentSettings.enabled,
+      selectionMode: normalizeTerminalShapeSelectionMode(snapshot.terminalShapeIndependentSettings.selectionMode),
       allocationBasis: snapshot.terminalShapeIndependentSettings.allocationBasis === "equal" ? "equal" : "history",
       selectedShapes: Array.isArray(snapshot.terminalShapeIndependentSettings.selectedShapes)
         ? [...new Set(snapshot.terminalShapeIndependentSettings.selectedShapes.filter((shape) => typeof shape === "string"))] : [],
@@ -630,6 +638,9 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
     probOverlay: normalizeProbabilityOverlay(snapshot.probOverlay),
     batesParams: normalizeBatesParameters(snapshot.batesParams),
     monthlyConstructiveEnabled: !!snapshot.monthlyConstructiveEnabled,
+    monthlyOriginControls: { enabled: snapshot.monthlyOriginControls?.enabled === true,
+      targetMode: normalizeMonthlyOriginTargetMode(snapshot.monthlyOriginControls?.targetMode),
+      scope: ["all", 12, 13, 14].includes(snapshot.monthlyOriginControls?.scope ?? "target") ? snapshot.monthlyOriginControls!.scope : "target" },
     mrbEnabled: !!snapshot.mrbEnabled,
     mrbIncludeSupp: snapshot.mrbIncludeSupp ?? true,
     mrbBucketBoosts: normalizeMRBBoosts(snapshot.mrbBucketBoosts),

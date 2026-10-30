@@ -4,7 +4,9 @@
 .terminal-shape-quotas__heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .terminal-shape-quotas__heading h3 { margin: 0; }
 .terminal-shape-quotas__help-example { display: block; margin: 8px 0; }
-.terminal-shape-quotas__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.terminal-shape-quotas__toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.terminal-shape-quotas__toolbar .windfall-hig-field { min-width: 0; }
+.terminal-shape-quotas__toolbar .windfall-hig-button { min-height: 44px; }
 .terminal-shape-quotas__toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .terminal-shape-quotas__toolbar select { min-height: 44px; max-width: 100%; }
 .terminal-shape-quotas__toggle { min-height: 44px; display: flex; gap: 8px; align-items: center; font-size: 13px; }
@@ -18,5 +20,7 @@
 .terminal-shape-quotas__selection { display: flex; min-width: 32px; min-height: 32px; align-items: center; justify-content: center; }
 .terminal-shape-quotas small { display: block; color: #64707e; font-weight: 400; }
 .terminal-shape-quotas [role="alert"] { color: #a52b22; }
+.terminal-shape-quotas__choice { white-space: normal; min-width: 160px; max-width: 240px; text-align: left !important; line-height: 1.4; }
+@media (max-width: 600px) { .terminal-shape-quotas__toolbar .windfall-hig-field { width: 100%; } .terminal-shape-quotas__toolbar select { width: 100%; } }
 @media (max-width: 900px) { .draw-composition-quotas { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
 @media (pointer: coarse) { .terminal-shape-quotas__selection { min-height: 44px; min-width: 44px; } }

@@ -5,6 +5,7 @@ import {
   type TerminalShapeQuotaOptions,
 } from "./lib/terminalShapeQuotas";
 import { buildTerminalRunQuotas, selectedMaximalRuns, satisfiesTerminalRunRule, terminalRunSelectionError, terminalRunAvailabilityError, type TerminalRunRuleOptions } from "./lib/terminalDigitRuns";
+import { matchesSelectedTerminalRule, matchesSelectedTerminalVector, selectedTerminalRuleError, selectedTerminalRuleSummary, type SelectedTerminalRule } from "./lib/selectedTerminalRule";
 import { RunCompositionQuotaCollector } from "./lib/terminalRunQuotas";
 import { normalizeMainDigitCountRule, violatesMainDigitCountRule, formatMainDigitCountRule, type MainDigitConstraintOptions } from "./lib/endingDigitRules";
 import { lastDrawBiasMultiplier } from "./lib/settingsTransparency";
@@ -247,6 +248,7 @@ export function generateCandidates(
   terminalShapeQuotaOptions?: TerminalShapeQuotaOptions,
   terminalRunRuleOptions?: TerminalRunRuleOptions,
   samplingAuditOptions?: GeneratorSamplingAuditOptions,
+  selectedTerminalRule?: SelectedTerminalRule,
 ): GenerateCandidatesResult {
 
   if (DEBUG) {
@@ -368,6 +370,9 @@ export function generateCandidates(
     traceSetter(`[TRACE] Generation blocked: ${message}. Requested constraints were not relaxed.`);
     return { ...buildResultSnapshot(), quotaWarning: `${message}. Requested constraints were not relaxed.` };
   };
+  const selectedTerminalError = selectedTerminalRuleError(selectedTerminalRule);
+  if (selectedTerminalError) return blocked(selectedTerminalError);
+  if (selectedTerminalRule) traceSetter(`[TRACE] Selected terminal rules: ${selectedTerminalRuleSummary(selectedTerminalRule)}.`);
   if (samplingAuditOptions) {
     if (Object.keys(samplingAuditOptions.numberMultipliers).length !== 45 || Array.from({ length: 45 }, (_, i) => samplingAuditOptions.numberMultipliers[i + 1])
       .some(weight => !Number.isFinite(weight) || weight <= 0)) return blocked("Sampling audit requires 45 finite, positive multipliers; no neutral fallback was substituted");
@@ -953,7 +958,7 @@ export function generateCandidates(
       ? `assigned targets ${Object.entries(runQuotas).map(([run, count]) => `${run}=${count}`).join(", ")}; one allocation per candidate; bounded joint odd/even/shape/run solver`
       : "every selected run required in each candidate"}. Sub-runs are never counted separately; other filters remain enforced.`);
   }
-  if (terminalShapeQuotaOptions?.enabled || terminalRunRuleOptions?.enabled) {
+  if (terminalShapeQuotaOptions?.enabled || terminalRunRuleOptions?.enabled || selectedTerminalRule) {
     const digitOptions = [mainZeroOptions, mainOneOptions, mainTwoOptions, mainThreeOptions, mainFourOptions,
       mainFiveOptions, mainSixOptions, mainSevenOptions, mainEightOptions, mainNineOptions];
     const bounds = digitOptions.map((options) => {
@@ -967,12 +972,14 @@ export function generateCandidates(
       const shapes: Record<string, number> = terminalShapeQuotaOptions?.enabled ? buildTerminalShapeQuotas(requested, terminalShapeQuotaOptions) : { "*": requested };
       const vectorNumbers = (vector: number[]) => vector.flatMap((count, digit) => count ? [digit || 10] : []);
       const feasible = compositionFeasibleCount(requested, ratios, shapes, suppBasePool, forcedClean, bounds, repeatedAllowed,
-        terminalRunRuleOptions?.enabled ? (vector) => satisfiesTerminalRunRule(vectorNumbers(vector), terminalRunRuleOptions) : undefined);
+        (vector) => matchesSelectedTerminalVector(vector, selectedTerminalRule)
+          && (!terminalRunRuleOptions?.enabled || satisfiesTerminalRunRule(vectorNumbers(vector), terminalRunRuleOptions)));
       if (feasible < requested) return blocked(`Joint odd/even and terminal ${terminalRunRuleOptions?.enabled ? "run/shape" : "shape"} quotas are structurally incompatible for ${requested} candidates (${feasible}/${requested} feasible), considering exclusions, forced numbers, ending-digit counts and full-eight repeated-family rules`);
       if (runAllocation && terminalRunRuleOptions) {
         const targets = buildTerminalRunQuotas(requested, terminalRunRuleOptions);
         const runFeasible = compositionFeasibleCount(requested, ratios, targets, suppBasePool, forcedClean, bounds, repeatedAllowed,
-          terminalShapeQuotaOptions?.enabled ? (vector) => !!shapes[vector.filter(Boolean).sort((a, b) => b - a).join("+")] : undefined,
+          (vector) => matchesSelectedTerminalVector(vector, selectedTerminalRule)
+            && (!terminalShapeQuotaOptions?.enabled || !!shapes[vector.filter(Boolean).sort((a, b) => b - a).join("+")]),
           (vector) => selectedMaximalRuns(vectorNumbers(vector), terminalRunRuleOptions));
         if (runFeasible < requested) return blocked(`Odd/even and exact terminal run allocations are structurally incompatible for ${requested} candidates (${runFeasible}/${requested} feasible). Review selected runs, ratios and hard number rules`);
       }
@@ -1265,6 +1272,11 @@ export function generateCandidates(
     }
 
     let oddEvenRatio: string | null = null;
+    if (!matchesSelectedTerminalRule(nums8, selectedTerminalRule)) {
+      if (selectedTerminalRule?.shape !== undefined && terminalRepetitionShape(nums8) !== selectedTerminalRule.shape) stats.terminalShapes++;
+      else stats.terminalRuns++;
+      continue;
+    }
     if (terminalShapeQuotaOptions?.enabled && !(shapeQuotas[terminalRepetitionShape(nums8) ?? ""] > 0)) { stats.terminalShapes++; continue; }
     if (!satisfiesTerminalRunRule(nums8, terminalRunRuleOptions)) { stats.terminalRuns++; continue; }
 

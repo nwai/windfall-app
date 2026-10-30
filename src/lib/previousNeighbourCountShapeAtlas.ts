@@ -5,7 +5,13 @@ import {
   type PreviousNeighbourShapeOffsetLabel,
   type PreviousNeighbourShapeScope,
 } from "./previousNeighbourShapeGuard";
-import { parseDrawDateToEpoch, sortDrawsChronologically } from "./recentDraws";
+import { sortDrawsChronologically } from "./recentDraws";
+import {
+  countScheduledDrawsInMonth,
+  isScheduledDrawDate,
+  monthLabelFromDateParts,
+  parseDrawDateParts,
+} from "./planningDrawContext";
 
 const LOTTERY_SIZE = 45;
 const OFFSET_LABELS: readonly PreviousNeighbourShapeOffsetLabel[] = ["-2", "-1", "+1", "+2"];
@@ -173,24 +179,6 @@ const expectedDrawSizeForScope = (scope: PreviousNeighbourShapeScope): 6 | 8 => 
   scope === "mains" ? 6 : 8
 );
 
-const dateForDraw = (draw: Draw): Date | null => {
-  const epoch = parseDrawDateToEpoch(draw.date);
-  if (!Number.isFinite(epoch) || epoch <= 0) return null;
-  const date = new Date(epoch);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
-
-const monthLabelForDraw = (draw: Draw): string | null => {
-  const date = dateForDraw(draw);
-  if (!date) return null;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-};
-
-const weekdayLabelForDraw = (draw: Draw): string => {
-  const date = dateForDraw(draw);
-  return date ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()] : "Unknown";
-};
-
 const sourceDateLabel = (rows: readonly ValidDrawRow[]): string => {
   if (rows.length === 0) return "none";
   if (rows.length === 1) return rows[0].draw.date || "Unknown";
@@ -230,31 +218,21 @@ const buildValidRows = (
   scope: PreviousNeighbourShapeScope,
 ): ValidDrawRow[] => {
   const expectedSize = expectedDrawSizeForScope(scope);
-  const chronological = sortDrawsChronologically([...draws])
-    .map((draw) => ({
+  return sortDrawsChronologically([...draws]).flatMap((draw): ValidDrawRow[] => {
+    const parts = parseDrawDateParts(draw.date);
+    if (!parts || !isScheduledDrawDate(parts)) return [];
+    const numbers = uniqueSortedNumbers(numbersForScope(draw, scope));
+    if (numbers.length !== expectedSize) return [];
+    const monthLabel = monthLabelFromDateParts(parts);
+    // Calendar positions must not restart when WFMQYH omits earlier monthly draws.
+    return [{
       draw,
-      numbers: uniqueSortedNumbers(numbersForScope(draw, scope)),
-      monthLabel: monthLabelForDraw(draw),
-    }))
-    .filter((row): row is { draw: Draw; numbers: number[]; monthLabel: string } => (
-      row.numbers.length === expectedSize && Boolean(row.monthLabel)
-    ));
-
-  const monthDrawCounts = new Map<string, number>();
-  for (const row of chronological) {
-    monthDrawCounts.set(row.monthLabel, (monthDrawCounts.get(row.monthLabel) ?? 0) + 1);
-  }
-
-  const ordinals = new Map<string, number>();
-  return chronological.map((row) => {
-    const drawOrdinal = (ordinals.get(row.monthLabel) ?? 0) + 1;
-    ordinals.set(row.monthLabel, drawOrdinal);
-    return {
-      ...row,
-      weekdayLabel: weekdayLabelForDraw(row.draw),
-      drawOrdinal,
-      monthDrawCount: monthDrawCounts.get(row.monthLabel) ?? drawOrdinal,
-    };
+      numbers,
+      monthLabel,
+      weekdayLabel: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(parts.year, parts.month - 1, parts.day).getDay()],
+      drawOrdinal: countScheduledDrawsInMonth(monthLabel, parts.day),
+      monthDrawCount: countScheduledDrawsInMonth(monthLabel),
+    }];
   });
 };
 
@@ -518,6 +496,11 @@ export function analyzePreviousNeighbourCountShapeAtlas(
   const averageUniqueHits = average(transitions, (row) => row.uniqueHitCount);
   const averageExpectedUniqueHits = average(transitions, (row) => row.expectedUniqueHits);
   const warnings: string[] = [];
+  const offScheduleDraws = draws.filter((draw) => {
+    const parts = parseDrawDateParts(draw.date);
+    return parts && !isScheduledDrawDate(parts);
+  }).length;
+  if (offScheduleDraws) warnings.push(`${offScheduleDraws} off-schedule source ${offScheduleDraws === 1 ? "row was" : "rows were"} omitted; monthly positions follow the Monday/Wednesday/Friday draw calendar.`);
   if (rows.length <= lookbackDraws) warnings.push("Not enough valid real draws to construct a previous-neighbour transition ledger.");
   if (transitions.length > 0 && transitions.length < 20) warnings.push("This source has fewer than 20 tested transitions; treat grouped patterns as thin evidence.");
 

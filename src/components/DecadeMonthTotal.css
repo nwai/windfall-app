@@ -1,0 +1,2 @@
+.decade-month-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; margin: 0; padding: 5px 0; font-size: 11px; font-variant-numeric: tabular-nums; color: #4b5563; }
+.decade-month-total strong { color: var(--wf-text); font-size: 12px; }

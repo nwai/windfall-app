@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { jsxOpeningTagText } from "./helpers/jsxSource";
 
 describe("App paste-weighted panel wiring", () => {
   it("keeps the paste-weighted candidate generator imported and rendered in App", () => {
@@ -11,7 +12,7 @@ describe("App paste-weighted panel wiring", () => {
     expect(appSource).toContain("<PasteWeightedCandidatesPanel");
     expect(appSource).toContain("title={<b>Paste-Weighted Candidate Generator</b>}");
 
-    const pastePanelCall = appSource.match(/<PasteWeightedCandidatesPanel[\s\S]*?\/>/)?.[0] ?? "";
+    const pastePanelCall = jsxOpeningTagText(appSource, "PasteWeightedCandidatesPanel");
     expect(pastePanelCall).toContain("stageIdealDrawState={stageIdealDrawState}");
     expect(pastePanelCall).toContain("forcedNumbers={pasteWeightedForcedNumbers}");
     expect(pastePanelCall).toContain("generationForcedNumbers={generationForcedNumbers}");
@@ -54,7 +55,7 @@ describe("App paste-weighted panel wiring", () => {
     expect(appSource).toContain("onGeneratedCandidatesChange={setPasteWeightedPortfolioCandidates}");
     expect(appSource).toContain("handleSimulatePortfolioCore");
 
-    const portfolioPanelCall = appSource.match(/<PortfolioCompressionPanel[\s\S]*?\/>/)?.[0] ?? "";
+    const portfolioPanelCall = jsxOpeningTagText(appSource, "PortfolioCompressionPanel");
     expect(portfolioPanelCall).toContain("userSelectedNumbers={userSelectedNumbers}");
     expect(portfolioPanelCall).toContain("monthEndCarryOverBiasEnabled={monthEndCarryOverBiasEnabled}");
     expect(portfolioPanelCall).toContain("monthEndCarryOverWeights={monthEndCarryOverWeightsForGeneration}");
@@ -72,7 +73,7 @@ describe("App paste-weighted panel wiring", () => {
 
   it("wires Generated Candidates Keep into the shared keep row ledger", () => {
     const appSource = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
-    const generatedPanelCall = appSource.match(/<GeneratedCandidatesPanel[\s\S]*?\/>/)?.[0] ?? "";
+    const generatedPanelCall = jsxOpeningTagText(appSource, "GeneratedCandidatesPanel");
     const handlerStart = appSource.indexOf("const handleKeepGeneratedCandidate");
     const handlerEnd = appSource.indexOf("const handleSimulatePickSixManual", handlerStart);
     const handlerBlock = appSource.slice(handlerStart, handlerEnd);
@@ -85,7 +86,7 @@ describe("App paste-weighted panel wiring", () => {
 
   it("wires Generated Candidates sessions into the same shared keep row ledger", () => {
     const appSource = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
-    const generatedPanelCall = appSource.match(/<GeneratedCandidatesPanel[\s\S]*?\/>/)?.[0] ?? "";
+    const generatedPanelCall = jsxOpeningTagText(appSource, "GeneratedCandidatesPanel");
     const exportHandlerStart = appSource.indexOf("const handleExportGenerationSession");
     const exportHandlerEnd = appSource.indexOf("const handleKeepGeneratedCandidate", exportHandlerStart);
     const exportHandlerBlock = appSource.slice(exportHandlerStart, exportHandlerEnd);

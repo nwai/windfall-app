@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { jsxOpeningTagText } from "./helpers/jsxSource";
 
 const appSource = readFileSync("src/App.tsx", "utf8");
 
@@ -22,16 +23,19 @@ describe("RwR45 Generated Candidates wiring", () => {
     expect(rwr45Block).toContain("excludedNumbers: rwr45ExcludedNumbers");
   });
 
-  it("passes Monthly Draws Summary Acceptance Needs counts into RwR45 only when Use counts is on", () => {
+  it("passes the opt-in monthly profile into RwR45, otherwise honoring Acceptance Needs only when Use counts is on", () => {
     const rwr45Block = appSource.match(/if \(rwr45Enabled\) \{[\s\S]*?return;\s*\}/)?.[0] ?? "";
 
-    expect(rwr45Block).toContain("monthlyAcceptanceNeeds: monthlyConstructiveEnabled && monthlyConstraintPayload");
+    expect(rwr45Block).toContain("monthlyAcceptanceNeeds: monthlyOriginEnabled && monthlyOriginProfile.currentBuckets && monthlyOriginCounts");
+    expect(rwr45Block).toContain("constraints: maxMonthlyFrequencyConstraints(monthlyOriginCounts, monthlyConstructiveEnabled ? monthlyConstraintPayload?.constraints : null)");
+    expect(rwr45Block).toContain("buckets: monthlyOriginProfile.currentBuckets");
+    expect(rwr45Block).toContain(": monthlyConstructiveEnabled && monthlyConstraintPayload");
     expect(rwr45Block).toContain("constraints: monthlyConstraintPayload.constraints");
     expect(rwr45Block).toContain("buckets: monthlyConstraintPayload.buckets");
   });
 
   it("passes the RwR45 toggle state into GeneratedCandidatesPanel", () => {
-    const panelBlock = appSource.match(/<GeneratedCandidatesPanel[\s\S]*?\/>/)?.[0] ?? "";
+    const panelBlock = jsxOpeningTagText(appSource, "GeneratedCandidatesPanel");
 
     expect(panelBlock).toContain("rwr45Enabled={rwr45Enabled}");
     expect(panelBlock).toContain("setRwr45Enabled={setRwr45Enabled}");

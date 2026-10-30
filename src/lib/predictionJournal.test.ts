@@ -17,12 +17,27 @@ import {
 } from "./predictionJournal";
 import { buildPredictionCaptureBatch, parsePredictionCaptureRows } from "./predictionCapture";
 import { buildPredictionJournalFindingsReport } from "./predictionJournalFindings";
+import { analyzeMonthlyBucketOriginProfile, monthlyOriginSnapshot, resolveMonthlyOriginPlanning } from "./monthlyBucketOriginProfile";
+import type { AppPresetSnapshot } from "./presets";
 
 const draw = (date: string, main: number[], supp: number[] = []): Draw => ({ date, main, supp });
 
 describe("predictionJournal", () => {
   beforeEach(() => {
     clearPredictionJournalEntries();
+  });
+
+  it("records the local monthly-profile experiment without backdating the journal entry", () => {
+    const anchor = draw("10/26/26", [32,33,42,12,14,31], [13,3]);
+    const planning = resolveMonthlyOriginPlanning([anchor], { targetDrawDate: "2026-10-30", targetMonthLabel: "2026-10", targetDrawOrdinal: 13, targetMonthExpectedDrawCount: 13 }, "afterHistory");
+    const profile = analyzeMonthlyBucketOriginProfile([anchor], planning.target);
+    const record = monthlyOriginSnapshot(profile, true, planning);
+    const entry = buildPredictionJournalEntry({ latestDraw: anchor, targetKind: "nextDraw", now: "2026-10-29T00:00:00.000Z", inputs: {},
+      setupSnapshot: { knobs: {}, monthlyOriginProfile: record } as AppPresetSnapshot });
+    expect(entry.createdAt).toBe("2026-10-29T00:00:00.000Z");
+    expect(entry.setupSnapshot?.monthlyOriginProfile?.planning?.configurationExperiment).toBe(true);
+    expect(entry.setupSummary?.generation.join(" ")).toContain("known-result tuning is retrospective");
+    expect(entry.setupSummary?.generation.join(" ")).toContain("profile target 2026-10-28; calendar target 2026-10-30");
   });
 
   it("round-trips shortlist mode and records pool coverage without predictive scores or invented number roles", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { TERMINAL_REPETITION_SHAPES, terminalRepetitionShape, buildTerminalShapeOptions, buildTerminalShapeQuotas,
+import { TERMINAL_REPETITION_SHAPES, terminalRepetitionShape, terminalRepetitionShapeForSelection, buildTerminalShapeOptions, buildTerminalShapeQuotas,
   terminalShapeShares, terminalShapeSelectionError, CompositionQuotaCollector, applyCompositionQuotas, compositionFeasibleCount,
+  resolveTerminalShapeSelection, normalizeTerminalShapeSelectionMode,
   type TerminalShapeQuotaOptions } from "./terminalShapeQuotas";
 
 const a = "2+2+1+1+1+1", b = "3+1+1+1+1+1";
@@ -13,6 +14,45 @@ const options: TerminalShapeQuotaOptions = { enabled: true, selectedShapes: [a,b
   shapeOptions: [{ shape: a, count: 6, percent: 60 }, { shape: b, count: 4, percent: 40 }] };
 
 describe("terminal repetition quotas", () => {
+  it("resolves observed and unseen groups dynamically without changing evidence or saved custom choices", () => {
+    const rows = buildTerminalShapeOptions([{ ...ax, date: "2026-10-05" }]);
+    const before = JSON.stringify(rows), custom = ["3+3+1+1", a];
+    expect(resolveTerminalShapeSelection("observed", custom, rows)).toEqual({ selectedShapes: [a], allocationBasis: "history", includesUnseen: false });
+    const unseen = resolveTerminalShapeSelection("unseen", custom, rows);
+    expect(unseen.selectedShapes).toHaveLength(17); expect(unseen.selectedShapes).toContain("3+3+1+1");
+    expect(unseen.allocationBasis).toBe("equal"); expect(unseen.includesUnseen).toBe(true);
+    const later = buildTerminalShapeOptions([{ ...ax, date: "2026-10-05" }, { date: "2026-10-26", main: [32,33,42,12,14,31], supp: [13,3] }]);
+    expect(resolveTerminalShapeSelection("observed", custom, later).selectedShapes).toContain("3+3+1+1");
+    expect(resolveTerminalShapeSelection("unseen", custom, later).selectedShapes).not.toContain("3+3+1+1");
+    expect(resolveTerminalShapeSelection("custom", custom, rows).selectedShapes).toEqual(custom);
+    expect(JSON.stringify(rows)).toBe(before); expect(custom).toEqual(["3+3+1+1", a]);
+    expect(normalizeTerminalShapeSelectionMode("unknown")).toBe("custom");
+  });
+  it("uses an explicitly manual equal plan for mixed observed/unseen custom shapes", () => {
+    const rows = buildTerminalShapeOptions([{ ...ax, date: "2026-10-05" }]);
+    const selection = resolveTerminalShapeSelection("custom", [a, "3+3+1+1"], rows, "history");
+    expect(selection.allocationBasis).toBe("equal");
+    const plan = { enabled: true, shapeOptions: rows, ...selection };
+    expect(terminalShapeSelectionError(plan)).toBeNull();
+    expect(terminalShapeShares(plan)).toEqual({ [a]: 50, "3+3+1+1": 50 });
+    expect(buildTerminalShapeQuotas(5, plan)).toEqual({ [a]: 3, "3+3+1+1": 2 });
+    expect(rows.find(row => row.shape === "3+3+1+1")).toMatchObject({ count: 0, percent: 0 });
+    expect(resolveTerminalShapeSelection("custom", [a], rows, "history").allocationBasis).toBe("history");
+    expect(resolveTerminalShapeSelection("custom", [a], rows, "equal").allocationBasis).toBe("equal");
+    expect(terminalShapeSelectionError({ ...plan, selectedShapes: [], selectionMode: "unseen" })).toContain("No terminal shapes remain unseen");
+  });
+  it("describes whole user selections without relaxing the eight-number quota contract", () => {
+    expect(terminalRepetitionShapeForSelection([2, 12, 7, 17, 21, 33])).toBe("2+2+1+1");
+    expect(terminalRepetitionShapeForSelection([2, 12, 7, 17, 21, 33, 34, 40])).toBe(a);
+    expect(terminalRepetitionShapeForSelection([2, 12, 7, 17, 21, 33, 34, 40, 42])).toBe("3+2+1+1+1+1");
+    expect(terminalRepetitionShapeForSelection([45])).toBe("1");
+    expect(terminalRepetitionShapeForSelection(Array.from({ length: 45 }, (_, i) => i + 1))).toBe("5+5+5+5+5+4+4+4+4+4");
+    for (const values of [[], [1, 1], [0, 1], [1, 46], [1.5, 2], [Number.NaN]]) {
+      expect(terminalRepetitionShapeForSelection(values)).toBeNull();
+    }
+    expect(terminalRepetitionShape([2, 12, 7, 17, 21, 33])).toBeNull();
+    expect(terminalRepetitionShape([2, 12, 7, 17, 21, 33, 34, 40, 42])).toBeNull();
+  });
   it("enumerates exactly the 18 feasible unordered eight-number shapes", () => {
     expect(TERMINAL_REPETITION_SHAPES).toHaveLength(18);
     expect(new Set(TERMINAL_REPETITION_SHAPES).size).toBe(18);

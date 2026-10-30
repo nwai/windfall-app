@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
 import type { Draw } from "../types";
-import { buildUndrawnForecast } from "../lib/undrawnForecast";
+import { analyzeUndrawnHistory, prepareUndrawnHistory } from "../lib/undrawnForecast";
 import { analyzeMonthEndCarryOver } from "../lib/monthEndCarryOver";
 import { sortDrawsChronologically } from "../lib/recentDraws";
 import { HigButton, HigField } from "./shared/HigControls";
+import { UndrawnHistoryValidation } from "./UndrawnHistoryValidation";
 
 interface UndrawnPatternsPanelProps {
   history: Draw[];
@@ -28,23 +29,10 @@ interface UndrawnStats {
   totalUndrawnInstances: number;
   topCold: { n: number; c: number }[];
   topHot: { n: number; c: number }[];
-  oddEven: { avgOdds: number; variance: number; range95: [number, number]; notes: string };
+  oddEven: { avgOdds: number; variance: number; observedRange: [number, number]; notes: string };
   groups: { label: string; avg: number; expected: number; note?: string }[];
   pairs: { pair: string; count: number; note?: string }[];
   patterns: string[];
-  sim: {
-    trials: number;
-    recentWindow: number;
-    notes: string[];
-    meanUndrawn: number;
-    undrawnRange95: [number, number];
-    meanOddUndrawn: number;
-    oddUndrawnRange95: [number, number];
-    meanLatestOverlap: number;
-    latestOverlapRange95: [number, number];
-    topLikelyUndrawn: { n: number; rate: number }[];
-    topLikelyDrawn: { n: number; rate: number }[];
-  };
   monthEnd: {
     transitions: number;
     earlyDrawLimit: number;
@@ -60,7 +48,6 @@ interface UndrawnStats {
     timing: { drawOffset: number; hitCount: number; hitRate: number }[];
     notes: string[];
   };
-  next: string[];
   caveat?: string;
 }
 
@@ -89,7 +76,7 @@ const numberStyle = (_n: number) => ({
 
 const cardStyle: React.CSSProperties = {
   border: "1px solid #e2e8f0",
-  borderRadius: 10,
+  borderRadius: 8,
   padding: 12,
   background: "#fafbff",
   boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
@@ -113,7 +100,6 @@ const formatRange = (range: [number, number]): string => `${range[0].toFixed(1)}
 const formatPercent = (rate: number): string => `${(rate * 100).toFixed(1)}%`;
 
 function computeStats(history: Draw[], includeSupp: boolean): UndrawnStats {
-  const forecast = buildUndrawnForecast(history, { includeSupp, topNumbers: 5 });
   const monthEndCarryOver = analyzeMonthEndCarryOver(history, { includeSupp, earlyDrawLimit: 3, topNumbers: 6 });
 
   if (!history.length) {
@@ -123,23 +109,10 @@ function computeStats(history: Draw[], includeSupp: boolean): UndrawnStats {
       totalUndrawnInstances: 0,
       topCold: [],
       topHot: [],
-      oddEven: { avgOdds: 0, variance: 0, range95: [0, 0], notes: "" },
+      oddEven: { avgOdds: 0, variance: 0, observedRange: [0, 0], notes: "" },
       groups: [],
       pairs: [],
       patterns: [],
-      sim: {
-        trials: 0,
-        recentWindow: 0,
-        notes: ["No data"],
-        meanUndrawn: 0,
-        undrawnRange95: [0, 0],
-        meanOddUndrawn: 0,
-        oddUndrawnRange95: [0, 0],
-        meanLatestOverlap: 0,
-        latestOverlapRange95: [0, 0],
-        topLikelyUndrawn: [],
-        topLikelyDrawn: [],
-      },
       monthEnd: {
         transitions: 0,
         earlyDrawLimit: 3,
@@ -155,7 +128,6 @@ function computeStats(history: Draw[], includeSupp: boolean): UndrawnStats {
         timing: [],
         notes: ["Need at least two complete months in the active history window to analyse month-end carry-over."],
       },
-      next: [],
     };
   }
 
@@ -211,10 +183,9 @@ function computeStats(history: Draw[], includeSupp: boolean): UndrawnStats {
 
   const avgOdds = mean(oddsPerDraw);
   const varOdds = variance(oddsPerDraw, avgOdds);
-  const sdOdds = Math.sqrt(varOdds);
-  const range95: [number, number] = [
-    Math.max(0, Math.floor(avgOdds - 1.96 * sdOdds)),
-    Math.min(TOTAL_NUMBERS, Math.ceil(avgOdds + 1.96 * sdOdds)),
+  const observedRange: [number, number] = [
+    Math.min(...oddsPerDraw),
+    Math.max(...oddsPerDraw),
   ];
 
   const groups = GROUPS.map((g, idx) => {
@@ -239,29 +210,16 @@ function computeStats(history: Draw[], includeSupp: boolean): UndrawnStats {
     oddEven: {
       avgOdds,
       variance: varOdds,
-      range95,
-      notes: `Slight bias: odds mean ${avgOdds.toFixed(2)} over ${draws} draws (${modeLabel}).`,
+      observedRange,
+      notes: `Observed odds mean ${avgOdds.toFixed(2)} over ${draws} draws (${modeLabel}); uniform-number reference ${((23 / 45) * undrawnPerDraw).toFixed(2)}. This alone does not establish a bias.`,
     },
     groups,
     pairs,
     patterns: [
-      "Cold numbers dominate undrawn frequency; hot numbers rarely co-undrawn.",
-      "Consecutive undrawn sets often share a large core of numbers (cold clusters persist).",
-      "Odd-even balance oscillates draw-to-draw.",
+      `${totalUndrawnInstances} number-draw absences were recorded across ${draws} draws.`,
+      `${cold[0]?.n} had the most absences (${cold[0]?.c}); ${hot[0]?.n} had the fewest (${hot[0]?.c}). Ties use number order.`,
+      `Under uniform selection, any fixed pair would both be absent in ${((undrawnPerDraw * (undrawnPerDraw - 1) / (45 * 44)) * 100).toFixed(1)}% of draws. Frequent co-absence alone is not a predictive signal.`,
     ],
-    sim: {
-      trials: forecast.simulation.trials,
-      recentWindow: forecast.simulation.recentWindow,
-      notes: forecast.simulation.notes,
-      meanUndrawn: forecast.simulation.meanUndrawn,
-      undrawnRange95: forecast.simulation.undrawnRange95,
-      meanOddUndrawn: forecast.simulation.meanOddUndrawn,
-      oddUndrawnRange95: forecast.simulation.oddUndrawnRange95,
-      meanLatestOverlap: forecast.simulation.meanLatestOverlap,
-      latestOverlapRange95: forecast.simulation.latestOverlapRange95,
-      topLikelyUndrawn: forecast.simulation.topLikelyUndrawn.map((item) => ({ n: item.number, rate: item.undrawnRate })),
-      topLikelyDrawn: forecast.simulation.topLikelyDrawn.map((item) => ({ n: item.number, rate: item.undrawnRate })),
-    },
     monthEnd: {
       transitions: monthEndCarryOver.summary.transitions,
       earlyDrawLimit: monthEndCarryOver.summary.earlyDrawLimit,
@@ -295,29 +253,31 @@ function computeStats(history: Draw[], includeSupp: boolean): UndrawnStats {
       timing: monthEndCarryOver.timing,
       notes: monthEndCarryOver.notes,
     },
-    next: forecast.next,
   };
 }
 
 export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ history, windowLabel, loadedDrawCount }) => {
   const [mode, setMode] = useState<"mains" | "all">("mains");
   const [observedDrawCount, setObservedDrawCount] = useState(DEFAULT_OBSERVED_DRAW_COUNT);
-  const effectiveObservedDrawCount = history.length > 0
-    ? Math.min(Math.max(1, observedDrawCount), history.length)
+  const prepared = useMemo(() => prepareUndrawnHistory(history), [history]);
+  const validHistory = prepared.draws;
+  const effectiveObservedDrawCount = validHistory.length > 0
+    ? Math.min(Math.max(1, observedDrawCount), validHistory.length)
     : 0;
   const observedHistory = useMemo(() => {
     if (effectiveObservedDrawCount <= 0) return [];
-    return sortDrawsChronologically(history).slice(-effectiveObservedDrawCount);
-  }, [effectiveObservedDrawCount, history]);
+    return sortDrawsChronologically(validHistory).slice(-effectiveObservedDrawCount);
+  }, [effectiveObservedDrawCount, validHistory]);
   const stats = useMemo(() => computeStats(observedHistory, mode === "all"), [mode, observedHistory]);
-  const oddsRange = `${stats.oddEven.range95[0]}–${stats.oddEven.range95[1]}`;
+  const validation = useMemo(() => analyzeUndrawnHistory(history, { includeSupp: mode === "all", lookback: effectiveObservedDrawCount }), [history, mode, effectiveObservedDrawCount]);
+  const oddsRange = `${stats.oddEven.observedRange[0]}–${stats.oddEven.observedRange[1]}`;
   const effectiveLoadedDrawCount = typeof loadedDrawCount === "number" && Number.isFinite(loadedDrawCount)
     ? Math.max(loadedDrawCount, stats.draws)
     : stats.draws;
   const scopeLabel = windowLabel?.trim() || "Full History";
-  const usesLocalSubset = stats.draws < history.length;
+  const usesLocalSubset = stats.draws < validHistory.length;
   const datasetSummary = usesLocalSubset
-    ? `Window: ${scopeLabel} • Analysing latest ${stats.draws} of ${history.length} active draws${effectiveLoadedDrawCount > history.length ? ` (${effectiveLoadedDrawCount} loaded)` : ""} • Undrawn per draw: ${stats.undrawnPerDraw} ${mode === "mains" ? "(mains only)" : "(mains + supps)"}`
+    ? `Window: ${scopeLabel} • Analysing latest ${stats.draws} of ${validHistory.length} active draws${effectiveLoadedDrawCount > validHistory.length ? ` (${effectiveLoadedDrawCount} loaded)` : ""} • Undrawn per draw: ${stats.undrawnPerDraw} ${mode === "mains" ? "(mains only)" : "(mains + supps)"}`
     : effectiveLoadedDrawCount > stats.draws
       ? `Window: ${scopeLabel} • Analysing ${stats.draws} of ${effectiveLoadedDrawCount} loaded draws • Undrawn per draw: ${stats.undrawnPerDraw} ${mode === "mains" ? "(mains only)" : "(mains + supps)"}`
       : `Window: ${scopeLabel} • Analysing ${stats.draws} draws • Undrawn per draw: ${stats.undrawnPerDraw} ${mode === "mains" ? "(mains only)" : "(mains + supps)"}`;
@@ -325,11 +285,11 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
   const updateObservedDrawCount = (value: string) => {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return;
-    setObservedDrawCount(Math.min(Math.max(1, Math.floor(parsed)), Math.max(1, history.length)));
+    setObservedDrawCount(Math.min(Math.max(1, Math.floor(parsed)), Math.max(1, validHistory.length)));
   };
 
   return (
-    <div className="windfall-evidence-panel" style={{ width: "100%", maxWidth: 1180, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
+    <div className="windfall-evidence-panel windfall-undrawn-patterns" style={{ width: "100%", maxWidth: 1180, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
           <h3 style={{ margin: 0 }}>Observed Patterns in Undrawn Numbers</h3>
@@ -337,22 +297,22 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
             {datasetSummary}
           </div>
           <div style={{ color: "#64748b", fontSize: 12, marginTop: 4, maxWidth: 760, lineHeight: 1.45 }}>
-            Every card uses the newest <b>{stats.draws}</b> draw{stats.draws === 1 ? "" : "s"} inside the active WFMQYH window. A number can add up to {stats.draws} undrawn instance{stats.draws === 1 ? "" : "s"} if it stays absent throughout this local window.
+            Descriptive cards use the newest <b>{stats.draws}</b> valid real draw{stats.draws === 1 ? "" : "s"} inside WFMQYH. The separate replay tests earlier active targets with this count as its maximum prior lookback. A number can add up to {stats.draws} undrawn instance{stats.draws === 1 ? "" : "s"} in the descriptive window.
           </div>
           {stats.caveat && <div style={{ color: "#a16207", fontSize: 12, marginTop: 4 }}>{stats.caveat}</div>}
         </div>
         <div style={{ display: "flex", alignItems: "end", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
           <HigField
             label="Observed window"
-            help="Panel-local only. Uses the newest N draws inside the active WFMQYH window and does not change WFMQYH or candidate generation."
+            help="Local only: newest N valid active draws for descriptive cards; at most N prior active draws per replay target. Does not change WFMQYH or generation."
           >
             <input
               type="number"
               min={1}
-              max={Math.max(1, history.length)}
+              max={Math.max(1, validHistory.length)}
               step={1}
               value={effectiveObservedDrawCount || ""}
-              disabled={history.length === 0}
+              disabled={validHistory.length === 0}
               aria-label="Observed pattern draw count"
               onChange={(event) => updateObservedDrawCount(event.target.value)}
               style={{ width: 78 }}
@@ -361,22 +321,22 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
           <HigButton
             size="compact"
             variant="secondary"
-            disabled={history.length === 0 || effectiveObservedDrawCount === history.length}
-            onClick={() => setObservedDrawCount(Math.max(1, history.length))}
+            disabled={validHistory.length === 0 || effectiveObservedDrawCount === validHistory.length}
+            onClick={() => setObservedDrawCount(Math.max(1, validHistory.length))}
           >
             Use all active
           </HigButton>
           <div style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 32 }}>
             <span style={{ fontSize: 13, color: "#2d3748", fontWeight: 700 }}>Mode</span>
             <div style={{ display: "inline-flex", border: "1px solid #cbd5e0", borderRadius: 6, overflow: "hidden" }}>
-              <button type="button" onClick={() => setMode("mains")} style={{ minHeight: 32, padding: "6px 10px", background: mode === "mains" ? "#2563eb" : "#f8fafc", color: mode === "mains" ? "#fff" : "#1a202c", border: "none", cursor: "pointer" }}>Mains only</button>
-              <button type="button" onClick={() => setMode("all")} style={{ minHeight: 32, padding: "6px 10px", background: mode === "all" ? "#2563eb" : "#f8fafc", color: mode === "all" ? "#fff" : "#1a202c", border: "none", borderLeft: "1px solid #cbd5e0", cursor: "pointer" }}>Mains + supps</button>
+              <button type="button" aria-pressed={mode === "mains"} onClick={() => setMode("mains")} style={{ minHeight: 32, padding: "6px 10px", background: mode === "mains" ? "#2563eb" : "#f8fafc", color: mode === "mains" ? "#fff" : "#1a202c", border: "none", cursor: "pointer" }}>Mains only</button>
+              <button type="button" aria-pressed={mode === "all"} onClick={() => setMode("all")} style={{ minHeight: 32, padding: "6px 10px", background: mode === "all" ? "#2563eb" : "#f8fafc", color: mode === "all" ? "#fff" : "#1a202c", border: "none", borderLeft: "1px solid #cbd5e0", cursor: "pointer" }}>Mains + supps</button>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="windfall-evidence-wall" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))" }}>
+      <div className="windfall-evidence-wall" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))" }}>
         <div style={cardStyle}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Top 10 cold undrawn</div>
           <div style={{ color: "#4a5568", fontSize: 12, marginBottom: 8, lineHeight: 1.45 }}>
@@ -389,7 +349,7 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
 
         <div style={cardStyle}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Odd / Even balance</div>
-          <div style={{ color: "#2d3748", fontSize: 14 }}>Avg odds: {stats.oddEven.avgOdds.toFixed(2)} • Var: {stats.oddEven.variance.toFixed(1)} • 95% range: {oddsRange}</div>
+          <div style={{ color: "#2d3748", fontSize: 14 }}>Avg odds: {stats.oddEven.avgOdds.toFixed(2)} • Var: {stats.oddEven.variance.toFixed(1)} • Observed range: {stats.draws ? oddsRange : "Unavailable"}</div>
           <div style={{ marginTop: 6, color: "#4a5568" }}>{stats.oddEven.notes}</div>
           <div style={{ marginTop: 10, fontWeight: 700 }}>Group distribution</div>
           <ul style={{ paddingLeft: 16, margin: "6px 0" }}>
@@ -419,59 +379,8 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
         </div>
 
         <div style={cardStyle}>
-          <div style={{ fontWeight: 700, marginBottom: 6 }}>Simulation snapshot (relative freq)</div>
-          <div style={{ color: "#2d3748", fontSize: 14 }}>Trials: {stats.sim.trials}</div>
-          {stats.sim.recentWindow > 0 && (
-            <div style={{ color: "#4a5568", fontSize: 12, marginTop: 4 }}>
-              Recent evidence slice: latest {stats.sim.recentWindow} of {stats.draws} observed draw{stats.draws === 1 ? "" : "s"}.
-            </div>
-          )}
-          {stats.sim.trials > 0 && (
-            <div style={{ color: "#4a5568", fontSize: 13, marginTop: 6, lineHeight: 1.45 }}>
-              Next undrawn avg: {stats.sim.meanUndrawn.toFixed(1)} • 95% range: {formatRange(stats.sim.undrawnRange95)} • Odd undrawn avg: {stats.sim.meanOddUndrawn.toFixed(1)} • Latest carry-over avg: {stats.sim.meanLatestOverlap.toFixed(1)}
-            </div>
-          )}
-          <ul style={{ paddingLeft: 16, margin: "6px 0" }}>
-            {stats.sim.notes.map((s, idx) => (
-              <li key={idx} style={{ marginBottom: 4 }}>{s}</li>
-            ))}
-          </ul>
-          {stats.sim.topLikelyUndrawn.length > 0 && (
-            <>
-              <div style={{ marginTop: 10, fontWeight: 700 }}>Most often undrawn in simulation</div>
-              <div style={{ marginTop: 6 }}>
-                {stats.sim.topLikelyUndrawn.map((item) => (
-                  <span key={`sim-cold-${item.n}`} style={numberStyle(item.n)}>
-                    {item.n}
-                    <span style={{ marginLeft: 4, fontSize: 12, fontWeight: 600 }}>({(item.rate * 100).toFixed(1)}%)</span>
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
-          {stats.sim.topLikelyDrawn.length > 0 && (
-            <>
-              <div style={{ marginTop: 10, fontWeight: 700 }}>Least often undrawn in simulation</div>
-              <div style={{ marginTop: 6 }}>
-                {stats.sim.topLikelyDrawn.map((item) => (
-                  <span key={`sim-hot-${item.n}`} style={numberStyle(item.n)}>
-                    {item.n}
-                    <span style={{ marginLeft: 4, fontSize: 12, fontWeight: 600 }}>({(item.rate * 100).toFixed(1)}%)</span>
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
-          <div style={{ marginTop: 10, fontWeight: 700 }}>Simulation next-step indicators</div>
-          <ul style={{ paddingLeft: 16, margin: "6px 0" }}>
-            {stats.next.map((n, idx) => (
-              <li key={idx} style={{ marginBottom: 4 }}>{n}</li>
-            ))}
-          </ul>
-        </div>
-
-        <div style={cardStyle}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Month-end carry-over</div>
+          {stats.monthEnd.transitions > 0 ? <>
           <div style={{ color: "#2d3748", fontSize: 14, lineHeight: 1.5 }}>
             Transitions: {stats.monthEnd.transitions} • Month-end undrawn avg: {stats.monthEnd.monthEndUndrawnMean.toFixed(1)} • Early-next-month hit rate: {formatPercent(stats.monthEnd.earlyHitRate)} • Baseline: {formatPercent(stats.monthEnd.baselineHitRate)} • Lift: {stats.monthEnd.lift.toFixed(2)}x
           </div>
@@ -481,16 +390,17 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
           <div style={{ color: "#4a5568", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
             First {stats.monthEnd.earlyDrawLimit} draw{stats.monthEnd.earlyDrawLimit === 1 ? "" : "s"} of the next month • Early-hit count range (95%): {formatRange(stats.monthEnd.earlyHitRange95)}
           </div>
-          <ul style={{ paddingLeft: 16, margin: "8px 0 0" }}>
+          </> : <p style={{ margin: 0 }}>Carry-over rates: Unavailable. No eligible month boundary in this local window.</p>}
+          {stats.monthEnd.transitions > 0 ? <ul style={{ paddingLeft: 16, margin: "8px 0 0" }}>
             {stats.monthEnd.notes.map((note, idx) => (
               <li key={idx} style={{ marginBottom: 4 }}>{note}</li>
             ))}
-          </ul>
+          </ul> : <p style={{ color: "#4a5568", fontSize: 12, marginTop: 8 }}>Broaden the local window to include complete month boundaries before interpreting carry-over rates.</p>}
           {stats.monthEnd.topEarlyHitNumbers.length > 0 && (
             <>
               <div style={{ marginTop: 10, fontWeight: 700 }}>Best-supported early next-month flips</div>
               <div style={{ color: "#4a5568", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
-                Adjusted probability is shown first; the evidence count is early hits/month-end undrawn opportunities.
+                Stabilised historical rate is shown first, not a calibrated probability; the evidence count is early hits/month-end undrawn opportunities.
               </div>
               <div style={{ marginTop: 6 }}>
                 {stats.monthEnd.topEarlyHitNumbers.map((item) => (
@@ -523,13 +433,14 @@ export const UndrawnPatternsPanel: React.FC<UndrawnPatternsPanelProps> = ({ hist
               </div>
             </>
           )}
-          {stats.monthEnd.timing.length > 0 && (
+          {stats.monthEnd.transitions > 0 && stats.monthEnd.timing.length > 0 && (
             <div style={{ marginTop: 10, color: "#4a5568", fontSize: 13 }}>
               Early-hit timing: {stats.monthEnd.timing.map((item) => `D${item.drawOffset} ${(item.hitRate * 100).toFixed(1)}%`).join(" • ")}
             </div>
           )}
         </div>
       </div>
+      <UndrawnHistoryValidation result={validation} />
     </div>
   );
 };

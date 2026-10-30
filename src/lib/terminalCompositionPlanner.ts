@@ -1,6 +1,23 @@
-import { maximalTerminalDigitRuns, satisfiesTerminalRunRule, terminalRunSelectionError, type TerminalRunRuleOptions } from "./terminalDigitRuns";
+import { maximalTerminalDigitRuns, satisfiesTerminalRunRule, terminalRunAvailabilityError, terminalRunSelectionError, type TerminalRunRuleOptions } from "./terminalDigitRuns";
 import { compositionFeasibleCount, TERMINAL_REPETITION_SHAPES } from "./terminalShapeQuotas";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
+
+export interface TerminalRunChoiceContext { available: number[]; forced: number[] }
+
+// Only structural conflicts disable a choice; zero historical observations are not impossibility.
+export function terminalRunChoiceIssue(run: string, rules: TerminalRunRuleOptions, context: TerminalRunChoiceContext): string | null {
+  const individual = { ...rules, enabled: true, selectedRuns: [run], allocationBasis: "equal" as const };
+  const unavailable = terminalRunAvailabilityError(individual, context.available, context.forced);
+  if (unavailable) return unavailable;
+  if (rules.mode !== "requireAll") return null;
+  const selectedRuns = [...new Set([...rules.selectedRuns, run])];
+  const error = terminalRunSelectionError({ ...individual, selectedRuns });
+  if (!error) return null;
+  const merged = maximalTerminalDigitRuns(selectedRuns.flatMap(key => key.split("-").map(digit => Number(digit) || 10))).map(item => item.key);
+  return error.includes("overlap or touch")
+    ? `These choices join into ${merged.join("; ")}. Use the longer run, or spread the choices across games.`
+    : error;
+}
 
 // Exact capacity check for a digit-count vector and a partition of eligible numbers into month buckets.
 // Bucket deficits and the spare-slot sink exhaust total demand, so every lower bound must be filled.
@@ -43,7 +60,7 @@ export function monthlyDigitVectorFeasible(vector: number[], available: number[]
 
 export function terminalCompositionPreview(runs: TerminalRunRuleOptions, available: number[], forced: number[],
   monthly?: { counts: MonthlyFrequencyConstraints; buckets: MonthlyBucketSets | null } | null) {
-  const error = runs.enabled ? terminalRunSelectionError(runs) : null;
+  const error = runs.enabled ? terminalRunSelectionError(runs) ?? terminalRunAvailabilityError(runs, available, forced) : null;
   const cells = new Map<string, { shape: string; ratio: string }>();
   if (!error) compositionFeasibleCount(1, {}, { "*": 1 }, available, forced,
     Array.from({ length: 10 }, () => ({ min: 0, max: 8 })), undefined, vector => {

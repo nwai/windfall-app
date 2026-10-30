@@ -38,6 +38,9 @@ describe("supplementary pair comparison", () => {
       individualActiveSuppCount: 2, individualFullSuppCount: 4,
     });
     expect(result.rows.find((row) => row.pair.join("-") === "5-6")?.fullCoDraws).toBe(0);
+    expect(result.windowLatestDate).toBe("2026-06-05");
+    expect(result.fullLatestDate).toBe("2026-06-05");
+    expect(result.matchingAnchorDrawDates).toEqual([]);
   });
 
   it("uses the same current choice and pair-blend alternative as the existing methods", () => {
@@ -110,6 +113,16 @@ describe("supplementary pair comparison", () => {
     expect(updated.rows.find((row) => row.pair.join("-") === "7-8")?.fullPairSuppCount).toBe(3);
     expect(first.rows.find((row) => row.pair.join("-") === "7-8")?.fullPairSuppCount).toBe(2);
     expect(JSON.stringify({ selected, history })).toBe(before);
+  });
+
+  it("discloses included exact-eight outcomes without changing pair counts or treating them as forecasts", () => {
+    const matching = draw("2026-06-08", [6, 5, 4, 3, 2, 1], [8, 7]);
+    const result = buildSupplementaryPairComparison(selected, [matching], [...history, matching])!;
+    expect(result.matchingAnchorDrawDates).toEqual(["2026-06-08"]);
+    expect(result.fullLatestDate).toBe("2026-06-08");
+    expect(result.rows).toHaveLength(28);
+    expect(result.rows.find(row => row.pair.join("-") === "7-8")?.fullPairSuppCount).toBe(3);
+    expect(new Set(result.rows.flatMap(row => row.pair))).toEqual(new Set(selected));
   });
 
   it("requires exactly eight distinct valid numbers", () => {

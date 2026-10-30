@@ -124,7 +124,7 @@ export function linkedTerminalShapeEvidence(draws: Draw[], options: TerminalRunR
   const error = selectionError ?? (!matchingDraws
     ? `No valid real WFMQYH draws match ${options.mode === "requireAll" ? "all" : "any"} selected exact runs; linked shape quotas have no evidence. No fallback shapes were substituted. Missing historical evidence does not mean the combination is impossible`
     : null);
-  return { modelVersion: TERMINAL_RUN_SHAPE_LINK_VERSION, sourceDraws: valid.length, matchingDraws,
+  return { modelVersion: TERMINAL_RUN_SHAPE_LINK_VERSION, sourceDraws: valid.length, matchingDraws, selectionError,
     shapeOptions, selectedShapes: shapeOptions.filter((row) => row.count > 0).map((row) => row.shape), error };
 }
 
@@ -138,7 +138,7 @@ export function terminalRunSelectionError(options: TerminalRunRuleOptions): stri
   if (options.mode === "allocation") {
     if (options.allocationBasis !== "equal") {
       const unavailable = selected.filter((run) => !options.runOptions.some((row) => row.run === run && Number.isInteger(row.count) && row.count > 0));
-      if (unavailable.length) return `Selected runs have no real WFMQYH observations: ${unavailable.join(", ")}. Choose Test alternatives (Equal selected runs) for a manual allocation plan, or Require together (Require all selected runs) for a structural test`;
+      if (unavailable.length) return `Selected runs have no real WFMQYH observations: ${unavailable.join(", ")}. Choose Spread runs evenly across games (Equal selected runs) for a manual allocation plan, or Require every run in each game (Require all selected runs) for a structural test`;
     }
   } else {
     const digits = selected.flatMap((run) => run.split("-").map(Number));

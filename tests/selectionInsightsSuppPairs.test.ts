@@ -23,6 +23,10 @@ describe("Selection Insights supplementary pair comparison", () => {
     expect(container.textContent).toContain("Does not change selections");
     expect(container.textContent).toContain("Exact supps");
     expect(container.textContent).toContain("Individual supp sum");
+    expect(container.textContent).toContain("Your eight anchors: 1, 2, 3, 4, 5, 6, 7, 8");
+    expect(container.textContent).toContain("this panel does not predict the eight");
+    expect(container.textContent).toContain("Latest recorded evidence: WFMQYH 2026-06-01");
+    expect(container.querySelector('[role="note"]')?.textContent).toContain("This exact eight is already in loaded history");
     expect(container.querySelector("select")?.id).toBe(container.querySelector("label")?.htmlFor);
     expect(container.querySelectorAll("button")).toHaveLength(1);
     expect(container.querySelector("button")?.getAttribute("aria-label")).toContain("How to read");
@@ -36,6 +40,8 @@ describe("Selection Insights supplementary pair comparison", () => {
     expect(noHistory).toContain("No recommendation");
     expect(noHistory).toContain("tie: 28");
     expect(noHistory).not.toContain("Auto choice");
+    expect(noHistory).toContain("WFMQYH none");
+    expect(noHistory).not.toContain("This exact eight is already in loaded history");
   });
 
   it("shows tied ranks and explicit numerical fallback rather than implying a unique winner", () => {

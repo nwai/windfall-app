@@ -56,7 +56,7 @@ html {
   color: var(--wf-text);
   font-family: var(--wf-font-sans);
   overflow-x: clip;
-  scroll-padding-top: 76px;
+  scroll-padding-top: calc(var(--wf-sticky-nav-top) + var(--wf-workflow-nav-height) + 26px);
 }
 
 body {
@@ -556,6 +556,39 @@ tbody tr:hover {
   -webkit-backdrop-filter: var(--wf-backdrop-blur);
   backdrop-filter: var(--wf-backdrop-blur);
 }
+
+.windfall-workflow-nav__links {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.windfall-entry-countdown {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-left: auto;
+  padding: 0 4px;
+  color: var(--wf-text);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.windfall-entry-countdown__value {
+  display: inline-block;
+  min-width: 16ch;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.windfall-entry-countdown__zone { font-weight: 400; }
+.windfall-entry-countdown .windfall-info-help__button { min-width: 32px; min-height: 32px; }
 
 .windfall-workflow-nav__link {
   display: inline-flex;
@@ -2791,17 +2824,23 @@ tbody tr:hover {
   }
 
   .windfall-workflow-nav {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     margin-right: -4px;
     margin-left: -4px;
+  }
+
+  .windfall-workflow-nav__links {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: 6px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
 
-  .windfall-workflow-nav::-webkit-scrollbar {
+  .windfall-workflow-nav__links::-webkit-scrollbar {
     display: none;
   }
 
@@ -2810,6 +2849,10 @@ tbody tr:hover {
     min-height: 32px;
     white-space: nowrap;
   }
+
+  .windfall-entry-countdown { flex: 1 1 100%; margin-left: 0; }
+  .windfall-entry-countdown__label { flex: 1 1 auto; }
+  .windfall-entry-countdown .windfall-info-help__button { min-width: 44px; min-height: 44px; }
 
   .windfall-workflow-anchor {
     scroll-margin-top: 70px;

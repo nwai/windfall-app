@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { generateRwR45Candidates } from "./rwr45Candidates";
 import type { MonthlyBucketSets, MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
+import { buildOddEvenRatioQuotas, candidateOddEvenRatio } from "./oddEvenRatios";
+import { analyzeRwR45OddEven } from "./rwr45OddEven";
 
 const seededRandom = (seed: number): (() => number) => {
   let state = seed >>> 0;
@@ -41,6 +43,104 @@ const countFromSet = (numbers: number[], set: Set<number>): number => (
 );
 
 describe("generateRwR45Candidates", () => {
+  it("leaves the original seeded construction unchanged when no ratios are selected", () => {
+    for (const options of [{}, { forcedNumbers: [7, 12], excludedNumbers: [1, 45] }, {
+      monthlyAcceptanceNeeds: { buckets: bucketSets({ undrawn: [1, 2, 3], times1: [4, 5, 6] }), constraints: constraints({ undrawn: 1 }) },
+    }]) {
+      expect(generateRwR45Candidates(seededRandom(20261027), { ...options, oddEvenRatios: [] }))
+        .toEqual(generateRwR45Candidates(seededRandom(20261027), options));
+    }
+  });
+
+  it("allocates seven rows using the same selected WFMQYH shares as standard generation", () => {
+    const oddEvenRatioOptions = [{ ratio: "4:4", count: 6 }, { ratio: "5:3", count: 4 }, { ratio: "3:5", count: 10 }];
+    const result = generateRwR45Candidates(seededRandom(17), { oddEvenRatios: ["4:4", "5:3"], oddEvenRatioOptions });
+    expect(result.oddEvenQuotas).toEqual({ "4:4": 4, "5:3": 3 });
+    expect(result.candidates.map(candidateOddEvenRatio).filter((ratio) => ratio === "4:4")).toHaveLength(4);
+    expect(result.candidates.map(candidateOddEvenRatio).filter((ratio) => ratio === "5:3")).toHaveLength(3);
+    expect(new Set(result.candidates.flatMap((row) => row.main)).size).toBe(42);
+    const mains = new Set(result.candidates.flatMap((row) => row.main));
+    expect(result.candidates.every((row) => row.supp.every((n) => !mains.has(n)))).toBe(true);
+    expect(result.traceLines.join(" ")).toContain("4:4=4 · 5:3=3");
+  });
+
+  it("keeps selected extreme ratios mandatory and discloses relaxed global coverage", () => {
+    for (const ratio of ["0:8", "1:7", "2:6", "6:2", "7:1", "8:0"]) {
+      const result = generateRwR45Candidates(seededRandom(25), { oddEvenRatios: [ratio] });
+      expect(result.candidates).toHaveLength(7);
+      expect(result.candidates.every((row) => candidateOddEvenRatio(row) === ratio)).toBe(true);
+      expect(result.traceLines.join(" ")).toContain("row-safe fallback/adjustment");
+      expect(result.traceLines.join(" ")).not.toContain("42 globally unique mains");
+    }
+  });
+
+  it("jointly honors parity, forced roles, exclusions and monthly minimums", () => {
+    const buckets = bucketSets({ undrawn: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], times1: [11, 12, 13, 14, 15, 16], times3: [18] });
+    for (let seed = 0; seed < 40; seed++) {
+      const result = generateRwR45Candidates(seededRandom(seed), {
+        oddEvenRatios: ["3:5", "4:4"], forcedNumbers: [2, 7], excludedNumbers: [1, 12], debug: true,
+        monthlyAcceptanceNeeds: { buckets, constraints: constraints({ undrawn: 3, times1: 2, times3: 1 }) },
+      });
+      expect(result.candidates).toHaveLength(7);
+      for (const row of result.candidates) {
+        const numbers = [...row.main, ...row.supp];
+        expect(new Set(numbers).size).toBe(8);
+        expect(row.main).toHaveLength(6); expect(row.supp).toHaveLength(2);
+        expect(row.main).toEqual([...row.main].sort((a, b) => a - b));
+        expect(row.supp).toEqual([...row.supp].sort((a, b) => a - b));
+        expect(row.main).toEqual(expect.arrayContaining([2, 7]));
+        expect(numbers).not.toContain(1); expect(numbers).not.toContain(12);
+        expect(countFromSet(numbers, buckets.undrawn)).toBeGreaterThanOrEqual(3);
+        expect(countFromSet(numbers, buckets.times1)).toBeGreaterThanOrEqual(2);
+        expect(numbers).toContain(18);
+      }
+      expect(result.candidates.filter((row) => candidateOddEvenRatio(row) === "3:5")).toHaveLength(4);
+    }
+    const forced = [1, 2, 3, 4, 5, 6, 7, 8];
+    const fixed = generateRwR45Candidates(seededRandom(8), { forcedNumbers: forced, oddEvenRatios: ["4:4"] });
+    expect(fixed.candidates).toHaveLength(7);
+    fixed.candidates.forEach((row) => { expect(row.main).toEqual(forced.slice(0, 6)); expect(row.supp).toEqual([7, 8]); });
+  });
+
+  it("blocks infeasible ratios rather than silently using unconstrained rows", () => {
+    for (const options of [
+      { oddEvenRatios: ["4:3"] },
+      { oddEvenRatios: ["0:8"], forcedNumbers: [7] },
+      { oddEvenRatios: ["8:0"], excludedNumbers: Array.from({ length: 16 }, (_, i) => 2 * i + 1) },
+      { oddEvenRatios: ["2:6"], monthlyAcceptanceNeeds: { buckets: bucketSets({ undrawn: [1, 3, 5, 7, 9] }), constraints: constraints({ undrawn: 3 }) } },
+    ]) {
+      const result = generateRwR45Candidates(seededRandom(1), options);
+      expect(result.candidates).toEqual([]);
+      expect(result.error).toBeTruthy();
+      expect(result.traceLines.join(" ")).toContain(result.error);
+    }
+  });
+
+  it("rounds to exactly seven rows, including zero allocations, reproducibly across seeds", () => {
+    const ratios = Array.from({ length: 9 }, (_, odd) => `${odd}:${8 - odd}`);
+    const oddEvenRatioOptions = ratios.map((ratio, i) => ({ ratio, count: i + 1 }));
+    for (let seed = 0; seed < 60; seed++) {
+      const result = generateRwR45Candidates(seededRandom(seed), { oddEvenRatios: ratios, oddEvenRatioOptions });
+      expect(result.oddEvenQuotas).toEqual(buildOddEvenRatioQuotas(7, ratios, oddEvenRatioOptions));
+      expect(result.candidates).toHaveLength(7);
+      for (const row of result.candidates) expect(new Set([...row.main, ...row.supp]).size).toBe(8);
+      for (const [ratio, count] of Object.entries(result.oddEvenQuotas!)) expect(result.candidates.filter((row) => candidateOddEvenRatio(row) === ratio)).toHaveLength(count);
+      expect(result).toEqual(generateRwR45Candidates(seededRandom(seed), { oddEvenRatios: ratios, oddEvenRatioOptions }));
+    }
+  });
+
+  it("matches exhaustive small-pool feasibility without random search", () => {
+    const eligible = Array.from({ length: 10 }, (_, i) => i + 1);
+    const buckets = bucketSets({ undrawn: [1, 3, 5, 7, 9], times1: [2, 4, 6, 8, 10] });
+    const allEight = eligible.flatMap((a, i) => eligible.slice(i + 1).map((b) => eligible.filter((n) => n !== a && n !== b)));
+    for (let odd = 0; odd <= 8; odd++) for (let minimum = 0; minimum <= 6; minimum++) {
+      const expected = allEight.some((numbers) => numbers.includes(1) && numbers.includes(2)
+        && numbers.filter((n) => n % 2).length === odd && countFromSet(numbers, buckets.undrawn) >= minimum);
+      const result = analyzeRwR45OddEven({ eligibleNumbers: eligible, forcedNumbers: [1, 2], ratios: [`${odd}:${8 - odd}`], monthly: { buckets, constraints: constraints({ undrawn: minimum }) } });
+      expect(!result.error).toBe(expected);
+    }
+  });
+
   it("creates exactly seven full candidates with globally unique mains", () => {
     const result = generateRwR45Candidates(seededRandom(20260710));
 
