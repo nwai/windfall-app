@@ -10,12 +10,15 @@ import { PredictionSelectionReasonOptions } from "./PredictionSelectionReasonOpt
 import { PredictionGameHistoryOverview, PredictionGameInspection } from "./PredictionGameInspection";
 import { analyzePredictionGameHistory } from "../lib/predictionGameHistory";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
+import { PredictionGamePrizeStatus } from "./PredictionGamePrizeStatus";
+import { changeGamePrizeReport, normalizeGamePrizeReports, type JournalGamePrizeReports } from "../lib/predictionGamePrizes";
 import "./PredictionJournalGamesDraft.css";
 
 export interface PlayedGamesDraftValue {
   batch: PredictionCaptureBatch;
   inputs: PredictionJournalInputs;
   reviewStatus: PredictionJournalReviewStatus;
+  gamePrizeReports?: JournalGamePrizeReports;
 }
 
 export const PredictionJournalGamesDraft: React.FC<{
@@ -27,11 +30,12 @@ export const PredictionJournalGamesDraft: React.FC<{
   initialBatch?: PredictionCaptureBatch;
   initialInputs?: PredictionJournalInputs;
   initialReviewStatus?: PredictionJournalReviewStatus;
+  initialGamePrizeReports?: JournalGamePrizeReports;
   now: () => string;
   onSave: (value: PlayedGamesDraftValue) => string | null;
   onCancel: () => void;
   onSimulateGame?: (numbers: number[]) => void;
-}> = ({ latestDraw, history, targetDate, initialText, session, initialBatch, initialInputs = {}, initialReviewStatus = "notReviewed", now, onSave, onCancel, onSimulateGame }) => {
+}> = ({ latestDraw, history, targetDate, initialText, session, initialBatch, initialInputs = {}, initialReviewStatus = "notReviewed", initialGamePrizeReports = {}, now, onSave, onCancel, onSimulateGame }) => {
   const [draftDate] = useState(now);
   const [text, setText] = useState(() => initialText ?? initialBatch?.games.flatMap(game => Array.from({ length: game.quantity }, () => game.numbers.join(", "))).join("\n") ?? "");
   const [reasons, setReasons] = useState(() => initialBatch?.selectionReasons ?? getPredictionSelectionReasons(initialInputs));
@@ -41,6 +45,7 @@ export const PredictionJournalGamesDraft: React.FC<{
   const [notes, setNotes] = useState(initialInputs.notes ?? "");
   const [reviewStatus, setReviewStatus] = useState(initialReviewStatus);
   const [message, setMessage] = useState("");
+  const [gamePrizeReports, setGamePrizeReports] = useState(initialGamePrizeReports);
   const rows = useMemo(() => parsePredictionCaptureRows(text, { playedOnly: true }), [text]);
   const errors = rows.filter(row => row.error);
   const batch = useMemo(() => {
@@ -99,10 +104,12 @@ export const PredictionJournalGamesDraft: React.FC<{
             <div className="prediction-games-draft__game-body">
               <label className="prediction-games-draft__check"><input type="checkbox" checked={custom}
                 onChange={event => setOverrides(current => ({ ...current, [game.mainKey]: event.target.checked ? reasons.map(reason => ({ ...reason })) : undefined }))} />Use custom reasons for game {index + 1}</label>
+              <PredictionGamePrizeStatus index={index} report={gamePrizeReports[game.mainKey]} onReportChange={(enabled, division) =>
+                setGamePrizeReports(current => changeGamePrizeReport(current, game.mainKey, enabled, division, now()))} />
               {custom ? <PredictionSelectionReasonOptions value={effective} label={`Game ${index + 1} selection reasons`}
                 onChange={value => setOverrides(current => ({ ...current, [game.mainKey]: value }))} />
                 : <div>{formatPredictionSelectionReasons(effective) || "No shared reasons selected."}</div>}
-              {!errors.length ? <PredictionGameInspection game={game} index={index} batch={batch} analysis={historical} onSimulate={onSimulateGame} /> : null}
+              {!errors.length ? <PredictionGameInspection game={game} index={index} batch={batch} analysis={historical} onSimulate={onSimulateGame} showPrizeStatus={false} /> : null}
             </div>
           </details>;
         })}
@@ -122,7 +129,8 @@ export const PredictionJournalGamesDraft: React.FC<{
       <HigButton variant="primary" disabled={!latestDraw || !batch.games.length || errors.length > 0} onClick={() => {
         const reasonLine = formatPredictionSelectionReasons(reasons);
         const cleanNotes = notes.split(/\r?\n/).filter(line => !line.trim().startsWith("Selection reason:")).join("\n").trimEnd();
-        const error = onSave({ batch, inputs: { selectionReasons: reasons, notes: [cleanNotes, reasonLine ? `Selection reason: ${reasonLine}` : ""].filter(Boolean).join("\n") }, reviewStatus });
+        const error = onSave({ batch, inputs: { selectionReasons: reasons, notes: [cleanNotes, reasonLine ? `Selection reason: ${reasonLine}` : ""].filter(Boolean).join("\n") }, reviewStatus,
+          gamePrizeReports: normalizeGamePrizeReports(gamePrizeReports, batch.games.map(game => game.mainKey)) });
         if (error) setMessage(error);
       }}>{initialBatch ? "Update prediction" : "Save prediction"}</HigButton>
       <HigButton variant="quiet" onClick={onCancel}>Cancel</HigButton>

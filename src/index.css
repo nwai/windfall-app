@@ -280,15 +280,8 @@ tbody tr:hover {
 }
 
 .windfall-trace-toggle {
-  display: inline-flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 7px;
-  color: var(--wf-muted);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  width: 180px;
+  max-width: 100%;
 }
 
 .windfall-micro-label {
@@ -2499,9 +2492,30 @@ tbody tr:hover {
   gap: 4px 16px;
 }
 
+.windfall-number-trends__ranking-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.windfall-number-trends__ranking-controls select {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 8px;
+}
+
+.windfall-number-trends__ranking-controls .windfall-info-help__button {
+  min-width: 32px;
+  min-height: 32px;
+}
+
 @media (max-width: 760px) {
   .windfall-number-trends__source-controls .windfall-info-help__button,
-  .windfall-number-trends__drought-key .windfall-info-help__button {
+  .windfall-number-trends__drought-key .windfall-info-help__button,
+  .windfall-number-trends__ranking-controls .windfall-info-help__button,
+  .windfall-number-trends__ranking-controls select {
     min-width: 44px;
     min-height: 44px;
   }
@@ -2633,6 +2647,14 @@ tbody tr:hover {
 .windfall-number-trend-row__identity {
   display: grid;
   gap: 3px;
+}
+
+.windfall-number-trend-row__rank {
+  color: var(--wf-muted);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
 
 .windfall-number-trend-row__number {
@@ -2817,6 +2839,11 @@ tbody tr:hover {
 
   .windfall-app-actions {
     justify-content: flex-start;
+  }
+
+  .windfall-app-actions > .windfall-hig-button,
+  .windfall-app-actions > .windfall-primary-button {
+    min-height: 44px;
   }
 
   .windfall-app-title {

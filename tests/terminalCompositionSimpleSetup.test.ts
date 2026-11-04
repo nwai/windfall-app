@@ -8,6 +8,7 @@ import { terminalCompositionPreview } from "../src/lib/terminalCompositionPlanne
 import { linkedTerminalShapeEvidence, terminalRunEvidence, type TerminalRunRuleOptions } from "../src/lib/terminalDigitRuns";
 import { buildTerminalShapeOptions, type TerminalShapeQuotaOptions } from "../src/lib/terminalShapeQuotas";
 import { analyzeGenerationPreflight } from "../src/lib/generationPreflight";
+import { useTerminalSimpleSetup } from "../src/hooks/useTerminalSimpleSetup";
 
 const all = Array.from({ length: 45 }, (_, i) => i + 1);
 const excluded = all.filter(n => n % 10 === 2 || n % 10 === 3);
@@ -27,6 +28,15 @@ function Harness() {
   const link = linked && runs.enabled ? linkedTerminalShapeEvidence([], runs) : undefined;
   const shapes: TerminalShapeQuotaOptions = { enabled: !!link || shapeEnabled, selectedShapes: link?.selectedShapes ?? selectedShapes,
     shapeOptions: link?.shapeOptions ?? buildTerminalShapeOptions([]), sourceError: link?.error, allocationBasis: link ? "history" : "equal" };
+  const simpleSetup = useTerminalSimpleSetup({
+    manualRunMode: runs.mode, manualSelectedRuns: runs.selectedRuns, useAllObservedRuns: !!runs.useAllObservedRuns,
+    manualAllocationBasis: runs.allocationBasis ?? "history", shapeLinkEnabled: linked, independentShapesEnabled: shapeEnabled,
+    runRulesEnabled: runs.enabled, selectedShapes, shapeSelectionMode: "custom", shapeAllocationBasis: "equal",
+  }, settings => {
+    setRuns(old => ({ ...old, mode: settings.manualRunMode, selectedRuns: settings.manualSelectedRuns,
+      useAllObservedRuns: settings.useAllObservedRuns, allocationBasis: settings.manualAllocationBasis }));
+    setLinked(settings.shapeLinkEnabled); setShapeEnabled(settings.independentShapesEnabled);
+  });
   const preview = runs.enabled && runs.selectedRuns.length ? terminalCompositionPreview(runs, context.available, context.forced, monthly) : null;
   const compatibleShapes = preview && !preview.error ? [...new Set(preview.cells.filter(cell => ratios.includes(cell.ratio)).map(cell => cell.shape))] : undefined;
   const preflight = analyzeGenerationPreflight({ mode: "standard", requested: 6, forcedNumbers: [], excludedNumbers: excluded,
@@ -38,7 +48,8 @@ function Harness() {
       onEnabledChange: enabled => setRuns(old => ({ ...old, enabled })),
       onIntentChange: (intent: TerminalPlanIntent) => setRuns(old => ({ ...old, mode: intent === "together" ? "requireAll" : "allocation", allocationBasis: intent === "history" ? "history" : "equal" })),
       onShapeModeChange: changeShapes, onRunsChange: selectedRuns => setRuns(old => ({ ...old, selectedRuns })), onRatiosChange: () => {},
-      onSimpleSetup: () => { setRuns(old => ({ ...old, mode: "allocation", allocationBasis: "equal", useAllObservedRuns: false })); setLinked(false); setShapeEnabled(false); },
+      simpleSetup: { active: simpleSetup.active, canUndo: simpleSetup.canUndo, status: simpleSetup.status,
+        onApply: () => simpleSetup.apply(runs.selectedRuns), onUndo: simpleSetup.undo },
     }),
     React.createElement(TerminalRunQuotaControls, { options: runs, sourceDraws: 0, requested: 6, bypassed: false, plannerManaged: true,
       choiceContext: context, onAllObservedChange: () => {}, onChange: next => setRuns(old => ({ ...old, ...next })),
@@ -65,7 +76,7 @@ describe("simple terminal composition flow", () => {
     expect(container.textContent).toContain("Historical associations not evaluated");
     expect(container.querySelector('#windfall-terminal-shape-quotas tbody tr')!.textContent).not.toContain("Not observed in linked sample");
     expect(container.querySelectorAll('#windfall-terminal-shape-quotas tbody tr:first-child td')[1].textContent).toBe("\u2014");
-    await act(async () => button("Use simple setup").click());
+    await act(async () => button("Apply simple setup").click());
     expect(container.querySelector<HTMLSelectElement>('[aria-label="Terminal composition plan"]')!.value).toBe("alternatives");
     expect(container.querySelector<HTMLSelectElement>('[aria-label="Terminal plan shapes"]')!.value).toBe("any");
     expect(run("1-2-3").checked).toBe(true);
@@ -85,14 +96,14 @@ describe("simple terminal composition flow", () => {
     expect(run("4-5").disabled).toBe(false);
     await act(async () => run("4-5").click());
     expect(run("4-5").checked).toBe(false);
-    await act(async () => button("Use simple setup").click());
+    await act(async () => button("Apply simple setup").click());
     expect(run("7-8").disabled).toBe(false);
     expect(run("4-5").disabled).toBe(false);
   });
 
   it("offers compatible manual shapes without manufacturing observations", async () => {
     await mount();
-    await act(async () => button("Use simple setup").click());
+    await act(async () => button("Apply simple setup").click());
     await act(async () => button("Remove runs blocked by number rules:").click());
     await act(async () => button("Select compatible shapes").click());
     const chosen = [...container.querySelectorAll<HTMLInputElement>('#windfall-terminal-shape-quotas tbody input:checked')];
@@ -105,5 +116,33 @@ describe("simple terminal composition flow", () => {
     await act(async () => shapePanel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     expect(shapePanel.textContent).toContain("Equal manual shape shares");
     expect(container.querySelector<HTMLButtonElement>('[data-testid="generate"]')!.disabled).toBe(false);
+  });
+
+  it("offers a real undo while Apply is disabled, restoring the previous terminal plan", async () => {
+    await mount();
+    expect(container.textContent).not.toContain("Undo simple setup");
+    await act(async () => button("Apply simple setup").click());
+    expect(button("Apply simple setup").disabled).toBe(true);
+    expect(button("Undo simple setup").disabled).toBe(false);
+    expect(container.textContent).toContain("Simple setup applied.");
+    await act(async () => button("Undo simple setup").click());
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="Terminal composition plan"]')!.value).toBe("together");
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="Terminal plan shapes"]')!.value).toBe("linked");
+    expect(run("1-2-3").checked).toBe(true); expect(run("4-5").checked).toBe(true); expect(run("6-7").checked).toBe(true);
+    expect(button("Apply simple setup").disabled).toBe(false);
+    expect(container.textContent).not.toContain("Undo simple setup");
+    expect(container.textContent).toContain("Previous terminal setup restored.");
+    expect(container.querySelector('[data-testid="exclusions"]')!.textContent).toBe(excluded.join(","));
+  });
+
+  it("clears Undo after another terminal edit rather than overwriting that edit", async () => {
+    await mount();
+    await act(async () => button("Apply simple setup").click());
+    const plan = container.querySelector<HTMLSelectElement>('[aria-label="Terminal composition plan"]')!;
+    await act(async () => { plan.value = "history"; plan.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(plan.value).toBe("history");
+    expect(container.textContent).not.toContain("Undo simple setup");
+    expect(container.textContent).toContain("Undo cleared after further terminal changes.");
+    expect(button("Apply simple setup").disabled).toBe(false);
   });
 });

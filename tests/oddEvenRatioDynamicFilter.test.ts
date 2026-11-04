@@ -34,7 +34,11 @@ describe("dynamic odd/even ratio filter wiring", () => {
 
   it("passes active ratios into RwR45 and reports target vs final output without enabling terminal quotas", () => {
     const appSource = readProjectFile("src/App.tsx");
-    const rwrBranch = appSource.slice(appSource.indexOf("const result = generateRwR45Candidates"), appSource.indexOf("const entropyThresholdEff = entropyEnabled", appSource.indexOf("const result = generateRwR45Candidates")));
+    const start = appSource.indexOf("const rwrOptions =");
+    expect(start).toBeGreaterThan(-1);
+    const rwrBranch = appSource.slice(start, appSource.indexOf("const entropyThresholdEff = entropyEnabled", start));
+    expect(rwrBranch.includes("generateRwR45Candidates(Math.random, rwrOptions)")).toBe(true);
+    expect(rwrBranch.includes('attachGenerationExecution(generationSetup, "rwr45", rwrOptions, null)')).toBe(true);
     expect(rwrBranch.includes("oddEvenRatios: useTrickyRule ? [] : selectedRatios")).toBe(true);
     expect(rwrBranch.includes("oddEvenRatioOptions: ratioOptions")).toBe(true);
     expect(rwrBranch.includes("result.oddEvenQuotas")).toBe(true);

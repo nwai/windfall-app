@@ -5,7 +5,7 @@ import { filterRealDrawHistory } from "../lib/realDrawHistory";
 import { sortDrawsChronologically } from "../lib/recentDraws";
 import { strictValidateDraws } from "../lib/strictDrawValidation";
 import { formatIsoDateAsMdyy, normalizeHistoryDate } from "../lib/drawHistoryReview";
-import { InfoHelp } from "./shared/HigControls";
+import { HigField, InfoHelp } from "./shared/HigControls";
 import { NumberTrendMovementReplay } from "./NumberTrendMovementReplay";
 import { calculateNumberTrendRate, NUMBER_TREND_WEEK_DRAW_WINDOW, NUMBER_TREND_MONTH_DRAW_WINDOW } from "../lib/numberTrendMovement";
 
@@ -24,6 +24,19 @@ export type NumberTrend = {
   year: number;      // 156 draws
   all: number;       // all draws in the provided history
 };
+
+type TrendRankMetric = "delta" | Exclude<keyof NumberTrend, "number">;
+const TREND_RANK_OPTIONS: { value: TrendRankMetric; label: string }[] = [
+  { value: "delta", label: "Trend change" },
+  { value: "d3", label: "3D appearances" },
+  { value: "fortnight", label: "6D appearances" },
+  { value: "d9", label: "9D appearances" },
+  { value: "month", label: "13D appearances" },
+  { value: "d15", label: "15D appearances" },
+  { value: "quarter", label: "36D appearances" },
+  { value: "year", label: "156D appearances" },
+  { value: "all", label: "All appearances in selected source" },
+];
 
 export function NumberTrendsTable({
   trends,
@@ -60,6 +73,8 @@ export function NumberTrendsTable({
 }) {
   const sourceId = useId();
   const [historySource, setHistorySource] = useState<"window" | "all">("window");
+  const [rankMetric, setRankMetric] = useState<TrendRankMetric>("delta");
+  const [trendComparison, setTrendComparison] = useState<"source" | "13">("source");
   const canSwitchSource = history !== undefined && allHistory !== undefined;
   const useAllHistory = canSwitchSource && historySource === "all";
   const sourceHistory = useAllHistory ? allHistory : history;
@@ -70,8 +85,15 @@ export function NumberTrendsTable({
     return { history: sortDrawsChronologically(valid), simulated: real.simulatedRowsIgnored, invalid: real.history.length - valid.length };
   }, [sourceHistory]);
   const analysisHistory = evidence?.history;
+  const useSourceComparison = analysisHistory !== undefined && trendComparison === "source";
   const recentDrawCount = Math.min(NUMBER_TREND_WEEK_DRAW_WINDOW, analysisHistory?.length ?? NUMBER_TREND_WEEK_DRAW_WINDOW);
-  const comparisonDrawCount = Math.min(NUMBER_TREND_MONTH_DRAW_WINDOW, analysisHistory?.length ?? NUMBER_TREND_MONTH_DRAW_WINDOW);
+  const comparisonDrawCount = useSourceComparison ? analysisHistory.length
+    : Math.min(NUMBER_TREND_MONTH_DRAW_WINDOW, analysisHistory?.length ?? NUMBER_TREND_MONTH_DRAW_WINDOW);
+  const comparisonLabel = useSourceComparison ? useAllHistory ? "All history" : "WFMQYH" : "13D";
+  const comparisonMetric = useSourceComparison ? "all" : "month";
+  const trendRankLabel = `Trend change (3D vs ${comparisonLabel})`;
+  const rankLabel = rankMetric === "delta" ? trendRankLabel
+    : TREND_RANK_OPTIONS.find((option) => option.value === rankMetric)!.label;
   const dateLabel = (date: string) => formatIsoDateAsMdyy(normalizeHistoryDate(date));
   const strictDroughtSet = useMemo(() => new Set(strictDroughtNumbers), [strictDroughtNumbers]);
   const empiricalDroughtSet = useMemo(() => new Set(empiricalDroughtNumbers), [empiricalDroughtNumbers]);
@@ -144,11 +166,24 @@ export function NumberTrendsTable({
         const end = start + 4;
         const blockTrends = Array.from({ length: 5 }, (_, offset) => {
           const number = start + offset;
-          return trendByNumber.get(number) ?? emptyTrend(number);
+          const knownTrend = trendByNumber.get(number);
+          const trend = knownTrend ?? emptyTrend(number);
+          const value = !knownTrend ? null : rankMetric === "delta"
+            ? calculateNumberTrendRate(trend.d3, trend[comparisonMetric], recentDrawCount, comparisonDrawCount).deltaPP
+            : trend[rankMetric];
+          return { trend, value };
+        }).sort((left, right) => {
+          if (left.value === null) return right.value === null ? left.trend.number - right.trend.number : 1;
+          if (right.value === null) return -1;
+          return right.value - left.value || left.trend.number - right.trend.number;
         });
-        return { start, end, trends: blockTrends };
+        let rank = 0;
+        return { start, end, trends: blockTrends.map((entry, index) => {
+          if (index === 0 || entry.value !== blockTrends[index - 1].value) rank = index + 1;
+          return { ...entry, rank: entry.value === null ? null : rank };
+        }) };
       }),
-    [trendByNumber],
+    [comparisonDrawCount, comparisonMetric, rankMetric, recentDrawCount, trendByNumber],
   );
 
   // Data for chart (only selected numbers)
@@ -163,9 +198,9 @@ export function NumberTrendsTable({
     }));
   }, [computedTrends, activeSelected]);
 
-  // Helpers for Δ column: latest week versus a typical calendar month.
+  // Rows, ranking and chart arrows must use the same comparison rate.
   const colorForNumber = (n: number) => `hsl(${(n * 23) % 360}, 70%, 45%)`;
-  const shortTermDeltaPP = (t: NumberTrend) => calculateNumberTrendRate(t.d3, t.month, recentDrawCount, comparisonDrawCount);
+  const shortTermDeltaPP = (t: NumberTrend) => calculateNumberTrendRate(t.d3, t[comparisonMetric], recentDrawCount, comparisonDrawCount);
 
   const Arrow = ({
     dir,
@@ -221,6 +256,8 @@ export function NumberTrendsTable({
             it is not the baseline-month slice. Simulated and malformed rows are not counted.
             Each D count uses up to that many newest draws in the chosen source; All totals that source.
             Short counts may stay the same in both views when the newest draws are shared.
+            By default, arrows and trend ranks compare the latest three draws with the appearance rate across the entire chosen source.
+            Latest 13 draws retains the original comparison; it can stay identical when both sources share their newest thirteen draws.
             Arrows and selected-number chart lines follow this local view. Forced inclusions and exclusions remain shared and unchanged.
           </InfoHelp>
         </div>
@@ -233,6 +270,31 @@ export function NumberTrendsTable({
           {evidence && (evidence.simulated > 0 || evidence.invalid > 0) && <span>Ignored: {evidence.simulated} simulated, {evidence.invalid} malformed rows.</span>}
         </div>
       )}
+      <div className="windfall-number-trends__ranking-controls">
+        <HigField label="Rank within each range by">
+          <select value={rankMetric} onChange={(event) => setRankMetric(event.target.value as TrendRankMetric)}>
+            {TREND_RANK_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "delta" ? trendRankLabel : option.label}</option>)}
+          </select>
+        </HigField>
+        {analysisHistory !== undefined && <HigField label="Trend comparison">
+          <select value={trendComparison} onChange={(event) => setTrendComparison(event.target.value as "source" | "13")}>
+            <option value="source">Selected history source</option>
+            <option value="13">Latest 13 draws (original)</option>
+          </select>
+        </HigField>}
+        <span className="windfall-number-trends__note">High to low · ranks restart in each five-number range</span>
+        <InfoHelp label="About Number Trends range rankings">
+          Rank 1 is the highest selected value within that range of five numbers, not an overall rank among all 45.
+          The default is signed trend change: the latest-three appearance rate minus the rate across the selected history source.
+          Changing History source recalculates this comparison, the arrows and the trend ranks. Latest 13 draws preserves the original Δ 3→13 comparison.
+          Values run from most positive to most negative; it is not the size of the change regardless of direction.
+          Choose an appearance-count window to rank by frequency instead. Counts follow this panel&apos;s chosen history source.
+          Ranks can remain unchanged if the ordering or the selected count window is unchanged. No movement is invented to make a switch appear effective.
+          Equal values share a rank, such as 1, 1, 3; tied rows use number order only for a stable display.
+          No rank is assigned when trend data is unavailable. Ranking is descriptive and never changes forced selections, exclusions or generation.
+          Movement Replay retains its separately labelled fixed 3-versus-13 audit; this display control does not redefine that protocol.
+        </InfoHelp>
+      </div>
       <NumberTrendMovementReplay history={sourceHistory} sourceLabel={useAllHistory ? "All history" : "WFMQYH"} />
       {userExclusionReminder && (
         <div
@@ -271,7 +333,7 @@ export function NumberTrendsTable({
             </div>
 
             <div className="windfall-number-trend-block__rows">
-              {block.trends.map((trend) => {
+              {block.trends.map(({ trend, rank }) => {
                 const isUserExcluded = userExcludedSet.has(trend.number);
                 const isSelected = !isUserExcluded && activeSelected.includes(trend.number);
                 const isExternalOnly = !isUserExcluded && externalSelectedSet.has(trend.number) && !ownSelectedSet.has(trend.number);
@@ -283,6 +345,7 @@ export function NumberTrendsTable({
                 const strictMember = strictDroughtNumbers === undefined ? undefined : strictDroughtSet.has(trend.number);
                 const empiricalMember = empiricalDroughtNumbers === undefined ? undefined : empiricalDroughtSet.has(trend.number);
                 const droughtDescriptionId = `${sourceId}-drought-${trend.number}`;
+                const rankDescriptionId = `${sourceId}-rank-${trend.number}`;
                 const ariaLabel = isUserExcluded
                   ? `Number ${trend.number} is unavailable because it is excluded`
                   : isExternalOnly
@@ -300,18 +363,23 @@ export function NumberTrendsTable({
                     type="button"
                     className="windfall-number-trend-row"
                     data-testid="number-trend-row"
+                    data-range-rank={rank ?? "unavailable"}
                     data-direction={dir}
                     data-external-selected={isExternalOnly ? "true" : undefined}
                     data-user-excluded={isUserExcluded ? "true" : undefined}
                     aria-pressed={isSelected}
                     aria-label={ariaLabel}
-                    aria-describedby={droughtDescriptionId}
+                    aria-describedby={`${droughtDescriptionId} ${rankDescriptionId}`}
                     disabled={isExternalOnly || isUserExcluded}
                     title={title}
                     style={{ "--number-trend-color": arrowColor } as React.CSSProperties}
                     onClick={() => handleToggle(trend.number)}
                   >
                     <span className="windfall-number-trend-row__identity">
+                      <span className="windfall-number-trend-row__rank" id={rankDescriptionId}
+                        aria-label={rank === null ? `Range rank unavailable for number ${trend.number}` : `Rank ${rank} in range ${block.start}-${block.end} by ${rankLabel}`}>
+                        Rank {rank ?? "n/a"}
+                      </span>
                       <span className="windfall-number-trend-row__number">{trend.number}</span>
                       <span className="windfall-number-trend-row__status">
                         {isUserExcluded ? "Excluded" : isExternalOnly ? externalSelectedLabel : isSelected ? "Forced" : "Available"}
@@ -332,7 +400,7 @@ export function NumberTrendsTable({
                     <span className="windfall-number-trend-row__context">
                       <span
                         className="windfall-number-trend-row__delta"
-                        aria-label={`Short-term rate ${directionLabel}: 3D ${(r3 * 100).toFixed(1)} percent versus 13D ${(r13 * 100).toFixed(1)} percent, delta ${signedDelta} percentage points; available draws ${recentDrawCount} and ${comparisonDrawCount}`}
+                        aria-label={`Short-term rate ${directionLabel}: 3D ${(r3 * 100).toFixed(1)} percent versus ${comparisonLabel} ${(r13 * 100).toFixed(1)} percent, delta ${signedDelta} percentage points; available draws ${recentDrawCount} and ${comparisonDrawCount}`}
                       >
                         <Arrow dir={dir} color={clr} sizePx={16} />
                         <span>{directionLabel}</span>
@@ -354,12 +422,13 @@ export function NumberTrendsTable({
 
       {/* Mini chart with slope arrows */}
       <div className="windfall-number-trends__chartScroller">
-        <TrendMiniChart series={selectedSeries} recentDrawCount={recentDrawCount} comparisonDrawCount={comparisonDrawCount} />
+        <TrendMiniChart series={selectedSeries} recentDrawCount={recentDrawCount} comparisonDrawCount={comparisonDrawCount}
+          comparisonLabel={comparisonLabel} comparisonIndex={useSourceComparison ? 7 : 3} />
       </div>
 
       {/* Optional legend for the new column */}
       <div className="windfall-number-trends__note">
-        Δ 3→13 (pp) = (3D count / {recentDrawCount}) − (13D count / {comparisonDrawCount}), multiplied by 100.
+        Δ 3→{comparisonLabel} (pp) = (3D count / {recentDrawCount}) − ({useSourceComparison ? "All" : "13D"} count / {comparisonDrawCount}), multiplied by 100.
         {" "}Uses {recentDrawCount} and {comparisonDrawCount} available draws in this source. Positive = heating; negative = cooling. Descriptive, not a next-draw probability.
       </div>
       </>}
@@ -405,12 +474,16 @@ function TrendMiniChart({
   series,
   recentDrawCount,
   comparisonDrawCount,
+  comparisonLabel,
+  comparisonIndex,
   width = 1000,
   height = 260,
 }: {
   series: { number: number; values: number[] }[];
   recentDrawCount: number;
   comparisonDrawCount: number;
+  comparisonLabel: string;
+  comparisonIndex: number;
   width?: number;
   height?: number;
 }) {
@@ -519,16 +592,16 @@ function TrendMiniChart({
         ))
       )}
 
-      {/* Short-term slope arrows (rates: 3D/3 vs 13D/13) */}
+      {/* Same selected comparison rate as the rows and range ranks. */}
       {series.map((s) => {
         const c = colorForNumber(s.number);
         const v3 = s.values[0];   // first label is 3D
-        const v13 = s.values[3];  // fourth label is 13D
-        const { r3, r13, deltaPP, dir } = calculateNumberTrendRate(v3, v13, recentDrawCount, comparisonDrawCount);
+        const comparisonHits = s.values[comparisonIndex];
+        const { r3, r13, deltaPP, dir } = calculateNumberTrendRate(v3, comparisonHits, recentDrawCount, comparisonDrawCount);
         const size = 8 + Math.min(6, Math.abs(deltaPP)); // scale with pp magnitude, capped
         const x = arrowX === arrowXBase - 12 ? arrowX : arrowXAlt;
         const y = yToPx(v3);
-        const tooltip = `#${s.number} short-term rate: 3D ${(r3 * 100).toFixed(1)}% vs 13D ${(r13 * 100).toFixed(1)}% • Δ ${deltaPP.toFixed(1)} pp (${dir})`;
+        const tooltip = `#${s.number} short-term rate: 3D ${(r3 * 100).toFixed(1)}% vs ${comparisonLabel} ${(r13 * 100).toFixed(1)}% • Δ ${deltaPP.toFixed(1)} pp (${dir})`;
 
         return (
           <g key={`arrow-${s.number}`}>

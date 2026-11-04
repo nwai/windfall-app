@@ -11,6 +11,7 @@ import { HigField, InfoHelp } from "./shared/HigControls";
 
 interface OddEvenRatioCadencePanelProps {
   draws: Draw[];
+  historyScopeLabel?: string;
 }
 
 const RARE_THRESHOLD_OPTIONS = [1, 2, 3, 4, 5];
@@ -149,7 +150,7 @@ const OddEvenCadenceTimeline: React.FC<{
   );
 };
 
-export const OddEvenRatioCadencePanel: React.FC<OddEvenRatioCadencePanelProps> = ({ draws }) => {
+export const OddEvenRatioCadencePanel: React.FC<OddEvenRatioCadencePanelProps> = ({ draws, historyScopeLabel = "WFMQYH" }) => {
   const [scope, setScope] = useState<OddEvenCadenceScope>("mains-plus-supps");
   const [recentWindow, setRecentWindow] = useState(50);
   const [rarePercentThreshold, setRarePercentThreshold] = useState(5);
@@ -170,7 +171,7 @@ export const OddEvenRatioCadencePanel: React.FC<OddEvenRatioCadencePanelProps> =
       <div style={headerStyle}>
         <div>
           <p style={subtitleStyle}>
-            Observed odd/even ratio cadence across the active draw window. Intervals describe history only; they are not calibrated predictions.
+            Observed odd/even ratio cadence across {historyScopeLabel}. Intervals describe history only; they are not calibrated predictions.
           </p>
         </div>
         <InfoHelp label="How Odd/Even Ratio Cadence works">

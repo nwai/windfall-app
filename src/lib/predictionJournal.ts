@@ -1,4 +1,7 @@
 import type { Draw } from "../types";
+import { setupSaveTiming, type SetupSaveTiming } from "./automaticSetupReceipt";
+import { findNextHistoryDrawDate } from "./drawHistoryNextDraw";
+import { normalizeGamePrizeReports, type JournalGamePrizeReports } from "./predictionGamePrizes";
 import { terminalShapeSelectionModeLabel } from "./terminalShapeQuotas";
 import type { AppPresetSnapshot } from "./presets";
 import { isEvidencePortfolioSnapshot, portfolioIsoDate, type EvidencePortfolioSnapshot } from "./evidencePortfolio";
@@ -217,6 +220,9 @@ export interface PredictionJournalEntry {
   archivedAt?: string;
   inputs: PredictionJournalInputs;
   setupSnapshot?: AppPresetSnapshot;
+  setupTiming?: SetupSaveTiming;
+  gamePrizeReports?: JournalGamePrizeReports;
+  outcomeAnnotationsUpdatedAt?: string;
   setupSummary?: PredictionJournalSetupSummary;
   provenance?: PredictionJournalProvenance;
   captureBatch?: PredictionCaptureBatch;
@@ -249,6 +255,7 @@ export interface PredictionJournalMergeResult {
 }
 
 export interface BuildPredictionJournalEntryOptions {
+  gamePrizeReports?: JournalGamePrizeReports;
   id?: string;
   now?: string;
   latestDraw: Draw;
@@ -1235,9 +1242,10 @@ export function buildPredictionJournalEntry(options: BuildPredictionJournalEntry
     options.evidencePortfolio && isEvidencePortfolioSnapshot(options.evidencePortfolio)
       ? JSON.parse(JSON.stringify(options.evidencePortfolio)) as EvidencePortfolioSnapshot : undefined
   );
-  const setupSnapshot = windfallPredictor ? previous?.setupSnapshot : evidencePortfolio ? cloneSetupSnapshot(evidencePortfolio.settingsSnapshot) : options.setupSnapshot === undefined
-    ? previous?.setupSnapshot
-    : cloneSetupSnapshot(options.setupSnapshot);
+  // Notes, reasons and review edits must not rewrite the historical setup, including missing legacy data.
+  const setupSnapshot = previous ? cloneSetupSnapshot(previous.setupSnapshot)
+    : windfallPredictor ? undefined : evidencePortfolio ? cloneSetupSnapshot(evidencePortfolio.settingsSnapshot)
+      : cloneSetupSnapshot(options.setupSnapshot);
   const inputMode = options.inputMode === null ? undefined : options.inputMode ?? previous?.inputMode;
   const inputs = inputMode === "shortlist"
     ? normalizePredictionJournalShortlistInputs(options.inputs)
@@ -1249,6 +1257,13 @@ export function buildPredictionJournalEntry(options: BuildPredictionJournalEntry
   const captureBatch = options.captureBatch === undefined
     ? clonePredictionCaptureBatch(previous?.captureBatch)
     : clonePredictionCaptureBatch(options.captureBatch);
+  const firstTargetDate = previous?.setupTiming?.firstTargetDate ?? evidencePortfolio?.targetDate
+    ?? findNextHistoryDrawDate([options.latestDraw], now).targetDate;
+  const emptyMonthWindow = options.targetKind === "restOfMonth" && firstTargetDate?.slice(0, 7) !== portfolioIsoDate(options.latestDraw.date).slice(0, 7);
+  const setupTiming = previous && !previous.setupTiming ? undefined : setupSnapshot?.automaticSetupContext
+    ? setupSaveTiming(emptyMonthWindow ? null : firstTargetDate, previous?.createdAt ?? now, now,
+      setupSnapshot.monthlyOriginProfile?.planning?.configurationExperiment === true) : undefined;
+  const gamePrizeReports = normalizeGamePrizeReports(options.gamePrizeReports ?? previous?.gamePrizeReports, captureBatch?.games.map(game => game.mainKey) ?? []);
 
   return {
     id: previous?.id ?? options.id ?? `prediction-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -1263,6 +1278,9 @@ export function buildPredictionJournalEntry(options: BuildPredictionJournalEntry
     archivedAt: previous?.archivedAt,
     inputs,
     setupSnapshot,
+    setupTiming,
+    gamePrizeReports: Object.keys(gamePrizeReports).length ? gamePrizeReports : undefined,
+    outcomeAnnotationsUpdatedAt: previous?.outcomeAnnotationsUpdatedAt,
     setupSummary: setupSnapshot ? summarizePredictionJournalSetup(setupSnapshot) : previous?.setupSummary,
     provenance: windfallPredictor ? undefined : buildPredictionJournalProvenance(inputs, setupSnapshot),
     captureBatch,
@@ -1662,6 +1680,8 @@ const normalizeStoredPredictionJournalEntry = (entry: PredictionJournalEntry): P
   const reviewStatus = normalizeReviewStatus(entry.reviewStatus);
   const evidencePortfolio = isEvidencePortfolioSnapshot(entry.evidencePortfolio) ? entry.evidencePortfolio : undefined;
   const windfallPredictor = isWindfallPredictorSnapshot(entry.windfallPredictor) ? entry.windfallPredictor : undefined;
+  const captureBatch = clonePredictionCaptureBatch(entry.captureBatch);
+  const gamePrizeReports = normalizeGamePrizeReports(entry.gamePrizeReports, captureBatch?.games.map(game => game.mainKey) ?? []);
   return {
     ...entry,
     targetKind: evidencePortfolio || windfallPredictor ? "nextDraw" : entry.targetKind,
@@ -1670,7 +1690,9 @@ const normalizeStoredPredictionJournalEntry = (entry: PredictionJournalEntry): P
     reviewedAt: reviewStatus === "reviewedByUser" && typeof entry.reviewedAt === "string" ? entry.reviewedAt : undefined,
     archivedAt: typeof entry.archivedAt === "string" ? entry.archivedAt : undefined,
     provenance: windfallPredictor ? undefined : buildPredictionJournalProvenance(inputs, entry.setupSnapshot),
-    captureBatch: clonePredictionCaptureBatch(entry.captureBatch),
+    captureBatch,
+    gamePrizeReports: Object.keys(gamePrizeReports).length ? gamePrizeReports : undefined,
+    outcomeAnnotationsUpdatedAt: typeof entry.outcomeAnnotationsUpdatedAt === "string" && Number.isFinite(Date.parse(entry.outcomeAnnotationsUpdatedAt)) ? entry.outcomeAnnotationsUpdatedAt : undefined,
     inputMode: entry.inputMode === "playedGames" || entry.inputMode === "shortlist" ? entry.inputMode : undefined,
     evidencePortfolio,
     windfallPredictor,

@@ -19,7 +19,8 @@ describe("Prediction Journal app wiring", () => {
     expect(app).toContain("viewEntriesRequestId={predictionJournalEntriesRequestId || undefined}");
     expect(app).toContain('onClick={() => handleNewPredictionDraft("playedGames")}');
     expect(app).toContain("Paste Games");
-    expect(app).toContain("captureSession={predictionCaptureSession}");
+    expect(app).toContain("captureSession={journalCaptureSession}");
+    expect(app).toContain("mergeSetupCaptureSessions(predictionCaptureSession, latestOutputCapture)");
     expect(app).toContain("onSimulateGame={handleSimulateJournalGame}");
   });
 

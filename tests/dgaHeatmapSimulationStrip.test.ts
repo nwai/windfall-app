@@ -173,7 +173,7 @@ describe("DGA heatmap simulation strip wiring", () => {
     expect(gridBlock).toContain("includeHeaderSpacer={false}");
   });
 
-  it("keeps the DGA return Back button outside the grid card body", () => {
+  it("keeps the DGA return Back button directly above the complete grid and selection strip", () => {
     const appSource = readAppSource();
     const gridStart = appSource.indexOf('title="DGA grid"');
     const visualizerStart = appSource.indexOf("<DGAVisualizer", gridStart);
@@ -188,7 +188,9 @@ describe("DGA heatmap simulation strip wiring", () => {
     expect(visualizerBlock).toContain("↑ Back");
 
     const visualizerSource = readDgaVisualizerSource();
-    expect(visualizerSource).toContain("{gridToolbar ? <div style={{ margin: '8px 0' }}>{gridToolbar}</div> : null}");
+    expect(visualizerSource).toContain('{gridToolbar ? <div data-testid="dga-grid-toolbar"');
+    expect(visualizerSource.indexOf("{gridToolbar ?")).toBeGreaterThan(visualizerSource.indexOf('<DgaRowShadingControls'));
+    expect(visualizerSource.indexOf("{gridToolbar ?")).toBeGreaterThan(visualizerSource.indexOf('aria-label="DGA column inspection"'));
     expect(visualizerSource.indexOf("{gridToolbar ?")).toBeLessThan(visualizerSource.indexOf("{renderGridWithSidecar()}"));
   });
 });

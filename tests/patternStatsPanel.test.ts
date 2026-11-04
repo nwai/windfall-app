@@ -114,7 +114,8 @@ describe("Historical Draw Composition panel", () => {
   it("keeps the stable panel identity, shared WFMQYH input, read-only selection and manual in sync", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     expect(app).toContain('panelId="pattern-stats" title={<b>Historical Draw Composition</b>}');
-    expect(app).toContain('<PatternStatsPanel draws={realFilteredHistory} selectedNumbers={userSelectedNumbers} />');
+    expect(app).toContain('<PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Historical Draw Composition">');
+    expect(app).toContain('<PatternStatsPanel draws={draws} historyScopeLabel={sourceLabel} selectedNumbers={userSelectedNumbers} />');
     expect(app).not.toContain('summaryHint="collapsed"');
     expect(FAVORITE_PANEL_REGISTRY.find(panel => panel.id === "pattern-stats")?.title).toBe("Historical Draw Composition");
     const manual = readFileSync("public/user-manual.html", "utf8");

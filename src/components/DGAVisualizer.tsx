@@ -2104,7 +2104,6 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
   return (
     <section className="windfall-dga-visualizer" style={{ width: '100%' }}>
       {controlsPosition === 'above' && renderControls()}
-      {gridToolbar ? <div style={{ margin: '8px 0' }}>{gridToolbar}</div> : null}
       <DgaRowShadingControls mode={rowShadingMode} onChange={setRowShadingMode}
         activeColumns={rowFrequency.activeColumns} drawLabels={drawLabels} drawDates={drawDates} numberLabels={numberLabels}
         latestDraw={drawAxis[baseCols - 1]}
@@ -2116,6 +2115,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
           : focusedCol === baseCols && includeNextCol ? <><strong>Isolated column</strong> · Next · Unsaved planning column; no recorded draw number or date.</>
             : <>Column inspection: None selected.</>}
       </p>
+      {gridToolbar ? <div data-testid="dga-grid-toolbar" style={{ margin: '8px 0' }}>{gridToolbar}</div> : null}
       {renderGridWithSidecar()}
       {controlsPosition === 'below' && renderControls()}
     </section>

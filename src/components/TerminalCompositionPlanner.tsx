@@ -6,6 +6,7 @@ import type { TerminalRunRuleOptions } from "../lib/terminalDigitRuns";
 import type { TerminalShapeQuotaOptions } from "../lib/terminalShapeQuotas";
 import type { GenerationPreflightIssue } from "../lib/generationPreflight";
 import type { MonthlyBucketSets, MonthlyFrequencyConstraints } from "../lib/monthlyDrawSummary";
+import type { TerminalSimpleSetupControls } from "../hooks/useTerminalSimpleSetup";
 import "./TerminalCompositionPlanner.css";
 
 export type TerminalPlanIntent = "history" | "alternatives" | "together";
@@ -17,7 +18,7 @@ interface Props {
   blockers: GenerationPreflightIssue[];
   preview?: ReturnType<typeof terminalCompositionPreview> | null;
   busy?: boolean;
-  onSimpleSetup?: () => void;
+  simpleSetup?: TerminalSimpleSetupControls;
   onEnabledChange: (enabled: boolean) => void;
   onIntentChange: (intent: TerminalPlanIntent) => void;
   onShapeModeChange: (mode: TerminalPlanShapeMode) => void;
@@ -38,7 +39,6 @@ export default function TerminalCompositionPlanner(props: Props) {
   const canMerge = intent === "together" && preview?.mergedRuns.length && preview.mergedRuns.every(run => runs.runOptions.some(row => row.run === run))
     && [...preview.mergedRuns].sort().join("|") !== [...new Set(runs.selectedRuns)].sort().join("|");
   const unavailableRuns = runs.selectedRuns.filter(run => terminalRunAvailabilityError({ ...runs, selectedRuns: [run] }, available, forced));
-  const simple = !runs.useAllObservedRuns && intent === "alternatives" && !linked && !shapes.enabled;
   return <section className="terminal-composition-planner" aria-labelledby="terminal-composition-plan-heading">
     <div className="terminal-composition-planner__heading">
       <h3 id="terminal-composition-plan-heading">Terminal Composition Plan</h3>
@@ -49,8 +49,22 @@ export default function TerminalCompositionPlanner(props: Props) {
       </InfoHelp>
       <label><input type="checkbox" checked={runs.enabled} disabled={props.busy} onChange={event => props.onEnabledChange(event.target.checked)} />Use terminal run rules</label>
     </div>
-    {props.onSimpleSetup && <div className="terminal-composition-planner__simple">
-      <HigButton size="compact" disabled={props.busy || simple} onClick={props.onSimpleSetup}>{simple ? "Simple setup selected" : "Use simple setup"}</HigButton>
+    {props.simpleSetup && <div className="terminal-composition-planner__simple">
+      <HigButton size="compact" disabled={props.busy || props.simpleSetup.active} onClick={props.simpleSetup.onApply}>Apply simple setup</HigButton>
+      {props.simpleSetup.canUndo && <HigButton size="compact" disabled={props.busy} onClick={props.simpleSetup.onUndo}>Undo simple setup</HigButton>}
+      <InfoHelp label="About applying and undoing simple setup">
+        Apply changes only terminal run allocation, all-observed mode and shape-rule switches. It keeps run choices, odd/even ratios,
+        inclusions, exclusions and the run-rule On/Off switch. Undo restores the terminal settings from immediately before Apply,
+        including saved manual run choices and paused shape linking. It does not undo other app settings.
+        Undo is available until a run/shape quota or linking setting is edited, another setup is loaded, or the page is refreshed.
+        Closing this panel does not clear Undo. This is a settings shortcut, not a generator mode or evidence of predictive benefit.
+      </InfoHelp>
+      {(props.simpleSetup.status || props.simpleSetup.active) && <strong role="status" className="terminal-composition-planner__simple-status">
+        {props.simpleSetup.status === "restored" ? "Previous terminal setup restored."
+          : props.simpleSetup.status === "invalidated" ? "Undo cleared after further terminal changes."
+          : props.simpleSetup.status === "applied" ? "Simple setup applied."
+          : "Simple setup active."}
+      </strong>}
       <span>Equal run shares across games; any compatible shape. Keeps your run choices, odd/even ratios, inclusions, exclusions and the On/Off switch unchanged.</span>
     </div>}
     <div className="terminal-composition-planner__controls">

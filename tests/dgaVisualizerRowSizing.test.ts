@@ -75,6 +75,26 @@ afterEach(async () => {
 });
 
 describe("DGAVisualizer row sizing", () => {
+  it.each(["above", "below"] as const)("places Back immediately before the aligned grid pair with tools %s", async (controlsPosition) => {
+    container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+    const onBack = vi.fn();
+    await act(async () => root?.render(React.createElement(DGAVisualizer, {
+      grid: [[1, 0, 0], [0, 2, 0]], diamonds: [], predictions: [], drawLabels: ["1", "2"], numberLabels: ["1", "2"],
+      highlights: [], setHighlights: vi.fn(), controlsPosition, cellSize: 23,
+      gridToolbar: React.createElement("button", { onClick: onBack }, "Back"),
+      gridSidecar: React.createElement("div", { "data-testid": "selection-strip" }, "Selection strip"),
+    })));
+    const toolbar = container.querySelector<HTMLElement>('[data-testid="dga-grid-toolbar"]')!;
+    const gridPair = container.querySelector('.windfall-dga-visualizer-grid-row')!;
+    expect(toolbar.previousElementSibling?.getAttribute("aria-label")).toBe("DGA column inspection");
+    expect(toolbar.nextElementSibling).toBe(gridPair);
+    expect(gridPair.contains(toolbar)).toBe(false);
+    expect(gridPair.querySelector('.windfall-dga-visualizer-grid-row__sidecar [data-testid="selection-strip"]')).not.toBeNull();
+    expect((gridPair.querySelector('tbody tr td') as HTMLTableCellElement).style.height).toBe("23px");
+    await act(async () => toolbar.querySelector('button')!.click());
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
   it("uses inset grid lines instead of physical borders so rows keep the requested pitch", async () => {
     const rendered = await mountVisualizer();
     const table = rendered.querySelector("table");

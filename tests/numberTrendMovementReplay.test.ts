@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { NumberTrendsTable } from "../src/components/NumberTrendsTable";
+import { analyzeNumberTrendMovement } from "../src/lib/numberTrendMovement";
 import type { Draw } from "../src/types";
 
 const history: Draw[] = Array.from({ length: 32 }, (_, index) => {
@@ -33,6 +34,8 @@ describe("Number Trends Movement Replay UI", () => {
     const control = field.querySelector("select")!;
     await act(async () => { control.value = value; control.dispatchEvent(new Event("change", { bubbles: true })); });
   };
+  const numberControl = (number: number) => Array.from(container.querySelectorAll<HTMLButtonElement>('.windfall-trend-replay__numbers [role="radio"]'))
+    .find(button => button.textContent === String(number))!;
 
   it("starts collapsed and inspects any number without touching shared forced or excluded selections", async () => {
     const onToggle = vi.fn(), onTrace = vi.fn();
@@ -40,13 +43,76 @@ describe("Number Trends Movement Replay UI", () => {
     expect(container.querySelector(".windfall-trend-replay")).toBeNull();
     await open();
     expect(container.querySelector('[aria-label="Scrollable trend movement timeline"] svg')).not.toBeNull();
-    expect(container.textContent).toContain("Current value · n1");
+    expect(container.textContent).toContain("Current value · n22");
     expect(container.textContent).toContain("20 full-window states");
-    await select("Inspect number", "45");
+    expect(numberControl(22).getAttribute("aria-checked")).toBe("true");
+    expect(Array.from(container.querySelectorAll('.windfall-trend-replay__numbers [role="radio"]')).map(button => Number(button.textContent)))
+      .toEqual(Array.from({ length: 45 }, (_, index) => index + 1));
+    expect(Array.from(container.querySelectorAll('.windfall-trend-replay__controls .windfall-hig-field label')).map(label => label.textContent)).not.toContain("Inspect number");
+    await act(async () => numberControl(45).click());
     expect(container.textContent).toContain("Current value · n45");
     expect(container.querySelector('[aria-label="Toggle forced inclusion for number 2"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector('[aria-label="Number 1 is unavailable because it is excluded"]')?.hasAttribute("disabled")).toBe(true);
     expect(onToggle).not.toHaveBeenCalled(); expect(onTrace).not.toHaveBeenCalled();
+  });
+
+  it("updates all replay evidence on mouse hover, without focus or a generation selection", async () => {
+    const onToggle = vi.fn(), onTrace = vi.fn();
+    await render({ history, allHistory: history, selected: [2], excludedNumbers: [1], onToggle, onTrace }); await open();
+    const focusBefore = document.activeElement;
+    await act(async () => numberControl(1).dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    const replay = analyzeNumberTrendMovement(history, 1);
+    const current = replay.points.at(-1)!;
+    expect(numberControl(1).getAttribute("aria-checked")).toBe("true");
+    expect(numberControl(22).getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelectorAll('.windfall-trend-replay__numbers [aria-checked="true"]')).toHaveLength(1);
+    expect(container.querySelector('.windfall-trend-replay__metrics')?.textContent).toContain("Current value · n1");
+    expect(container.querySelector('.windfall-trend-replay__metrics dd')?.textContent).toContain(current.deltaPP.toFixed(1));
+    expect(container.querySelector('.windfall-trend-replay__chart-scroll title')?.textContent).toBe("Number 1 movement by recorded draw");
+    expect(container.querySelector('.windfall-trend-replay__log thead')?.textContent).toContain("n1 in this draw");
+    expect(container.querySelector('.windfall-trend-replay__inspection')?.textContent).toContain("n1:");
+    expect(document.activeElement).toBe(focusBefore);
+    await act(async () => numberControl(1).dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+    expect(numberControl(1).getAttribute("aria-checked")).toBe("true");
+    expect(onToggle).not.toHaveBeenCalled(); expect(onTrace).not.toHaveBeenCalled();
+    await open(); await open();
+    expect(numberControl(1).getAttribute("aria-checked")).toBe("true");
+    expect(container.textContent).toContain("Current value · n1");
+  });
+
+  it("supports keyboard focus, arrow keys and Home/End with one tab stop", async () => {
+    await render({ history, allHistory: history }); await open();
+    expect(numberControl(22).tabIndex).toBe(0);
+    expect(numberControl(1).tabIndex).toBe(-1);
+    await act(async () => numberControl(22).focus());
+    for (const [key, number] of [["ArrowRight", 23], ["ArrowLeft", 22], ["Home", 1], ["ArrowLeft", 45], ["ArrowRight", 1], ["End", 45], ["ArrowUp", 44], ["ArrowDown", 45]] as const) {
+      await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+      expect(document.activeElement).toBe(numberControl(number));
+      expect(numberControl(number).getAttribute("aria-checked")).toBe("true");
+      expect(numberControl(number).tabIndex).toBe(0);
+      expect(container.querySelectorAll('.windfall-trend-replay__numbers [tabindex="0"]')).toHaveLength(1);
+      expect(container.querySelector('.windfall-trend-replay__metrics')?.textContent).toContain(`Current value · n${number}`);
+    }
+    await act(async () => numberControl(7).focus());
+    expect(container.textContent).toContain("Current value · n7");
+  });
+
+  it("retains the inspected number on source changes and documents pointer and touch inspection", async () => {
+    const props = { history: history.slice(-6), allHistory: history };
+    await render(props); await open();
+    await act(async () => numberControl(9).click());
+    const all = container.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]')[1];
+    await act(async () => all.click());
+    expect(numberControl(9).getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector('.windfall-trend-replay__scope')?.textContent).toContain("All history · 32");
+    const help = container.querySelector<HTMLButtonElement>('.windfall-trend-replay__controls [aria-label="About Movement Replay"]')!;
+    await act(async () => help.click());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("starts at 22");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Hover, click or tap");
+    await act(async () => help.click());
+    const manual = readFileSync("public/user-manual.html", "utf8");
+    expect(manual).toContain("The default is <strong>22</strong>");
+    expect(manual).toContain("Hover a number to immediately update");
   });
 
   it("follows the panel's local source, handles short windows, and refreshes from real history", async () => {

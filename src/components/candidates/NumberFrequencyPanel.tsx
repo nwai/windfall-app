@@ -119,7 +119,7 @@ const HistogramTooltip: React.FC<{ data: Array<{ month: string; gap: number }> }
   );
 };
 
-export const NumberFrequencyPanel: React.FC<{ draws: Draw[]; allDraws?: Draw[] }> = ({ draws, allDraws }) => {
+export const NumberFrequencyPanel: React.FC<{ draws: Draw[]; allDraws?: Draw[]; historyScopeLabel?: string }> = ({ draws, allDraws, historyScopeLabel = "WFMQYH" }) => {
   const [sortMode, setSortMode] = useState<SortMode>("lastAgoAsc");
   const [hoverRow, setHoverRow] = useState<number | null>(null);
 
@@ -201,7 +201,7 @@ export const NumberFrequencyPanel: React.FC<{ draws: Draw[]; allDraws?: Draw[] }
               Last drawn (ago)
             </th>
             <th style={thRight} title="Average gap in draws between hits across all history (All/H)">Gap (All/H)</th>
-            <th style={thRight} title="Average gap in draws between hits within current window (WFMQYH)">Gap (WFMQYH)</th>
+            <th style={thRight} title={`Average gap in draws between hits within ${historyScopeLabel}`}>Gap ({historyScopeLabel})</th>
           </tr>
         </thead>
         <tbody>

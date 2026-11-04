@@ -6,6 +6,8 @@ import { predictionCaptureGameReasons, scorePredictionCaptureBatch, type Predict
 import { formatPredictionSelectionReasons } from "../lib/predictionSelectionReasons";
 import { HigButton } from "./shared/HigControls";
 import { InlineCollapsibleCard } from "./shared/InlineCollapsibleCard";
+import { PredictionGamePrizeStatus } from "./PredictionGamePrizeStatus";
+import { eligibleJournalPrizeTarget, type JournalGamePrizeReport, type JournalGamePrizeReports, type ReportedPrizeDivision } from "../lib/predictionGamePrizes";
 import "./PredictionGameInspection.css";
 
 export const PredictionGameHistoryOverview: React.FC<{ analysis: PredictionGameHistory; games: PredictionCapturePlayedGame[] }> = ({ analysis, games }) => {
@@ -39,7 +41,10 @@ export const PredictionGameInspection: React.FC<{
   analysis: PredictionGameHistory;
   targetDraw?: Draw;
   onSimulate?: (numbers: number[]) => void;
-}> = ({ game, index, batch, analysis, targetDraw, onSimulate }) => {
+  showPrizeStatus?: boolean;
+  prizeReport?: JournalGamePrizeReport;
+  onPrizeReportChange?: (enabled: boolean, division: ReportedPrizeDivision | null) => void;
+}> = ({ game, index, batch, analysis, targetDraw, onSimulate, showPrizeStatus = true, prizeReport, onPrizeReportChange }) => {
   const hits = analysis.matchesByGame[game.mainKey] ?? [];
   const targetScore = targetDraw ? scorePredictionCaptureBatch(batch, targetDraw)?.gameScores.find(row => row.gameId === game.id) : undefined;
   return <section className="prediction-game-inspection" aria-label={`Inspect game ${index + 1}`}>
@@ -48,6 +53,7 @@ export const PredictionGameInspection: React.FC<{
     <div><strong>{game.selectionReasonOverride !== undefined ? "Custom reasons" : "Shared reasons"}:</strong> {formatPredictionSelectionReasons(predictionCaptureGameReasons(batch, game)) || "No reasons recorded"}</div>
     <div><strong>Source:</strong> {game.provenance.status === "matched" ? `Exact captured-row match; ${game.provenance.runIds.length} recorded run link(s).` : "External / unknown; reasons are user-declared."}</div>
     {targetScore ? <div><strong>Real target {targetDraw!.date}:</strong> {targetScore.mainHits} main / {targetScore.suppHits} supp · {targetScore.division === "—" ? "No prize" : targetScore.division}</div> : <div>Target score: pending a real target draw.</div>}
+    {showPrizeStatus ? <PredictionGamePrizeStatus index={index} score={targetScore} targetDate={targetDraw?.date} report={prizeReport} onReportChange={onPrizeReportChange} /> : null}
     <div><strong>Historical D1/D2 matches for this game:</strong> {hits.length}</div>
     {hits.length ? <div className="prediction-game-history__scroll">{hits.slice().reverse().map(hit => <div key={hit.date} className="prediction-game-history__record">
       <strong>{hit.division} · {hit.date}</strong> · {hit.mainHits.length} main / {hit.suppHits.length} supp
@@ -63,18 +69,27 @@ export const PredictionGameReview: React.FC<{
   cutoffDate: string;
   targetDraw?: Draw;
   onSimulate?: (numbers: number[]) => void;
-}> = ({ batch, history, cutoffDate, targetDraw, onSimulate }) => {
+  prizeReports?: JournalGamePrizeReports;
+  onPrizeReportChange?: (key: string, enabled: boolean, division: ReportedPrizeDivision | null) => void;
+}> = ({ batch, history, cutoffDate, targetDraw, onSimulate, prizeReports, onPrizeReportChange }) => {
   const [selected, setSelected] = useState<string | null>(null);
   const analysis = useMemo(() => analyzePredictionGameHistory(history, batch.games, cutoffDate), [history, batch.games, cutoffDate]);
   const game = batch.games.find(row => row.mainKey === selected);
+  const validTarget = useMemo(() => eligibleJournalPrizeTarget(history, targetDraw), [history, targetDraw]);
+  const targetScore = useMemo(() => validTarget ? scorePredictionCaptureBatch(batch, validTarget) : null, [batch, validTarget]);
   return <div className="prediction-game-review">
     <PredictionGameHistoryOverview analysis={analysis} games={batch.games} />
     <div className="prediction-game-review__choices" role="group" aria-label="Choose a game to inspect">
-      {batch.games.map((row, index) => <HigButton key={row.mainKey} size="compact" aria-pressed={selected === row.mainKey}
+      {batch.games.map((row, index) => {
+        const prize = targetScore?.gameScores.find(score => score.gameId === row.id);
+        return <HigButton key={row.mainKey} size="compact" aria-pressed={selected === row.mainKey}
         aria-label={`Inspect game ${index + 1}: ${row.numbers.join(", ")}`} onClick={() => setSelected(current => current === row.mainKey ? null : row.mainKey)}>
         Game {index + 1} · <span className="prediction-game-history__main">{row.numbers.join(", ")}</span>
-      </HigButton>)}
+        {prize && prize.division !== "—" ? <span className="prediction-game-review__prize">{prize.division} · target</span> : null}
+        {prizeReports?.[row.mainKey] ? <span className="prediction-game-review__reported">Reported {prizeReports[row.mainKey].division ?? "prize"}</span> : null}
+      </HigButton>; })}
     </div>
-    {game ? <PredictionGameInspection game={game} index={batch.games.indexOf(game)} batch={batch} analysis={analysis} targetDraw={targetDraw} onSimulate={onSimulate} /> : null}
+    {game ? <PredictionGameInspection game={game} index={batch.games.indexOf(game)} batch={batch} analysis={analysis} targetDraw={validTarget} onSimulate={onSimulate}
+      prizeReport={prizeReports?.[game.mainKey]} onPrizeReportChange={onPrizeReportChange ? (enabled, division) => onPrizeReportChange(game.mainKey, enabled, division) : undefined} /> : null}
   </div>;
 };

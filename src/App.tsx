@@ -10,7 +10,11 @@ import React, { useState, useRef, useEffect, useMemo, useCallback, useTransition
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
 import { useSettingsPersistence } from "./hooks/useSettingsPersistence";
+import { useTerminalSimpleSetup } from "./hooks/useTerminalSimpleSetup";
 import { EffectiveSettings } from "./components/shared/EffectiveSettings";
+import { attachAutomaticSetupContext, attachGenerationExecution, setupHistoryScope } from "./lib/automaticSetupReceipt";
+import { loadLatestOutputCapture, saveLatestOutputCapture, mergeSetupCaptureSessions, findCapturedOutputRun } from "./lib/latestSetupCapture";
+import { PanelHistoryScope } from "./components/shared/PanelHistoryScope";
 import { SETTINGS_MODEL_VERSION, lastDrawBiasMultiplier, effectiveSettingsTrace, withRestoredSettingSources, type EffectiveSettingsLedger } from "./lib/settingsTransparency";
 import "./App.css";
 import DecadeMonthTotal from "./components/DecadeMonthTotal";
@@ -1930,6 +1934,8 @@ function AppInner(): JSX.Element {
   const [generationSessionActive, setGenerationSessionActive] = useState<boolean>(false);
   const [generationSessionRows, setGenerationSessionRows] = useState<KeptGeneratedCandidateRow[]>([]);
   const [predictionCaptureSession, setPredictionCaptureSession] = useState<PredictionCaptureSession | null>(null);
+  const [latestOutputCapture, setLatestOutputCapture] = useState<PredictionCaptureSession | null>(() => loadLatestOutputCapture());
+  const journalCaptureSession = useMemo(() => mergeSetupCaptureSessions(predictionCaptureSession, latestOutputCapture), [predictionCaptureSession, latestOutputCapture]);
   const [predictionCaptureStorageState, setPredictionCaptureStorageState] = useState<"loading" | "ready" | "error">("loading");
   const [predictionCaptureStorageMessage, setPredictionCaptureStorageMessage] = useState<string>("");
   const predictionCaptureStorageReadyRef = useRef(false);
@@ -2424,7 +2430,7 @@ function AppInner(): JSX.Element {
 
   const restoredSettingsLedgerRef = useRef<EffectiveSettingsLedger | null>(null);
   const settingsPersistence = useSettingsPersistence<AppPresetSnapshot>(
-    "app:autosave:v1", () => buildSnapshot(), (snapshot) => applySnapshot(snapshot),
+    "app:autosave:v1", () => buildSnapshot({ includeReceipt: false }), (snapshot) => applySnapshot(snapshot),
   );
   useEffect(() => {
     if (settingsPersistence.error) showToast(settingsPersistence.error);
@@ -3959,19 +3965,33 @@ function AppInner(): JSX.Element {
     scrollToDGA();
   };
 
-  function recordPredictionCaptureOutput(action: PredictionCaptureAction, outputCandidates: CandidateSet[]): void {
-    if (!predictionCaptureSession || predictionCaptureSession.status !== "active" || outputCandidates.length === 0) return;
+  function recordPredictionCaptureOutput(action: PredictionCaptureAction, outputCandidates: CandidateSet[], generatedSetup?: AppPresetSnapshot): void {
+    if (outputCandidates.length === 0) return;
+    const originalRun = generatedSetup ? undefined : findCapturedOutputRun(journalCaptureSession, outputCandidates);
+    const setup = generatedSetup ?? originalRun?.setupSnapshot;
+    // Copying an old/external row must never relabel today's controls as its generation provenance.
+    if (!setup) return;
     const latestRealDraw = realFilteredHistory[realFilteredHistory.length - 1] ?? realHistory[realHistory.length - 1];
-    const result = appendPredictionCaptureRun(predictionCaptureSession, {
+    const options = {
       action,
       candidates: outputCandidates,
-      setupSnapshot: buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true }),
-      latestDrawDate: latestRealDraw?.date,
-      latestDrawFingerprint: latestRealDraw ? drawFingerprint(latestRealDraw) : undefined,
-      windowLabel: historyWindowName,
-      windowDrawCount: realFilteredHistory.length,
-    });
+      setupSnapshot: setup,
+      latestDrawDate: originalRun?.latestDrawDate ?? latestRealDraw?.date,
+      latestDrawFingerprint: originalRun?.latestDrawFingerprint ?? (latestRealDraw ? drawFingerprint(latestRealDraw) : undefined),
+      windowLabel: originalRun?.windowLabel ?? historyWindowName,
+      windowDrawCount: originalRun?.windowDrawCount ?? realFilteredHistory.length,
+    };
+    const sessionActive = predictionCaptureSession?.status === "active";
+    if (!sessionActive && action !== "generated") return;
+    const result = appendPredictionCaptureRun(sessionActive ? predictionCaptureSession! : createPredictionCaptureSession(), options);
     if (!result.runId) return;
+    if (action === "generated") {
+      const latest: PredictionCaptureSession = { ...result.session, status: "ended",
+        runs: result.session.runs.filter(run => run.id === result.runId), rows: result.session.rows.filter(row => row.runId === result.runId) };
+      setLatestOutputCapture(latest);
+      if (!saveLatestOutputCapture(latest)) showToast("Latest output receipt could not be backed up locally. Save the prediction or export a backup before closing Windfall.");
+    }
+    if (!sessionActive) return;
     setPredictionCaptureSession(result.session);
     setTraceMaybe((traceLines) => [
       ...traceLines,
@@ -4006,6 +4026,8 @@ function AppInner(): JSX.Element {
   const handleClearPredictionCapture = () => {
     const cleared = predictionCaptureSession?.rows.length ?? 0;
     setPredictionCaptureSession(null);
+    setLatestOutputCapture(null);
+    saveLatestOutputCapture(null);
     setPredictionCaptureStorageMessage("Prediction Capture is empty.");
     setTraceMaybe((traceLines) => [
       ...traceLines,
@@ -4329,6 +4351,17 @@ function AppInner(): JSX.Element {
   const selectedTerminalRuns = useMemo(() => terminalRunUseAllObserved
     ? observedTerminalRunKeys(terminalRunHistoryEvidence.options) : manualSelectedTerminalRuns,
   [terminalRunUseAllObserved, terminalRunHistoryEvidence, manualSelectedTerminalRuns]);
+  const terminalSimpleSetup = useTerminalSimpleSetup({
+    manualRunMode: manualTerminalRunMode, manualSelectedRuns: manualSelectedTerminalRuns,
+    useAllObservedRuns: terminalRunUseAllObserved, manualAllocationBasis: manualTerminalRunAllocationBasis,
+    shapeLinkEnabled: terminalRunShapeLinkEnabled, independentShapesEnabled: independentTerminalShapeQuotaEnabled,
+    runRulesEnabled: terminalRunRuleEnabled, selectedShapes: independentSelectedTerminalShapes,
+    shapeSelectionMode: terminalShapeSelectionMode, shapeAllocationBasis: independentTerminalShapeAllocationBasis,
+  }, settings => {
+    setTerminalRunMode(settings.manualRunMode); setSelectedTerminalRuns(settings.manualSelectedRuns);
+    setTerminalRunUseAllObserved(settings.useAllObservedRuns); setTerminalRunAllocationBasis(settings.manualAllocationBasis);
+    setTerminalRunShapeLinkEnabled(settings.shapeLinkEnabled); setTerminalShapeQuotaEnabled(settings.independentShapesEnabled);
+  });
   const terminalRunMode = terminalRunUseAllObserved ? "allocation" : manualTerminalRunMode;
   const terminalRunAllocationBasis = terminalRunUseAllObserved ? "history" : manualTerminalRunAllocationBasis;
   const terminalRunRuleOptions = useMemo<TerminalRunRuleOptions>(() => ({
@@ -5422,6 +5455,7 @@ function AppInner(): JSX.Element {
       return;
     }
     setTrace(generationPreflightTrace(generationPreflight));
+    const generationSetup = buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true });
 
     if (rwr45Enabled) {
       const t0 = performance.now();
@@ -5475,7 +5509,7 @@ function AppInner(): JSX.Element {
       if (bucketCoveragePlannerEnabled) {
         setTraceMaybe((t) => [...t, "[TRACE] Bucket Coverage Planner is ON but RwR45/PNUaRW45 uses its own random-coverage partition; bucket coverage planning was not applied."]);
       }
-      const result = generateRwR45Candidates(Math.random, {
+      const rwrOptions = {
         forcedNumbers: generationForcedNumbers,
         excludedNumbers: rwr45ExcludedNumbers,
         oddEvenRatios: useTrickyRule ? [] : selectedRatios,
@@ -5490,7 +5524,8 @@ function AppInner(): JSX.Element {
             buckets: monthlyConstraintPayload.buckets,
           }
           : undefined,
-      });
+      };
+      const result = generateRwR45Candidates(Math.random, rwrOptions);
       let processedCandidates = recomputeCompositeRanking(annotateCandidatesWithPreviousNeighbourShape(
         [...result.candidates],
         previousNeighbourLatestDraw,
@@ -5509,7 +5544,7 @@ function AppInner(): JSX.Element {
       const composition = captureRwR45Composition(processedCandidates, compositionBuckets,
         `${planningDrawContext.targetMonthLabel} before D${planningDrawContext.targetDrawOrdinal}; latest real draw ${mostRecentDrawDateLabel}`);
       setRwR45Composition(composition);
-      recordPredictionCaptureOutput("generated", processedCandidates);
+      recordPredictionCaptureOutput("generated", processedCandidates, attachGenerationExecution(generationSetup, "rwr45", rwrOptions, null));
 
       setCandidates(processedCandidates);
       const rwrRatioSummary = summarizeOddEvenRatios(
@@ -5743,6 +5778,9 @@ function AppInner(): JSX.Element {
       selectedTerminalRule: selectedTerminalTemplate.rule,
     };
 
+    workerArgs.randomSeed = crypto.getRandomValues(new Uint32Array(1))[0];
+    const executionSetup = attachGenerationExecution(generationSetup, "standard", workerArgs, workerArgs.randomSeed);
+
     // Trace callback: appends messages as they arrive from the worker
     const onTrace = (msg: string) => setTraceMaybe((t) => [...t, msg]);
 
@@ -5867,7 +5905,7 @@ function AppInner(): JSX.Element {
       // Now apply final ranking with prize labels for display
       processedCandidates = recomputeCompositeRanking(processedCandidates);
       processedCandidates = captureGenerationSessionCandidates(processedCandidates);
-      recordPredictionCaptureOutput("generated", processedCandidates);
+      recordPredictionCaptureOutput("generated", processedCandidates, executionSetup);
       const finalRatioSummary = summarizeOddEvenRatios(
         processedCandidates,
         numCandidates,
@@ -7061,10 +7099,15 @@ function AppInner(): JSX.Element {
           <div className="windfall-app-subtitle">Set Generator · for entertainment use only</div>
         </div>
         <div className="windfall-app-actions">
-          <label className="windfall-trace-toggle">
-            <input type="checkbox" checked={traceVerbose} onChange={(e) => setTraceVerbose(e.target.checked)} />
-            Trace verbose
-          </label>
+          <HigButton
+            className="windfall-trace-toggle"
+            variant={traceVerbose ? "primary" : "secondary"}
+            aria-label="Verbose trace"
+            aria-pressed={traceVerbose}
+            onClick={() => setTraceVerbose(current => !current)}
+          >
+            Trace verbose: {traceVerbose ? "On" : "Off"}
+          </HigButton>
         <a
           href="/user-manual.html"
           target="_blank"
@@ -7769,12 +7812,8 @@ function AppInner(): JSX.Element {
         <TerminalCompositionPlanner runs={terminalRunRuleOptions} shapes={terminalShapeQuotaOptions} linked={terminalRunShapeLinkActive}
           bypassed={rwr45Enabled} {...terminalPlannerContext} selectedRatios={selectedRatios} observedRatios={ratioOptionValues}
           preview={terminalPlanPreview} busy={isGenerating || isBatching || isBatchSessionRunning}
-          onSimpleSetup={() => {
-            setSelectedTerminalRuns([...selectedTerminalRuns]);
-            setTerminalRunUseAllObserved(false);
-            setTerminalRunMode("allocation"); setTerminalRunAllocationBasis("equal");
-            setTerminalRunShapeLinkEnabled(false); setTerminalShapeQuotaEnabled(false);
-          }}
+          simpleSetup={{ active: terminalSimpleSetup.active, canUndo: terminalSimpleSetup.canUndo, status: terminalSimpleSetup.status,
+            onApply: () => terminalSimpleSetup.apply(selectedTerminalRuns), onUndo: terminalSimpleSetup.undo }}
           blockers={generationPreflight.blockers} onEnabledChange={setTerminalRunRuleEnabled}
           onIntentChange={intent => { setTerminalRunMode(intent === "together" ? "requireAll" : "allocation"); setTerminalRunAllocationBasis(intent === "alternatives" ? "equal" : "history"); }}
           onShapeModeChange={mode => {
@@ -7810,7 +7849,9 @@ function AppInner(): JSX.Element {
       </CollapsibleSection>
 
       <CollapsibleSection panelId="odd-even-ratio-cadence" title={<b>Odd/Even Ratio Cadence</b>} summaryHint="Observed ratio timeline and intervals" defaultOpen={false} deferContentWhileCollapsed>
-        <OddEvenRatioCadencePanel draws={realFilteredHistory} />
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Odd/Even Ratio Cadence">
+          {({ draws, sourceLabel }) => <OddEvenRatioCadencePanel draws={draws} historyScopeLabel={sourceLabel} />}
+        </PanelHistoryScope>
       </CollapsibleSection>
 
       <CollapsibleSection panelId="supplementary-appearance-rankings" title={<b>Supplementary Appearance Rankings</b>}
@@ -8029,8 +8070,10 @@ function AppInner(): JSX.Element {
       </CollapsibleSection>
 
       {/* [ORDER-ANCHOR] 10 Historical Draw Composition */}
-      <CollapsibleSection panelId="pattern-stats" title={<b>Historical Draw Composition</b>} summaryHint="Observe-only WFMQYH composition summary" defaultOpen={false} deferContentWhileCollapsed>
-        <PatternStatsPanel draws={realFilteredHistory} selectedNumbers={userSelectedNumbers} />
+      <CollapsibleSection panelId="pattern-stats" title={<b>Historical Draw Composition</b>} summaryHint="Observe-only local history comparison" defaultOpen={false} deferContentWhileCollapsed>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Historical Draw Composition">
+          {({ draws, sourceLabel }) => <PatternStatsPanel draws={draws} historyScopeLabel={sourceLabel} selectedNumbers={userSelectedNumbers} />}
+        </PanelHistoryScope>
       </CollapsibleSection>
 
       {/* [ORDER-ANCHOR] 10.1 Number-Group Frequency Audit */}
@@ -8040,9 +8083,11 @@ function AppInner(): JSX.Element {
 
       {/* [ORDER-ANCHOR] 11 Number Frequency */}
       <CollapsibleSection panelId="number-frequency" title={<b>Number Frequency</b>} summaryHint="compact, collapsed" defaultOpen={false} deferContentWhileCollapsed>
-        <div style={{ overflowX: "auto", fontSize: 12, marginTop: 8 }}>
-          <NumberFrequencyPanel draws={realFilteredHistory} allDraws={realHistory} />
-        </div>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Number Frequency">
+          {({ draws, allDraws, sourceLabel }) => <div style={{ overflowX: "auto", fontSize: 12, marginTop: 8 }}>
+            <NumberFrequencyPanel draws={draws} allDraws={allDraws} historyScopeLabel={sourceLabel} />
+          </div>}
+        </PanelHistoryScope>
       </CollapsibleSection>
 
       {/* [ORDER-ANCHOR] 11.25 Draw Bucket Patterns */}
@@ -8078,10 +8123,11 @@ function AppInner(): JSX.Element {
       </CollapsibleSection>
 
       {/* [ORDER-ANCHOR] 12 Window Stats (Low/Mid/High, Odd/Even, Sum) */}
-      <CollapsibleSection panelId="window-stats" title={<b>Window Stats (Low/Mid/High, Odd/Even, Sum)</b>} summaryHint="WFMQYH" defaultOpen={false} deferContentWhileCollapsed>
-        <div style={{ marginTop: 8 }}>
+      <CollapsibleSection panelId="window-stats" title={<b>Window Stats (Low/Mid/High, Odd/Even, Sum)</b>} summaryHint="Local history · shared sum and pattern controls" defaultOpen={false} deferContentWhileCollapsed>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Window Stats">
+          {({ draws }) => <div style={{ marginTop: 8 }}>
           <WindowStatsPanel
-            draws={realFilteredHistory}
+            draws={draws}
             sumMin={sumFilter.min}
             sumMax={sumFilter.max}
             includeSupp={sumFilter.includeSupp}
@@ -8110,7 +8156,8 @@ function AppInner(): JSX.Element {
               });
             }}
           />
-        </div>
+          </div>}
+        </PanelHistoryScope>
       </CollapsibleSection>
 
       {/* [ORDER-ANCHOR] 13 Target Set Quick Stats */}
@@ -8135,11 +8182,12 @@ function AppInner(): JSX.Element {
             monthlyBuckets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets}
           />
 
-          <MultiStateChurnPanel history={realFilteredHistory} excludedNumbers={allExclusions} churnThreshold={15} />
-          <SurvivalFrailtyPanel
-            history={realFilteredHistory}
-            excludedNumbers={allExclusions}
-          />
+          <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Advanced Survival & State Diagnostics">
+            {({ draws }) => <>
+              <MultiStateChurnPanel history={draws} excludedNumbers={allExclusions} churnThreshold={15} />
+              <SurvivalFrailtyPanel history={draws} excludedNumbers={allExclusions} />
+            </>}
+          </PanelHistoryScope>
         </div>
       </CollapsibleSection>
 
@@ -8395,7 +8443,7 @@ function AppInner(): JSX.Element {
           getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true })}
           newPredictionDraft={predictionJournalDraftRequest}
           viewEntriesRequestId={predictionJournalEntriesRequestId || undefined}
-          captureSession={predictionCaptureSession}
+          captureSession={journalCaptureSession}
           onSimulateGame={handleSimulateJournalGame}
         />
       </CollapsibleSection>
@@ -10835,6 +10883,15 @@ function AppInner(): JSX.Element {
       {/* [ORDER-ANCHOR] 24 Generated Candidates */}
       <CollapsibleSection panelId="generated-candidates" title={<b>Generated Candidates</b>} defaultOpen={false}>
         <div style={{ padding: 32, fontFamily: "sans-serif" }}>
+          {latestOutputCapture ? <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12, fontSize: 12, color: "#31506b" }}>
+            <strong>Latest output receipt: {latestOutputCapture.rows.length} rows · stored locally</strong>
+            <InfoHelp label="Latest output receipt help">The latest main-generator output and its original settings are retained automatically. The next successful output replaces this temporary receipt. Paste Games can link an exact six-number match to it. Start a Capture Session to retain several runs. Saved journal receipts are independent of this temporary copy.</InfoHelp>
+            <HigButton size="compact" variant="quiet" onClick={() => {
+              if (!saveLatestOutputCapture(null)) { showToast("The local receipt could not be cleared. It remains available."); return; }
+              setLatestOutputCapture(null);
+              showToast("Temporary latest output receipt cleared. Saved journal and Capture Session records are unchanged.");
+            }}>Clear latest receipt</HigButton>
+          </div> : null}
           <GeneratedCandidatesPanel
             monthlyOriginPlanningControls={monthlyOriginEnabled ? <MonthlyOriginTargetControls planning={monthlyOriginPlanning} onChange={setMonthlyOriginTargetMode} busy={isGenerating || isBatching || isBatchSessionRunning} /> : undefined}
             generationPreflight={generationPreflight}
@@ -11421,7 +11478,7 @@ function AppInner(): JSX.Element {
   );
 
   // Snapshot helpers used by Presets
-  function buildSnapshot(options: { includePanelFavorites?: boolean; includeDerivedPredictionEvidence?: boolean } = {}): AppPresetSnapshot {
+  function buildSnapshot(options: { includePanelFavorites?: boolean; includeDerivedPredictionEvidence?: boolean; includeReceipt?: boolean } = {}): AppPresetSnapshot {
     const includePanelFavorites = options.includePanelFavorites ?? true;
     const includeDerivedPredictionEvidence = options.includeDerivedPredictionEvidence ?? false;
     const sortedSnapshotNumbers = (numbers: number[]) => numbers.slice().sort((left, right) => left - right);
@@ -11429,6 +11486,39 @@ function AppInner(): JSX.Element {
     const zpaNorm = getSavedNormalizeMode() ?? "all";
     const zpaGroups = getSavedGroups() ?? custom;
     const snapshot: AppPresetSnapshot = {
+      rwr45Enabled,
+      maxLastDrawMatchesEnabled,
+      maxLastDrawMatchesValue,
+      mrbEnabled,
+      mrbIncludeSupp,
+      mrbBucketBoosts: { ...mrbBucketBoosts },
+      batchSize,
+      batchSessionRuns,
+      octagonalTop,
+      batesParams: { ...batesParams },
+      pickSixSource,
+      pickSixManual: [...pickSixManual],
+      generationContext: options.includeReceipt === false ? undefined : {
+        monthlyConstraints: monthlyConstraintPayload,
+        monthlyBuckets: monthlyBucketSetsAlways,
+        appliedBucketMixTarget,
+        monthlyIdealDrawState,
+        stageIdealDrawState,
+        ratioOptions,
+        terminalShapeQuotaOptions,
+        terminalRunRuleOptions,
+        savedZoneWeights,
+        scoringGenerationProfile: activeScoringGenerationProfile,
+        drawBucketPatternInfluenceRows,
+        monthlyRepeatBiasWeights: monthlyRepeatBiasResult?.weights ?? null,
+        monthEndCarryOverWeights: monthEndCarryOverWeightsForGeneration,
+        generationSessionActive,
+        priorSessionMainKeys: generationSessionActive ? generationSessionRows.map(row => row.main.slice().sort((a, b) => a - b).join("-")) : [],
+        storedSessionRowCount: generationSessionRows.length,
+        previousNeighbourAtlasScope, previousNeighbourAtlasLookback, previousNeighbourAtlasHistorySource,
+        temperatureAlpha: 0.25, temperatureHybridWeight: 0.6,
+        allForcedNumbers: generationForcedNumbers, allExcludedNumbers: allExclusions,
+      },
       effectiveSettingsLedger,
       lastWorkerGenerationSeed: getGenerationSeed(),
       drawWindowMode,
@@ -11717,10 +11807,31 @@ function AppInner(): JSX.Element {
       }
     }
 
-    return snapshot;
+    if (options.includeReceipt === false) {
+      delete snapshot.generationContext;
+      return snapshot;
+    }
+    return attachAutomaticSetupContext(snapshot, {
+      history: [setupHistoryScope("Active WFMQYH", realFilteredHistory), setupHistoryScope("All real history", realHistory), setupHistoryScope(baselineHistoryScopeLabel, baselineHistory)],
+      target: { date: planningDrawContext.targetDrawDate, month: planningDrawContext.targetMonthLabel,
+        ordinal: planningDrawContext.targetDrawOrdinal, monthLength: planningDrawContext.targetMonthExpectedDrawCount },
+    });
   }
 
   function applySnapshot(s: AppPresetSnapshot) {
+    terminalSimpleSetup.clear();
+    setRwr45Enabled(s.rwr45Enabled === true);
+    setMaxLastDrawMatchesEnabled(s.maxLastDrawMatchesEnabled === true);
+    setMaxLastDrawMatchesValue(Math.max(0, Math.min(8, Math.round(s.maxLastDrawMatchesValue ?? 3))));
+    setMrbEnabled(s.mrbEnabled === true);
+    setMrbIncludeSupp(s.mrbIncludeSupp !== false);
+    if (s.mrbBucketBoosts) setMrbBucketBoosts(current => ({ ...current, ...s.mrbBucketBoosts }));
+    if (typeof s.batchSize === "number") setBatchSize(s.batchSize);
+    if (typeof s.batchSessionRuns === "number") setBatchSessionRuns(s.batchSessionRuns);
+    if (typeof s.octagonalTop === "number") setOctagonalTop(s.octagonalTop);
+    if (s.batesParams) setBatesParams(s.batesParams);
+    if (s.pickSixSource) setPickSixSource(s.pickSixSource);
+    if (s.pickSixManual) setPickSixManual(s.pickSixManual);
     setUseSelectedTerminalShape(!!s.selectedTerminalControls?.useShape);
     setMonthlyOriginEnabled(!!s.monthlyOriginControls?.enabled);
     setMonthlyOriginScope(s.monthlyOriginControls?.scope ?? "target");
@@ -11893,6 +12004,9 @@ function AppInner(): JSX.Element {
     setMonthlyBucketTransitionGovernorMode(normalizeMonthlyBucketTransitionGovernorMode(s.monthlyBucketTransitionGovernorMode));
     setDrawBucketPatternInfluenceEnabled(!!s.drawBucketPatternInfluenceEnabled);
     setD1TerminalMomentumSgiEnabled(!!s.d1TerminalMomentumSgiEnabled);
+    setAcceptanceNeedsEnabled(s.acceptanceNeedsEnabled === true);
+    if (s.acceptanceNeedsCounts) setAcceptanceNeedsCounts(previous => ({ ...previous, ...s.acceptanceNeedsCounts }));
+    setMonthlyConstructiveEnabled(s.monthlyConstructiveEnabled === true);
     setAcceptanceNeedsHardExclude(!!(s as any).acceptanceNeedsHardExclude);
     setBucketCoveragePlannerEnabled(!!s.bucketCoveragePlannerEnabled);
     setBucketCoveragePlannerIgnoreUndrawn(s.bucketCoveragePlannerIgnoreUndrawn !== false);

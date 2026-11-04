@@ -5,7 +5,7 @@ import { formatIsoDateAsMdyy } from "../../lib/drawHistoryReview";
 import { InfoHelp } from "../shared/HigControls";
 import "./PatternStatsPanel.css";
 
-interface PatternStatsPanelProps { draws: Draw[]; selectedNumbers?: number[] }
+interface PatternStatsPanelProps { draws: Draw[]; selectedNumbers?: number[]; historyScopeLabel?: string }
 const EMPTY_SELECTION: number[] = [];
 const percent = (value: number) => `${value.toFixed(1)}%`;
 const rangeLabel = (row: Pick<CompositionFrequencyRow, "min" | "max">) => row.min === row.max ? String(row.min) : `${row.min}-${row.max}`;
@@ -73,7 +73,7 @@ function Distribution({ measure, rows, total, numberCount, selectedValue }: {
   </section>;
 }
 
-export function PatternStatsPanel({ draws, selectedNumbers = EMPTY_SELECTION }: PatternStatsPanelProps) {
+export function PatternStatsPanel({ draws, selectedNumbers = EMPTY_SELECTION, historyScopeLabel = "WFMQYH" }: PatternStatsPanelProps) {
   const id = useId();
   const [includeSupp, setIncludeSupp] = useState(false);
   const [compareSelection, setCompareSelection] = useState(false);
@@ -85,10 +85,10 @@ export function PatternStatsPanel({ draws, selectedNumbers = EMPTY_SELECTION }: 
   return <div className="historical-composition">
     <div className="historical-composition__scope">
       <strong>{analysis.drawCount} eligible real {analysis.drawCount === 1 ? "draw" : "draws"}</strong>
-      <span>Active WFMQYH history{analysis.firstDate && analysis.latestDate ? ` · ${formatIsoDateAsMdyy(analysis.firstDate)} to ${formatIsoDateAsMdyy(analysis.latestDate)}` : ""}</span>
+      <span>{historyScopeLabel} evidence{analysis.firstDate && analysis.latestDate ? ` · ${formatIsoDateAsMdyy(analysis.firstDate)} to ${formatIsoDateAsMdyy(analysis.latestDate)}` : ""}</span>
       <span className="historical-composition__status">Observe-only · No generation effect</span>
       <InfoHelp label="About historical composition evidence">
-        Uses the active WFMQYH rows, including the opening month if selected. It does not substitute the baseline-month history slice.
+        Uses the selected {historyScopeLabel} rows, including the opening month if selected. It does not substitute the baseline-month history slice.
         Only valid, scheduled, non-simulated six-main plus two-supplementary rows qualify. Identical copies of one date count once;
         dates with conflicting valid results are excluded entirely. Eligible does not mean independently verified against official results.
         These measures overlap with Window Stats and other composition panels; they are not additional independent evidence votes.

@@ -1,0 +1,8 @@
+.prediction-game-prize { margin: 8px 0; padding: 8px 10px; min-width: 0; border: 1px solid #d4dfe7; border-radius: 6px; background: #fff; display: grid; gap: 5px; font-size: 12px; line-height: 1.5; }
+.prediction-game-prize legend { padding: 0 5px; font-weight: 800; }
+.prediction-game-prize__check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-weight: 700; }
+.prediction-game-prize__check span { overflow-wrap: anywhere; }
+.prediction-game-prize__check--eligible { color: #166534; }
+.prediction-game-prize__check input { flex: 0 0 auto; }
+.prediction-game-prize__disagreement { color: #8a3f12; font-weight: 700; }
+@media (max-width: 700px) { .prediction-game-prize__check { min-height: 44px; } .prediction-game-prize select { min-height: 44px; max-width: 100%; } }

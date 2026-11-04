@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { EffectiveSettings } from "./shared/EffectiveSettings";
+import { AutomaticSetupReceipt } from "./AutomaticSetupReceipt";
+import { annotateJournalGamePrize, eligibleJournalPrizeTarget, type JournalGamePrizeReports, type ReportedPrizeDivision } from "../lib/predictionGamePrizes";
 import { EvidencePortfolioRecord, type EvidencePortfolioSimulationSource } from "./EvidencePortfolioPanel";
 import { WindfallPredictorRecord } from "./WindfallPredictorPanel";
 import { JournalNumberGroup } from "./JournalNumberGroup";
@@ -690,9 +691,12 @@ const renderPredictionCaptureScorecard = (
   history: Draw[],
   cutoffDate: string,
   onSimulateGame?: (numbers: number[]) => void,
+  prizeReports?: JournalGamePrizeReports,
+  onPrizeReportChange?: (key: string, enabled: boolean, division: ReportedPrizeDivision | null) => void,
 ) => {
-  const score = targetDraw ? scorePredictionCaptureBatch(batch, targetDraw) : null;
-  const highlightDraw = bestJournalNumberMatch(batch.games.map(game => game.numbers), targetDraw ? [targetDraw] : [])?.draw;
+  const validTarget = eligibleJournalPrizeTarget(history, targetDraw);
+  const score = validTarget ? scorePredictionCaptureBatch(batch, validTarget) : null;
+  const highlightDraw = bestJournalNumberMatch(batch.games.map(game => game.numbers), validTarget ? [validTarget] : [])?.draw;
   return (
     <section
       data-testid="prediction-capture-entry-scorecard"
@@ -711,7 +715,7 @@ const renderPredictionCaptureScorecard = (
         </span>
       </div>
 
-      <PredictionGameReview batch={batch} history={history} cutoffDate={cutoffDate} targetDraw={targetDraw} onSimulate={onSimulateGame} />
+      <PredictionGameReview batch={batch} history={history} cutoffDate={cutoffDate} targetDraw={validTarget} onSimulate={onSimulateGame} prizeReports={prizeReports} onPrizeReportChange={onPrizeReportChange} />
       {score ? (
         <>
           <div style={{ marginTop: 9, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))", gap: 7 }}>
@@ -2078,7 +2082,8 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
 
   useEffect(() => {
     if (hasControlledInitialEntries || typeof window === "undefined") return;
-    savePredictionJournalEntries(entries);
+    try { savePredictionJournalEntries(entries); }
+    catch { setJournalStorageMessage({ kind: "error", text: "Journal storage is unavailable or full. Keep this page open and use Backup JSON; the current changes are not safely stored." }); }
   }, [entries, hasControlledInitialEntries]);
 
   const formInputs = useMemo<PredictionJournalInputs>(() => {
@@ -2401,17 +2406,20 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
       latestDraw: latestDraw ?? history[history.length - 1],
       targetKind,
       inputs: formInputs,
-      setupSnapshot: getSetupSnapshot?.() ?? editingEntry?.setupSnapshot,
+      setupSnapshot: editingEntry ? editingEntry.setupSnapshot : getSetupSnapshot?.() ?? newPredictionDraft?.setupSnapshot,
       reviewStatus,
       inputMode: inputMode === "shortlist" ? "shortlist" : null,
       captureBatch: inputMode === "shortlist" ? null : draftCaptureBatch ? { ...draftCaptureBatch, selectionReasons } : editingEntry?.captureBatch,
       now: now(),
     });
 
-    setEntries((prev) => {
-      const withoutExisting = prev.filter((entry) => entry.id !== nextEntry.id);
-      return [nextEntry, ...withoutExisting];
-    });
+    const nextEntries = [nextEntry, ...entries.filter(entry => entry.id !== nextEntry.id)];
+    try { if (!hasControlledInitialEntries) savePredictionJournalEntries(nextEntries); }
+    catch {
+      setMessage("Prediction was not saved: local journal storage is unavailable or full. Your draft is still open. Back up existing entries before retrying.");
+      return;
+    }
+    setEntries(nextEntries);
     const savedAsUnreviewed = reviewStatus === "notReviewed";
     resetForm();
     setJournalViewMode("entries");
@@ -2428,9 +2436,13 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
     const entry = buildPredictionJournalEntry({
       previousEntry: editingEntry ?? undefined, latestDraw, targetKind: "nextDraw", inputMode: "playedGames",
       inputs: value.inputs, reviewStatus: value.reviewStatus, captureBatch: value.batch,
-      setupSnapshot: editingEntry?.setupSnapshot ?? getSetupSnapshot?.(), now: now(),
+      gamePrizeReports: value.gamePrizeReports,
+      setupSnapshot: editingEntry ? editingEntry.setupSnapshot : getSetupSnapshot?.() ?? newPredictionDraft?.setupSnapshot, now: now(),
     });
-    setEntries(current => [entry, ...current.filter(item => item.id !== entry.id)]);
+    const nextEntries = [entry, ...entries.filter(item => item.id !== entry.id)];
+    try { if (!hasControlledInitialEntries) savePredictionJournalEntries(nextEntries); }
+    catch { return "Prediction was not saved: local journal storage is unavailable or full. Your games and reasons remain in this draft. Back up existing entries before retrying."; }
+    setEntries(nextEntries);
     resetForm();
     setJournalViewMode("entries");
     setExpandedEntryId(null);
@@ -2448,6 +2460,18 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
     if (editingId === entry.id) resetForm();
     if (expandedEntryId === entry.id) setExpandedEntryId(null);
     setMessage("Pending prediction removed.");
+  };
+
+  const handleGamePrizeReport = (entryId: string, key: string, enabled: boolean, division: ReportedPrizeDivision | null) => {
+    const entry = entries.find(item => item.id === entryId);
+    if (!entry) return;
+    const updated = annotateJournalGamePrize(entry, key, enabled, division, now());
+    if (updated === entry) return;
+    const next = entries.map(item => item.id === entry.id ? updated : item);
+    try { if (!hasControlledInitialEntries) savePredictionJournalEntries(next); }
+    catch { setJournalStorageMessage({ kind: "error", text: "Prize report was not saved: browser storage is unavailable or full. The previous report is unchanged." }); return; }
+    setEntries(next);
+    setMessage("User prize report saved separately. The original prediction, review timestamps and calculated result are unchanged.");
   };
 
   const handleArchiveToggle = (entry: PredictionJournalEntry, archive: boolean) => {
@@ -2635,6 +2659,11 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
           </div>
         ) : null}
       </JournalLegendBox>
+      {journalViewMode === "draft" ? <div role="status" style={{ margin: "12px 0", padding: "10px 12px", borderLeft: "3px solid #1671b8", background: "#f1f7fb", fontSize: 13 }}>
+        <strong>{editingEntry ? "Original setup receipt is preserved." : "Setup is captured automatically when you save."}</strong>{" "}
+        {editingEntry ? "Editing notes, reasons or review status does not replace the recorded settings. Missing older settings stay unknown."
+          : "Add your games or numbers, personal reasons and review status. Shared controls, Off values, number sources and applied evidence are recorded without retyping them. Exact captured-game matches also keep their generation receipts; external games keep an unknown origin."}
+      </div> : null}
       {journalViewMode === "draft" && inputMode === "playedGames" ? (
         <PredictionJournalGamesDraft
           key={`${editingId ?? "new"}-${newPredictionDraft?.id ?? 0}`}
@@ -2646,6 +2675,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
           initialBatch={editingEntry?.captureBatch}
           initialInputs={gamesDraftSeed?.inputs ?? editingEntry?.inputs}
           initialReviewStatus={gamesDraftSeed ? "notReviewed" : normalizeReviewStatus(editingEntry?.reviewStatus)}
+          initialGamePrizeReports={editingEntry?.gamePrizeReports}
           now={now}
           onSave={handleSavePlayedGames}
           onSimulateGame={onSimulateGame}
@@ -2672,7 +2702,8 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
 
       {draftCaptureBatch ? renderPredictionCaptureDraftSummary(draftCaptureBatch) : null}
 
-      <JournalLegendBox title="New user guide" tone="soft" style={{ marginTop: 12 }}>
+      <details style={{ marginTop: 12 }}><summary style={{ minHeight: 32, cursor: "pointer" }}>New user guide</summary>
+      <JournalLegendBox title="Recording a prediction" tone="soft" style={{ marginTop: 8 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, fontSize: 12, lineHeight: 1.45 }}>
           <div>
             <strong>Fill only what you are testing.</strong> For example, enter <code>2:6</code> in Odd/even ratio, <code>7, 14, 22, 31</code> in Numbers, or <code>1, 4, 9</code> in Terminal digits.
@@ -2688,6 +2719,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
           </div>
         </div>
       </JournalLegendBox>
+      </details>
 
       <div
         className="windfall-prediction-journal-top-grid"
@@ -2742,9 +2774,6 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
               : `Next draw: ${nextDrawContext.weekday} ${nextDrawContext.nextDrawDate}`}
           </div>
         </HigField>
-        {inputMode !== "shortlist" ? <HigField label="Odd/even ratio" help="Optional. Use mains + supps format, for example 2:6.">
-          <input value={oddEvenRatio} onChange={(event) => setOddEvenRatio(event.target.value)} placeholder="2:6" />
-        </HigField> : null}
         <HigField label="Confidence" help="Optional 0-100 self-rating, stored for future calibration.">
           <input value={confidence} onChange={(event) => setConfidence(event.target.value)} inputMode="numeric" placeholder="65" />
         </HigField>
@@ -2792,19 +2821,6 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
               </div>
             </div> : null}
           </JournalLegendBox>
-          {inputMode !== "shortlist" ? <JournalLegendBox
-            title="Terminal digits"
-            className="windfall-prediction-journal-text-box"
-            help="Optional. 12 is accepted as terminal digit 2."
-          >
-            <textarea
-              aria-label="Terminal digits"
-              value={terminalDigitsText}
-              onChange={(event) => setTerminalDigitsText(event.target.value)}
-              rows={3}
-              placeholder="1, 4, 9"
-            />
-          </JournalLegendBox> : null}
         </div>
         <JournalLegendBox
           title="Selection reason"
@@ -2830,7 +2846,15 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
 
       {!multiLineGamesDetected || inputMode === "shortlist" || confirmedShortlistText === numbersText ? renderHistoricalPrizeCollision(draftHistoricalPrizeCollision, "draft", inputMode === "shortlist") : null}
 
-      {inputMode !== "shortlist" ? <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
+      {inputMode !== "shortlist" ? <details style={{ marginTop: 12 }}>
+        <summary style={{ minHeight: 44, cursor: "pointer", fontWeight: 700 }}>Optional draw hypotheses and derived diagnostics</summary>
+        <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
+        <JournalLegendBox title="Terminal composition">
+          <HigField label="Odd/even ratio" help="Optional. All eight drawn balls, for example 2:6. This prediction field does not change generation rules.">
+            <input value={oddEvenRatio} onChange={event => setOddEvenRatio(event.target.value)} placeholder="2:6" />
+          </HigField>
+          <HigField label="Terminal digits"><textarea aria-label="Terminal digits" value={terminalDigitsText} onChange={event => setTerminalDigitsText(event.target.value)} rows={3} placeholder="1, 4, 9" /></HigField>
+        </JournalLegendBox>
         <JournalLegendBox title="Target draw bucket-origin mix">
           <div style={{ fontSize: 12, color: "#657385", marginBottom: 8 }}>
             Counts of drawn balls expected to originate from each current-month bucket, not the full bucket state at entry time.
@@ -2884,7 +2908,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
             </HigField>
           </div>
         </JournalLegendBox>
-      </div> : null}
+      </div></details> : null}
 
       <div style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <HigButton variant="primary" onClick={() => handleSave()} disabled={!latestDraw && !editingEntry}>
@@ -3030,7 +3054,8 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                 const isExpanded = expandedEntryId === entry.id;
                 const detailId = `prediction-journal-entry-${domSafeId(entry.id)}`;
                 const inputSummary = summarizePredictionInputs(entry);
-                const captureScore = entry.captureBatch && entry.targetDraws[0] ? scorePredictionCaptureBatch(entry.captureBatch, entry.targetDraws[0]) : null;
+                const captureTarget = entry.captureBatch ? eligibleJournalPrizeTarget(history, entry.targetDraws[0]) : undefined;
+                const captureScore = entry.captureBatch && captureTarget ? scorePredictionCaptureBatch(entry.captureBatch, captureTarget) : null;
                 const scoreSummary = entry.inputMode === "playedGames"
                   ? captureScore ? `${captureScore.distinctGameCount} games checked · ${captureScore.gameScores.filter(game => game.division !== "—").length} prize-eligible games` : "Awaiting real target draw"
                   : summarizeScoreResults(entry);
@@ -3177,10 +3202,11 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                           </div>
                         ) : null}
                         {entry.provenance && !entry.windfallPredictor && entry.inputMode !== "playedGames" && entry.inputMode !== "shortlist" ? renderStructuredProvenance(entry.provenance) : null}
-                        {entry.captureBatch ? renderPredictionCaptureScorecard(entry.captureBatch, entry.targetDraws[0], normalizedReviewStatus, history, entry.anchorLatestDrawDate, onSimulateGame) : null}
+                        {entry.captureBatch ? renderPredictionCaptureScorecard(entry.captureBatch, entry.targetDraws[0], normalizedReviewStatus, history, entry.anchorLatestDrawDate, onSimulateGame, entry.gamePrizeReports,
+                          (key, enabled, division) => handleGamePrizeReport(entry.id, key, enabled, division)) : null}
                         {entry.evidencePortfolio ? <EvidencePortfolioRecord snapshot={entry.evidencePortfolio} history={history} onSimulate={onSimulateEvidencePortfolioCandidate} highlightTargetDraw={numberMatch?.draw} /> : null}
                         {entry.windfallPredictor ? <WindfallPredictorRecord snapshot={entry.windfallPredictor} history={history} onSimulate={onSimulatePredictorGame} highlightTargetDraw={numberMatch?.draw} savedTiming={entry} /> : null}
-                        {entry.setupSnapshot?.effectiveSettingsLedger && <EffectiveSettings ledger={entry.setupSnapshot.effectiveSettingsLedger} status="Captured setup for this entry; not the current setup." />}
+                        {!entry.windfallPredictor ? <AutomaticSetupReceipt snapshot={entry.setupSnapshot} savedAt={entry.createdAt} timing={entry.setupTiming} runs={entry.captureBatch?.runSnapshots} /> : null}
                         {terminalDigitHistory ? renderTerminalDigitHistory(terminalDigitHistory) : null}
                         {historicalPrizeCollision ? renderHistoricalPrizeCollision(historicalPrizeCollision, "entry", entry.inputMode === "shortlist") : null}
                         {entry.reason ? <div style={{ marginTop: 8, color: "#8a4b00", fontSize: 12 }}>{entry.reason}</div> : null}

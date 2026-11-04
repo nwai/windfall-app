@@ -96,6 +96,49 @@ describe("journal paste games workflow", () => {
     expect(container.textContent).toContain("Not reviewed");
   });
 
+  it("keeps manual prize reports by game identity and checks Div6 automatically when its real target arrives", async () => {
+    const winning = "1,7,8,20,21,22", losing = "30,31,32,33,34,35";
+    const textarea = container.querySelector<HTMLTextAreaElement>("textarea")!;
+    await input(textarea, `${winning}\n${losing}`);
+    const first = container.querySelector("details[aria-label='Game 1 reasons']")!;
+    await click(first.querySelector("summary")!);
+    await click(first.querySelector("input[aria-label='Prize reported for game 1']")!);
+    const division = first.querySelector("select")!;
+    await act(async () => { division.value = "Div5"; division.dispatchEvent(new Event("change", { bubbles: true })); });
+    await input(textarea, `${losing}\n${winning}`);
+    await click(button("Save prediction"));
+    const original = saved()[0];
+    expect(original.gamePrizeReports?.["1-7-8-20-21-22"].division).toBe("Div5");
+    expect(original.gamePrizeReports?.["30-31-32-33-34-35"]).toBeUndefined();
+    const target: Draw = { date: "2026-06-26", main: [1,2,3,4,5,6], supp: [7,8] };
+    await act(async () => root.render(React.createElement(PredictionJournalPanel, { history: [source, target], now, newPredictionDraft: { id: 1, inputMode: "playedGames" } })));
+    await click(container.querySelector("button[aria-controls^='prediction-journal-entry-']")!);
+    expect(button("Edit prediction")).toBeUndefined();
+    await click(container.querySelector("button[aria-label^='Inspect game 2:']")!);
+    const automatic = container.querySelector<HTMLInputElement>("input[aria-label='Game 2 automatic prize qualification']")!;
+    expect(automatic.checked).toBe(true); expect(automatic.disabled).toBe(true);
+    expect(container.textContent).toContain("Qualifies for Div6");
+    expect(container.textContent).toContain("does not match this target's calculated result");
+    const reportDivision = container.querySelector<HTMLSelectElement>(".prediction-game-prize select")!;
+    await act(async () => { reportDivision.value = "Div6"; reportDivision.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(saved()[0].gamePrizeReports?.["1-7-8-20-21-22"].division).toBe("Div6");
+    expect(saved()[0].updatedAt).toBe(original.updatedAt);
+    expect(saved()[0].createdAt).toBe(original.createdAt);
+    expect(saved()[0].inputs).toEqual(original.inputs);
+    expect(saved()[0].captureBatch).toEqual(original.captureBatch);
+    expect(saved()[0]).not.toHaveProperty("scores");
+    expect(saved()[0]).not.toHaveProperty("targetDraws");
+    const corrected: Draw = { ...target, supp: [7,9] };
+    await act(async () => root.render(React.createElement(PredictionJournalPanel, { history: [source, corrected], now, newPredictionDraft: { id: 1, inputMode: "playedGames" } })));
+    expect(container.querySelector<HTMLInputElement>("input[aria-label='Game 2 automatic prize qualification']")!.checked).toBe(false);
+    expect(container.textContent).toContain("No qualifying prize");
+    expect(saved()[0].gamePrizeReports?.["1-7-8-20-21-22"].division).toBe("Div6");
+    const later: Draw = { date: "2026-06-29", main: [1,7,8,20,21,22], supp: [30,31] };
+    await act(async () => root.render(React.createElement(PredictionJournalPanel, { history: [source, corrected, later], now, newPredictionDraft: { id: 1, inputMode: "playedGames" } })));
+    expect(container.querySelector<HTMLInputElement>("input[aria-label='Game 2 automatic prize qualification']")!.checked).toBe(false);
+    expect(container.textContent).not.toContain("Qualifies for Div1");
+  });
+
   it("distinguishes an empty custom list from inheritance and lets the user restore inheritance", async () => {
     await input(container.querySelector<HTMLTextAreaElement>("textarea")!, games[0]);
     const shared = container.querySelector("[aria-label='Shared selection reasons']")!;

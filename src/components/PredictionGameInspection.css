@@ -9,3 +9,5 @@
 .prediction-game-inspection__heading, .prediction-game-review__choices { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .prediction-game-review__choices button { max-width: 100%; white-space: normal; text-align: left; }
 .prediction-game-review__choices button[aria-pressed="true"] { outline: 2px solid #1675d1; outline-offset: 1px; }
+.prediction-game-review__prize { color: #166534; font-weight: 800; }
+.prediction-game-review__reported { color: #85451d; font-weight: 700; }

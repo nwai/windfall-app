@@ -100,6 +100,10 @@ export interface AppPreset {
 }
 
 export interface AppPresetSnapshot {
+  automaticSetupContext?: import("./automaticSetupReceipt").AutomaticSetupContext;
+  generationExecution?: import("./automaticSetupReceipt").GenerationExecutionReceipt;
+  rwr45Enabled?: boolean;
+  generationContext?: Record<string, unknown>;
   effectiveSettingsLedger?: import("./settingsTransparency").EffectiveSettingsLedger;
   lastWorkerGenerationSeed?: number | null;
   // Window / range

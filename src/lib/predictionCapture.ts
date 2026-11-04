@@ -6,6 +6,8 @@ import {
   type WeekdayWindfallPrizeDivision,
 } from "./prizeDivisions";
 import type { CandidateSet, Draw } from "../types";
+import { strictValidateDraws } from "./strictDrawValidation";
+import { isScheduledDrawDate, parseDrawDateParts } from "./planningDrawContext";
 import { normalizePredictionSelectionReasons, type PredictionJournalSelectionReason } from "./predictionSelectionReasons";
 
 export const PREDICTION_CAPTURE_FORMAT = "windfall-prediction-capture";
@@ -486,6 +488,8 @@ export const scorePredictionCaptureBatch = (
   batch: PredictionCaptureBatch,
   targetDraw: Draw,
 ): PredictionCaptureBatchScore | null => {
+  const parts = parseDrawDateParts(targetDraw.date);
+  if (targetDraw.isSimulated || !parts || !isScheduledDrawDate(parts) || !strictValidateDraws([targetDraw]).length) return null;
   const drawnMainValues = normalizePredictionCaptureGame(targetDraw.main);
   const drawnSuppValues = targetDraw.supp.filter(validLotteryNumber);
   if (!drawnMainValues || uniqueNumbers(drawnSuppValues).length !== 2) return null;

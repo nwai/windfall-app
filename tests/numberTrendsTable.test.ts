@@ -88,7 +88,39 @@ describe("NumberTrendsTable", () => {
     const numberOneRow = document.querySelector("[aria-label='Toggle forced inclusion for number 1']");
 
     expect(numberOneRow?.textContent).toContain("13D13");
-    expect(numberOneRow?.querySelector(".windfall-number-trend-row__delta")?.getAttribute("aria-label")).toContain("13D 100.0 percent");
+    expect(numberOneRow?.querySelector(".windfall-number-trend-row__delta")?.getAttribute("aria-label")).toContain("WFMQYH 100.0 percent");
+  });
+
+  it("ranks each five-number range by signed trend change, highest first, without mutating the source", () => {
+    const trends = buildTrends(), original = JSON.stringify(trends);
+    const html = renderToStaticMarkup(React.createElement(NumberTrendsTable, { trends }));
+    const document = new DOMParser().parseFromString(html, "text/html");
+    const blocks = document.querySelectorAll('[data-testid="number-trend-block"]');
+    const numbers = (block: Element) => Array.from(block.querySelectorAll('.windfall-number-trend-row__number')).map(node => Number(node.textContent));
+    expect(numbers(blocks[0])).toEqual([2, 5, 1, 4, 3]);
+    expect(numbers(blocks[1])).toEqual([8, 7, 10, 6, 9]);
+    for (const block of blocks) {
+      expect(Array.from(block.querySelectorAll('[data-range-rank]')).map(row => row.getAttribute('data-range-rank'))).toEqual(["1", "2", "3", "4", "5"]);
+    }
+    expect(document.querySelector('select')?.value).toBe("delta");
+    expect(JSON.stringify(trends)).toBe(original);
+  });
+
+  it("shares ranks for equal values and keeps number order only as the display tie-break", () => {
+    const trends = buildTrends().map((trend, index) => index < 5 ? {
+      ...trend, d3: [2, 2, 1, 0, 0][index], month: [2, 2, 1, 0, 0][index],
+    } : trend);
+    const document = new DOMParser().parseFromString(renderToStaticMarkup(React.createElement(NumberTrendsTable, { trends })), "text/html");
+    const firstRange = document.querySelector('[data-testid="number-trend-block"]')!;
+    expect(Array.from(firstRange.querySelectorAll('[data-range-rank]')).map(row => row.getAttribute('data-range-rank'))).toEqual(["1", "1", "3", "4", "4"]);
+    expect(Array.from(firstRange.querySelectorAll('.windfall-number-trend-row__number')).map(node => Number(node.textContent))).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("does not assign an invented rank to absent legacy trend data", () => {
+    const document = new DOMParser().parseFromString(renderToStaticMarkup(React.createElement(NumberTrendsTable, { trends: buildTrends().slice(0, 1) })), "text/html");
+    expect(document.querySelectorAll('[data-range-rank="unavailable"]')).toHaveLength(44);
+    expect(document.querySelector('[data-range-rank="1"] .windfall-number-trend-row__number')?.textContent).toBe("1");
+    expect(document.querySelector('.windfall-number-trend-row__rank[aria-label="Range rank unavailable for number 2"]')?.textContent).toBe("Rank n/a");
   });
 
   it("shows externally forced drought-break numbers as locked selected rows", () => {
@@ -162,8 +194,10 @@ describe("NumberTrendsTable", () => {
     expect(statuses(3)).toEqual(["no", "yes"]);
     expect(statuses(4)).toEqual(["no", "no"]);
     const row = document.querySelector("[aria-label='Toggle forced inclusion for number 2']")!;
-    expect(document.getElementById(row.getAttribute("aria-describedby")!)?.getAttribute("aria-label"))
+    expect(document.getElementById(row.getAttribute("aria-describedby")!.split(" ")[0])?.getAttribute("aria-label"))
       .toBe("Current Strict drought shortlist: Yes; current Empirical hazard shortlist: Yes");
+    expect(document.getElementById(row.getAttribute("aria-describedby")!.split(" ")[1])?.getAttribute("aria-label"))
+      .toContain("in range 1-5 by Trend change");
     expect(row.getAttribute("aria-pressed")).toBe("false");
   });
 
@@ -226,6 +260,16 @@ describe("Number Trends local history source", () => {
     const radios = container.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]');
     await act(async () => radios[source === "window" ? 0 : 1].click());
   };
+  const changeRanking = async (metric: string) => act(async () => {
+    const select = container.querySelector<HTMLSelectElement>('.windfall-number-trends__ranking-controls select')!;
+    select.value = metric;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const changeComparison = async (comparison: "source" | "13") => act(async () => {
+    const select = container.querySelectorAll<HTMLSelectElement>('.windfall-number-trends__ranking-controls select')[1];
+    select.value = comparison;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
   const row = (number: number) => Array.from(container.querySelectorAll<HTMLElement>('[data-testid="number-trend-row"]'))
     .find(element => element.querySelector(".windfall-number-trend-row__number")?.textContent === String(number))!;
   const metric = (number: number, label: string) => Array.from(row(number).querySelectorAll(".windfall-number-trend-metric"))
@@ -260,7 +304,7 @@ describe("Number Trends local history source", () => {
     expect(metric(9, "3D")).toBe("3");
     expect(row(1).getAttribute("data-direction")).toBe("down");
     expect(container.querySelector("svg path")?.getAttribute("d")).not.toBe(windowPath);
-    expect(container.querySelector("svg polygon title")?.textContent).toContain("Δ -76.9 pp");
+    expect(container.querySelector("svg polygon title")?.textContent).toContain("Δ -85.0 pp");
     await changeSource("window");
     expect(metric(1, "All")).toBe("0");
     expect(container.querySelector("svg path")?.getAttribute("d")).toBe(windowPath);
@@ -274,6 +318,8 @@ describe("Number Trends local history source", () => {
     await render(props);
     for (const source of ["all", "window"] as const) {
       await changeSource(source);
+      await changeRanking(source === "all" ? "all" : "d3");
+      await changeComparison(source === "all" ? "13" : "source");
       expect(row(1).getAttribute("aria-pressed")).toBe("true");
       expect(row(45).getAttribute("aria-pressed")).toBe("true");
       expect((row(45) as HTMLButtonElement).disabled).toBe(true);
@@ -287,13 +333,128 @@ describe("Number Trends local history source", () => {
     expect(onToggle).not.toHaveBeenCalled();
   });
 
+  it("recalculates within-range count ranks for both local history sources and newly recorded draws", async () => {
+    await render();
+    await changeRanking("all");
+    const range = () => container.querySelector('[aria-label="Number trends 6-10"]')!;
+    const numbers = () => Array.from(range().querySelectorAll('.windfall-number-trend-row__number')).map(node => Number(node.textContent));
+    const ranks = () => Array.from(range().querySelectorAll('[data-range-rank]')).map(node => node.getAttribute('data-range-rank'));
+    expect(numbers()).toEqual([9, 10, 6, 7, 8]);
+    expect(ranks()).toEqual(["1", "1", "3", "3", "3"]);
+    await changeSource("all");
+    expect(numbers()).toEqual([6, 7, 8, 9, 10]);
+    expect(ranks()).toEqual(["1", "1", "1", "4", "4"]);
+    const added: Draw = { date: "5/16/25", main: [6, 9, 10, 11, 12, 13], supp: [14, 15] };
+    await render({ history, allHistory: [...allHistory, added] });
+    expect(numbers()).toEqual([6, 7, 8, 9, 10]);
+    expect(ranks()).toEqual(["1", "2", "2", "4", "4"]);
+    expect(container.querySelector<HTMLSelectElement>('.windfall-number-trends__ranking-controls select')?.value).toBe("all");
+    await changeRanking("d3");
+    expect(numbers()).toEqual([9, 10, 6, 7, 8]);
+    expect(ranks()).toEqual(["1", "1", "3", "4", "4"]);
+  });
+
+  const sharedNewestHistory: Draw[] = Array.from({ length: 30 }, (_, index) => {
+    const date = new Date(2025, 0, 1 + index * 7);
+    const special = index < 17 || index === 29 ? [1] : [17, 18, 19, 20, 27, 28].includes(index) ? [2] : [];
+    return { date: `${date.getMonth() + 1}/${date.getDate()}/25`,
+      main: [...special, ...[6, 7, 8, 9, 10, 11].slice(0, 6 - special.length)], supp: [44, 45] };
+  });
+
+  it("recalculates default trends and ranks against the whole source even when the newest thirteen draws are identical", async () => {
+    const props = { history: sharedNewestHistory.slice(-13), allHistory: sharedNewestHistory, selected: [1] };
+    const original = JSON.stringify(props);
+    await render(props);
+    const delta = (number: number) => row(number).querySelector('.windfall-number-trend-row__delta')!;
+    const order = () => Array.from(container.querySelector('[aria-label="Number trends 1-5"]')!.querySelectorAll('.windfall-number-trend-row__number')).map(node => Number(node.textContent));
+    expect(delta(1).textContent).toContain("+25.6");
+    expect(row(1).getAttribute("data-range-rank")).toBe("1");
+    expect(row(2).getAttribute("data-range-rank")).toBe("2");
+    expect(order()).toEqual([1, 2, 3, 4, 5]);
+    expect(container.querySelector("svg polygon title")?.textContent).toContain("vs WFMQYH 7.7%");
+    await changeSource("all");
+    expect(metric(1, "3D")).toBe("1"); expect(metric(1, "13D")).toBe("1");
+    expect(metric(1, "All")).toBe("18");
+    expect(delta(1).textContent).toContain("-26.7");
+    expect(delta(1).getAttribute("aria-label")).toContain("versus All history 60.0 percent");
+    expect(delta(1).getAttribute("aria-label")).toContain("available draws 3 and 30");
+    expect(row(1).getAttribute("data-direction")).toBe("down");
+    expect(row(1).getAttribute("data-range-rank")).toBe("5");
+    expect(row(2).getAttribute("data-range-rank")).toBe("1");
+    expect(order()).toEqual([2, 3, 4, 5, 1]);
+    expect(container.querySelector("svg polygon title")?.textContent).toContain("vs All history 60.0% • Δ -26.7 pp");
+    expect(container.textContent).toContain("All count / 30");
+    await changeSource("window");
+    expect(order()).toEqual([1, 2, 3, 4, 5]);
+    expect(delta(1).textContent).toContain("+25.6");
+    expect(JSON.stringify(props)).toBe(original);
+  });
+
+  it("retains the original fixed 3-versus-13 view explicitly without inventing rank movement", async () => {
+    await render({ history: sharedNewestHistory.slice(-13), allHistory: sharedNewestHistory, selected: [1] });
+    const state = () => Array.from(container.querySelectorAll('[data-testid="number-trend-row"]')).map(element => ({
+      number: element.querySelector('.windfall-number-trend-row__number')?.textContent,
+      rank: element.getAttribute("data-range-rank"),
+      trend: element.querySelector('.windfall-number-trend-row__delta')?.textContent,
+    }));
+    await changeComparison("13");
+    const original = state();
+    expect(container.textContent).toContain("Δ 3→13D");
+    await changeSource("all");
+    expect(state()).toEqual(original);
+    expect(row(1).querySelector('.windfall-number-trend-row__delta')?.getAttribute('aria-label')).toContain("versus 13D 7.7 percent");
+    expect(container.querySelector("svg polygon title")?.textContent).toContain("vs 13D 7.7% • Δ 25.6 pp");
+    expect(container.querySelectorAll<HTMLSelectElement>('.windfall-number-trends__ranking-controls select')[1].value).toBe("13");
+    await changeComparison("source");
+    expect(row(1).getAttribute("data-range-rank")).toBe("5");
+  });
+
+  it("preserves count-based ranking while comparison and new history refresh trend rates", async () => {
+    const props = { history: sharedNewestHistory.slice(-13), allHistory: sharedNewestHistory };
+    await render(props);
+    await changeSource("all"); await changeRanking("d3");
+    expect(row(1).getAttribute("data-range-rank")).toBe("2");
+    const delta = () => row(1).querySelector('.windfall-number-trend-row__delta')?.textContent;
+    expect(delta()).toContain("-26.7");
+    await changeComparison("13");
+    expect(row(1).getAttribute("data-range-rank")).toBe("2");
+    expect(delta()).toContain("+25.6");
+    await changeComparison("source");
+    const added = { date: "7/30/25", main: [1, 2, 6, 7, 8, 9], supp: [44, 45] };
+    await render({ history: props.history, allHistory: [...sharedNewestHistory, added] });
+    expect(container.querySelector(".windfall-number-trends__scope")?.textContent).toContain("All history · 31 real draws");
+    expect(delta()).toContain("+5.4");
+    expect(container.querySelector<HTMLSelectElement>('.windfall-number-trends__ranking-controls select')?.value).toBe("d3");
+    expect(row(1).querySelector('.windfall-number-trend-row__delta')?.getAttribute('aria-label')).toContain("available draws 3 and 31");
+  });
+
+  it("offers every displayed count window as a local ranking basis and explains ties accessibly", async () => {
+    await render();
+    const select = container.querySelector<HTMLSelectElement>('.windfall-number-trends__ranking-controls select')!;
+    expect(Array.from(select.options).map(option => option.value)).toEqual(["delta", "d3", "fortnight", "d9", "month", "d15", "quarter", "year", "all"]);
+    const labels: Record<string, string> = { d3: "3D", fortnight: "6D", d9: "9D", month: "13D", d15: "15D", quarter: "36D", year: "156D", all: "All" };
+    for (const [key, label] of Object.entries(labels)) {
+      await changeRanking(key);
+      for (const block of container.querySelectorAll('[data-testid="number-trend-block"]')) {
+        const numbers = Array.from(block.querySelectorAll('.windfall-number-trend-row__number')).map(node => Number(node.textContent));
+        const counts = numbers.map(number => Number(metric(number, label)));
+        expect(counts).toEqual([...counts].sort((a, b) => b - a));
+      }
+    }
+    const help = container.querySelector<HTMLButtonElement>('[aria-label="About Number Trends range rankings"]')!;
+    await act(async () => help.click());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Equal values share a rank");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("never changes forced selections, exclusions or generation");
+    await act(async () => help.click());
+  });
+
   it("uses actual available denominators for one-, two- and six-draw windows", async () => {
     for (const count of [1, 2, 6]) {
       const short = allHistory.slice(0, count);
       await render({ history: short, allHistory, selected: [1] });
       const delta = row(1).querySelector(".windfall-number-trend-row__delta");
       expect(delta?.getAttribute("aria-label")).toContain(`available draws ${Math.min(count, 3)} and ${count}`);
-      expect(delta?.getAttribute("aria-label")).toContain("3D 100.0 percent versus 13D 100.0 percent");
+      expect(delta?.getAttribute("aria-label")).toContain("3D 100.0 percent versus WFMQYH 100.0 percent");
       expect(row(1).getAttribute("data-direction")).toBe("flat");
       expect(container.querySelector("svg circle title")?.textContent).toContain("Δ 0.0 pp (flat)");
     }
@@ -347,6 +508,8 @@ describe("Number Trends local history source", () => {
     expect(help.getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("including the opening partial month");
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Short counts may stay the same");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("entire chosen source");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Latest 13 draws retains the original comparison");
     await act(async () => help.click());
     const app = readProjectFile("src/App.tsx");
     const panel = app.slice(app.indexOf("<NumberTrendsTable"), app.indexOf("/>", app.indexOf("<NumberTrendsTable")));

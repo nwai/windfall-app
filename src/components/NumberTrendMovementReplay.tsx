@@ -18,15 +18,19 @@ const outcome = (point: NumberTrendMovementPoint) => point.nextStatus === "pendi
 
 export function NumberTrendMovementReplay({ history = EMPTY_HISTORY, sourceLabel }: { history?: Draw[]; sourceLabel: string }) {
   const [expanded, setExpanded] = useState(false);
+  const [number, setNumber] = useState(22);
   return <InlineCollapsibleCard id="number-trends-movement-replay" title="Movement Replay"
     subtitle="Draw-by-draw frequency movement · observe-only" expanded={expanded} onExpandedChange={setExpanded}
     collapsedLabel="Open replay" collapsedSummary={`${NUMBER_TREND_MOVEMENT_VERSION} · ${sourceLabel} · No selection or generation effect.`}>
-    {expanded ? <MovementReplayContent history={history} sourceLabel={sourceLabel} /> : null}
+    {expanded ? <MovementReplayContent history={history} sourceLabel={sourceLabel} number={number} onNumberChange={setNumber} /> : null}
   </InlineCollapsibleCard>;
 }
 
-function MovementReplayContent({ history, sourceLabel }: { history: Draw[]; sourceLabel: string }) {
-  const [number, setNumber] = useState(1);
+function MovementReplayContent({ history, sourceLabel, number, onNumberChange }: {
+  history: Draw[]; sourceLabel: string; number: number; onNumberChange: (number: number) => void;
+}) {
+  const numberLabelId = useId();
+  const numberButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const [displayCount, setDisplayCount] = useState(120);
   const [inspectDate, setInspectDate] = useState<string | null>(null);
   const replay = useMemo(() => analyzeNumberTrendMovement(history, number), [history, number]);
@@ -40,12 +44,28 @@ function MovementReplayContent({ history, sourceLabel }: { history: Draw[]; sour
   const { summary } = replay;
 
   return <div className="windfall-trend-replay" data-evidence-family="frequency-recency" data-evidence-role="consumer" data-evidence-use="observe-only">
+    <fieldset className="windfall-trend-replay__number-field">
+      <legend id={numberLabelId}>Inspect number</legend>
+      <div className="windfall-trend-replay__numbers" role="radiogroup" aria-labelledby={numberLabelId}>
+        {Array.from({ length: 45 }, (_, index) => {
+          const candidate = index + 1;
+          return <HigButton key={candidate} ref={button => { numberButtons.current[candidate] = button; }}
+            className="windfall-trend-replay__number" size="compact" role="radio" aria-checked={number === candidate}
+            tabIndex={number === candidate ? 0 : -1}
+            onMouseEnter={() => onNumberChange(candidate)} onFocus={() => onNumberChange(candidate)}
+            onClick={() => onNumberChange(candidate)}
+            onKeyDown={event => {
+              const next = event.key === "ArrowRight" || event.key === "ArrowDown" ? candidate % 45 + 1
+                : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (candidate + 43) % 45 + 1
+                : event.key === "Home" ? 1 : event.key === "End" ? 45 : null;
+              if (next === null) return;
+              event.preventDefault();
+              numberButtons.current[next]?.focus();
+            }}>{candidate}</HigButton>;
+        })}
+      </div>
+    </fieldset>
     <div className="windfall-trend-replay__controls">
-      <HigField label="Inspect number">
-        <select value={number} onChange={event => setNumber(Number(event.target.value))}>
-          {Array.from({ length: 45 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-        </select>
-      </HigField>
       <HigField label="Timeline draws">
         <select value={displayCount} onChange={event => setDisplayCount(Number(event.target.value))}>
           <option value={60}>Latest 60</option><option value={120}>Latest 120</option><option value={0}>All in source</option>
@@ -57,6 +77,8 @@ function MovementReplayContent({ history, sourceLabel }: { history: Draw[]; sour
         Positive means a higher recent rate, not a hit. Negative means a lower recent rate, not a miss. Flat includes -5.5 to +5.5 percentage points.
         Each plotted value uses only draws up to that date. The first 12 positions are warm-up, not part of full-window summaries or next-draw comparisons.
         The timeline control changes the chart and log only. All summaries and comparisons use the chosen History source.
+        Inspect number starts at 22. Hover, click or tap a number to inspect it; keyboard focus and arrow keys also update the replay.
+        Numbers run from 1 to 45 left to right, wrapping on narrower screens. Leaving the strip keeps the last inspected number.
         Inspecting a number does not select it for generation. Historical highs and lows are observations, not predictive barriers.
       </InfoHelp>
     </div>

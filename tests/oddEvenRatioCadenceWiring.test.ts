@@ -11,6 +11,7 @@ describe("Odd/Even Ratio Cadence app wiring", () => {
     expect(appSource.indexOf('panelId="odd-even-ratio-filters"')).toBeLessThan(
       appSource.indexOf('panelId="odd-even-ratio-cadence"'),
     );
-    expect(appSource).toContain("<OddEvenRatioCadencePanel draws={realFilteredHistory} />");
+    expect(appSource).toContain('<PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Odd/Even Ratio Cadence">');
+    expect(appSource).toContain("<OddEvenRatioCadencePanel draws={draws} historyScopeLabel={sourceLabel} />");
   });
 });
