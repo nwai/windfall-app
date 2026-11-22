@@ -35,7 +35,7 @@ export function PanelHelp({ panelId, title, summary, onReveal }: Props) {
     <HigButton ref={triggerRef} size="compact" variant="quiet" className="windfall-panel-help__trigger"
       aria-label={`About ${title}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }}>
-      <span aria-hidden="true">?</span>
+      <span className="windfall-help-mark" aria-hidden="true">?</span>
     </HigButton>
     {open && typeof document !== "undefined" ? createPortal(
       <dialog ref={dialogRef} id={id} className="windfall-panel-help" aria-labelledby={`${id}-title`}

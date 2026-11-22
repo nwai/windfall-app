@@ -22,6 +22,7 @@ import type { ScoringGenerationProfile } from "../lib/scoringGenerationInfluence
 import type { LatestNeighbourSupportOptions } from "../lib/latestNeighbourSupport";
 import type { D1TerminalMomentumGenerationProfile } from "../lib/d1TerminalMomentumInfluence";
 import type { DroughtEvidenceGovernorProfile } from "../lib/droughtEvidenceGovernor";
+import type { TerminalDigitSelectionBoost } from "../lib/terminalDigitSelectionBoost";
 import type { MonthlyBucketTransitionGovernorProfile } from "../lib/monthlyBucketTransitionGovernor";
 import type { MonthlyBucketKey } from "../lib/monthlyDrawSummary";
 import type { RepeatedTerminalDigitFamilyOptions } from "../lib/repeatedTerminalDigitFamilies";
@@ -143,6 +144,7 @@ export interface GenerateWorkerArgs {
   terminalShapeQuotaOptions?: TerminalShapeQuotaOptions;
   terminalRunRuleOptions?: TerminalRunRuleOptions;
   selectedTerminalRule?: SelectedTerminalRule;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
 }
 
 function deserializeMonthlyBuckets(
@@ -270,6 +272,7 @@ ctx.addEventListener("message", (e: MessageEvent) => {
       args.terminalRunRuleOptions,
       undefined,
       args.selectedTerminalRule,
+      args.terminalDigitBoost,
     );
 
     ctx.postMessage({ type: "result", id, result });

@@ -22,6 +22,7 @@ import {
   type PortfolioCompressionNumber,
 } from "../../lib/portfolioCompression";
 import { buildCoreAndHedgePortfolio } from "../../lib/portfolioConcentration";
+import { isActiveTerminalDigitBoost, terminalDigitBoostTrace, type TerminalDigitSelectionBoost } from "../../lib/terminalDigitSelectionBoost";
 import type {
   PortfolioWindowShapeEvidenceRow,
   PortfolioWindowShapeStatus,
@@ -42,6 +43,8 @@ interface PortfolioCompressionPanelProps {
   userSelectedNumbers?: readonly unknown[];
   monthEndCarryOverBiasEnabled?: boolean;
   monthEndCarryOverWeights?: Record<number, number> | undefined;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
+  onTrace?: (line: string) => void;
   hotColdRows?: readonly PortfolioHotColdEvidenceRow[];
   hotColdScopeLabel?: string;
   onEditHotColdSettings?: () => void;
@@ -475,6 +478,8 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
   userSelectedNumbers = [],
   monthEndCarryOverBiasEnabled = false,
   monthEndCarryOverWeights,
+  terminalDigitBoost,
+  onTrace,
   hotColdRows = [],
   hotColdScopeLabel,
   onEditHotColdSettings,
@@ -514,9 +519,15 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
     () => buildCoreAndHedgePortfolio(result.rows, {
       lineCount: concentrationLineCount,
       coreRetention: concentrationCoreRetention,
+      terminalDigitBoost,
     }),
-    [concentrationCoreRetention, concentrationLineCount, result.rows],
+    [concentrationCoreRetention, concentrationLineCount, result.rows, terminalDigitBoost],
   );
+  useEffect(() => {
+    if (concentrationResult.available && isActiveTerminalDigitBoost(terminalDigitBoost)) {
+      onTrace?.(terminalDigitBoostTrace("Core-and-Hedge Portfolio", terminalDigitBoost, "source-count ranking preference; raw counts unchanged"));
+    }
+  }, [concentrationResult, onTrace, terminalDigitBoost]);
   const adjacentComboEvidence = useMemo(
     () => buildPortfolioAdjacentComboEvidence(
       adjacentComboHistory,
@@ -1441,6 +1452,7 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
 
       <PortfolioConcentrationCard
         result={concentrationResult}
+        terminalDigitBoost={terminalDigitBoost}
         lineCount={concentrationLineCount}
         onLineCountChange={setConcentrationLineCount}
         coreRetention={concentrationCoreRetention}

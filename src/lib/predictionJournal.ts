@@ -1,9 +1,10 @@
 import type { Draw } from "../types";
 import { setupSaveTiming, type SetupSaveTiming } from "./automaticSetupReceipt";
 import { findNextHistoryDrawDate } from "./drawHistoryNextDraw";
-import { normalizeGamePrizeReports, type JournalGamePrizeReports } from "./predictionGamePrizes";
+import { eligibleJournalPrizeTarget, normalizeGamePrizeReports, type JournalGamePrizeReports } from "./predictionGamePrizes";
 import { terminalShapeSelectionModeLabel } from "./terminalShapeQuotas";
 import type { AppPresetSnapshot } from "./presets";
+import { formatLatestNeighbourExactCounts } from "./latestNeighbourExactCounts";
 import { isEvidencePortfolioSnapshot, portfolioIsoDate, type EvidencePortfolioSnapshot } from "./evidencePortfolio";
 import { isWindfallPredictorSnapshot, scoreWindfallPredictor, type WindfallPredictorSnapshot } from "./windfallPredictor";
 import { monthlyBucketTransitionGovernorModeLabel, normalizeMonthlyBucketTransitionGovernorMode } from "./monthlyBucketTransitionGovernor";
@@ -1098,7 +1099,7 @@ export function summarizePredictionJournalSetup(snapshot: AppPresetSnapshot | nu
     `Drought Evidence Governor: ${(setup.droughtEvidenceGovernorMode === "auto" || setup.droughtEvidenceGovernorMode === "manual") ? (setup.droughtEvidenceGovernorSummaryLabel ?? setup.droughtEvidenceGovernorMode) : "off"}`,
     `Monthly Bucket Transition Governor: ${normalizeMonthlyBucketTransitionGovernorMode(setup.monthlyBucketTransitionGovernorMode) !== "off" ? (setup.monthlyBucketTransitionGovernorSummaryLabel ?? monthlyBucketTransitionGovernorModeLabel(setup.monthlyBucketTransitionGovernorMode)) : "off"}`,
     formatD1TerminalMomentumSetup(setup),
-    `Latest ${setup.latestNeighbourSupportMode === "pm1pm2" ? "+/-1/+/-2" : "+/-1"} support: ${setup.latestNeighbourSupportEnabled ? "on" : "off"}`,
+    `Latest ${setup.latestNeighbourSupportMode === "pm1pm2" ? "+/-1/+/-2" : "+/-1"} support: ${setup.latestNeighbourSupportEnabled ? setup.latestNeighbourCountSettings?.enabled ? formatLatestNeighbourExactCounts(setup.latestNeighbourCountSettings) : "on" : "off"}`,
     formatStrictDroughtQuotaSetup(strictDroughtQuota),
     formatEmpiricalDroughtQuotaSetup(setup),
     `Month-end carry-over: ${setup.monthEndCarryOverBiasEnabled ? (setup.monthEndCarryOverStrength ?? "normal") : "off"}`,
@@ -1326,6 +1327,11 @@ const findAnchorIndex = (entry: PredictionJournalEntry, ordered: OrderedDraw[]):
   return ordered.findIndex((row) => row.draw.date === entry.anchorLatestDrawDate);
 };
 
+export function predictionCaptureTargetDate(entry: PredictionJournalEntry): string | null {
+  if (entry.setupTiming?.firstTargetDate) return portfolioIsoDate(entry.setupTiming.firstTargetDate) || null;
+  return findNextHistoryDrawDate([{ date: entry.anchorLatestDrawDate, main: [], supp: [] }]).targetDate;
+}
+
 const targetDrawsForEntry = (entry: PredictionJournalEntry, ordered: OrderedDraw[], anchorIndex: number): Draw[] => {
   if (entry.windfallPredictor) return ordered.filter(row => portfolioIsoDate(row.draw.date) === entry.windfallPredictor!.targetDate).map(row => row.draw).slice(0, 1);
   if (entry.evidencePortfolio) {
@@ -1350,6 +1356,18 @@ export function computePredictionJournalStatus(entry: PredictionJournalEntry, hi
       targetDraws: [],
       reason: "Anchor draw was not found in real draw history.",
     };
+  }
+
+  if (entry.captureBatch && entry.targetKind === "nextDraw" && !entry.windfallPredictor && !entry.evidencePortfolio) {
+    const targetDate = predictionCaptureTargetDate(entry);
+    const recorded = targetDate ? ordered.filter(row => portfolioIsoDate(row.draw.date) === targetDate).map(row => row.draw) : [];
+    const target = targetDate && targetDate > portfolioIsoDate(entry.anchorLatestDrawDate)
+      ? eligibleJournalPrizeTarget(recorded, recorded[0]) : undefined;
+    if (target) return { status: "scored", canEdit: false, targetDraws: [target] };
+    if (!targetDate || ordered.length > anchorIndex + 1) {
+      return { status: "locked", canEdit: false, targetDraws: [], reason: "The intended draw result is missing or invalid. Later results are not substituted." };
+    }
+    return { status: "pending", canEdit: true, targetDraws: [] };
   }
 
   const targetDraws = targetDrawsForEntry(entry, ordered, anchorIndex);

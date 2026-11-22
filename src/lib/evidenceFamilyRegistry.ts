@@ -153,6 +153,8 @@ export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
   panel("strict-drought-shortlist-replay", "validation", "drought", "validator", "observe-only"),
   panel("settings-sensitivity-replay", "validation", "utility", "validator", "observe-only"),
   panel("previous-neighbour-backtest", "validation", "previous-neighbour", "validator", "observe-only"),
+  panel("previous-neighbour-occurrence-audit", "validation", "previous-neighbour", "validator", "observe-only"),
+  panel("previous-neighbour-number-replay", "validation", "previous-neighbour", "consumer", "observe-only", { dependencies: ["history-source", "drought"] }),
   panel("consecutive-run-monthly-watch", "validation", "consecutive-run", "validator", "observe-only", { dependencies: ["drought"] }),
   panel("trend-ratio-history", "validation", "trend-shape", "validator", "user-directed"),
   panel("group-pattern-analyzer", "validation", "structural-pattern", "diagnostic", "observe-only"),
@@ -197,6 +199,7 @@ export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
   panel("next-hot-blocks", "dga", "spatial-dga", "diagnostic", "user-directed"),
   panel("tattslotto-ticket-grid-replay", "dga", "spatial-dga", "diagnostic", "observe-only"),
   panel("diamond-grid-analysis", "dga", "spatial-dga", "diagnostic", "user-directed"),
+  panel("dga-blank-space", "dga", "spatial-dga", "consumer", "observe-only", { dependencies: ["history-source", "drought"] }),
 
   panel("undrawn-patterns", "patterns", "structural-pattern", "diagnostic", "observe-only", { dependencies: ["monthly-stage", "frequency-recency"] }),
 ];

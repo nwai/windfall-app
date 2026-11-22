@@ -95,8 +95,8 @@ describe("NumberGroupFrequencyAuditPanel", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     const manual = readFileSync("public/user-manual.html", "utf8");
     const at = app.indexOf('panelId="number-group-frequency-audit"');
-    expect(at).toBeGreaterThan(app.indexOf('panelId="pattern-stats"'));
-    expect(at).toBeLessThan(app.indexOf('panelId="number-frequency"'));
+    expect(at).toBeGreaterThan(app.indexOf('id="workflow-validation"'));
+    expect(at).toBeLessThan(app.indexOf('id="workflow-generation"'));
     expect(app.slice(at, at + 400)).toContain("defaultOpen={false} deferContentWhileCollapsed");
     expect(app.slice(at, at + 400)).toContain("history={history} today={planningDrawContext.todayIso}");
     expect(getPanelOwnership("number-group-frequency-audit")).toMatchObject({ currentHome: "validation", primaryFamily: "frequency-recency", role: "consumer", allowedUse: "observe-only" });

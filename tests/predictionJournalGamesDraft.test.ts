@@ -2,8 +2,9 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PredictionJournalPanel } from "../src/components/PredictionJournalPanel";
-import { PREDICTION_JOURNAL_STORAGE_KEY, type PredictionJournalEntry } from "../src/lib/predictionJournal";
-import { predictionCaptureGameReasons } from "../src/lib/predictionCapture";
+import { buildPredictionJournalEntry, PREDICTION_JOURNAL_STORAGE_KEY, type PredictionJournalEntry } from "../src/lib/predictionJournal";
+import { appendPredictionCaptureRun, buildPredictionCaptureBatch, createPredictionCaptureSession, parsePredictionCaptureRows, predictionCaptureGameReasons } from "../src/lib/predictionCapture";
+import type { AppPresetSnapshot } from "../src/lib/presets";
 import type { Draw } from "../src/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -94,6 +95,38 @@ describe("journal paste games workflow", () => {
     expect(saved()[0].captureBatch!.sourceSummary.purchasedLines).toBe(6);
     expect(saved()[0].captureBatch!.analyticalForecasts).toEqual([]);
     expect(container.textContent).toContain("Not reviewed");
+  });
+
+  it("shows the group spread and frozen run receipts only after the intended draw is available", async () => {
+    const session = appendPredictionCaptureRun(createPredictionCaptureSession(now()), {
+      action: "generated", candidates: [{ main: [1, 2, 8, 9, 10, 11], supp: [29, 30] }],
+      setupSnapshot: { customDrawCount: 13 } as AppPresetSnapshot, now: now(), windowLabel: "Custom", windowDrawCount: 13,
+    }).session;
+    const batch = buildPredictionCaptureBatch({ session, externalRows: parsePredictionCaptureRows([
+      "1,2,8,9,10,11", "3,4,12,13,14,15", "5,6,16,17,18,19", "1,7,20,21,22,23",
+    ].join("\n")), now: now() });
+    const entry = buildPredictionJournalEntry({ latestDraw: source, targetKind: "nextDraw", inputMode: "playedGames", inputs: {}, captureBatch: batch, now: now() });
+    const later: Draw = { date: "2026-06-29", main: [1, 2, 8, 9, 10, 11], supp: [12, 13] };
+    const target: Draw = { date: "2026-06-26", main: [1, 2, 3, 4, 5, 6], supp: [7, 8] };
+    const initialEntries = [entry];
+    const journal = { key: "coverage-fixture", now, initialEntries, viewEntriesRequestId: 1 };
+    await act(async () => root.render(React.createElement(PredictionJournalPanel, { ...journal, history: [source, later] })));
+    await click(container.querySelector("button[aria-controls^='prediction-journal-entry-']")!);
+    expect(container.textContent).toContain("Awaiting the valid 2026-06-26 draw result. Later draws are not substituted.");
+    expect(container.querySelector("[data-testid='prediction-entry-target-prize-pill']")).toBeNull();
+    expect(button("Edit prediction")).toBeUndefined();
+    expect(container.querySelector("[aria-label='Group coverage review']")).toBeNull();
+
+    await act(async () => root.render(React.createElement(PredictionJournalPanel, { ...journal, history: [source, target, later] })));
+    expect(container.textContent).toContain("Worth reviewing: 8/8 covered");
+    const review = container.querySelector("[aria-label='Group coverage review']")!;
+    expect(review.textContent).toContain("6/6 mains (0 mains short)");
+    expect(review.textContent).toContain("2/6 mains (4 mains short)");
+    expect(review.textContent).toContain("4.09/8 expected hits for 23 unique picks");
+    expect(container.querySelector("[data-testid='prediction-entry-target-prize-pill']")).toBeNull();
+    expect(review.querySelector("tbody tr")?.textContent).toContain("Game 1, Game 2");
+    expect(review.textContent).toContain("Game 1 · generated run");
+    expect(review.textContent).toContain("Game 2, Game 3, Game 4: source unknown");
   });
 
   it("keeps manual prize reports by game identity and checks Div6 automatically when its real target arrives", async () => {

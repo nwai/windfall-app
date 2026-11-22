@@ -111,5 +111,29 @@ describe("prediction capture", () => {
     expect(score?.totalCostCents).toBe(134);
     expect(score?.coveredDrawNumbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(score?.allEightSpreadCovered).toBe(true);
+    expect(score?.groupCoverage.worthReviewing).toBe(false);
+  });
+
+  it("tracks drawn-number contributors and separates a spread from a winning line", () => {
+    const externalRows = parsePredictionCaptureRows([
+      "1,2,8,9,10,11", "1,2,8,9,10,11", "3,4,12,13,14,15", "5,6,16,17,18,19", "1,7,20,21,22,23",
+    ].join("\n"));
+    const batch = buildPredictionCaptureBatch({ externalRows });
+    const target = { date: "9/21/26", main: [1, 2, 3, 4, 5, 6], supp: [7, 8] };
+    const score = scorePredictionCaptureBatch(batch, target)!;
+    expect(score.distinctGameCount).toBe(4);
+    expect(score.purchasedLineCount).toBe(5);
+    expect(score.coveredDrawNumbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(score.bestDivision).toBe("—");
+    expect(score.groupCoverage).toMatchObject({ bestMainHits: 2, expectedHits: 23 * 8 / 45, worthReviewing: true });
+    const first = batch.games.find(game => game.mainKey === "1-2-8-9-10-11")!;
+    const repeatedHit = batch.games.find(game => game.mainKey === "1-7-20-21-22-23")!;
+    expect(score.groupCoverage.drawnNumbers).toContainEqual({ number: 1, role: "main", gameIds: [first.id, repeatedHit.id] });
+    expect(score.groupCoverage.drawnNumbers).toContainEqual({ number: 7, role: "supp", gameIds: [repeatedHit.id] });
+    const sparse = scorePredictionCaptureBatch(batch, { ...target, main: [1, 2, 3, 4, 24, 25], supp: [26, 27] })!;
+    expect(sparse.groupCoverage.worthReviewing).toBe(false);
+    expect(sparse.groupCoverage.drawnNumbers).toContainEqual({ number: 27, role: "supp", gameIds: [] });
+    const fiveHits = scorePredictionCaptureBatch(batch, { ...target, main: [1, 2, 3, 4, 24, 25], supp: [7, 27] })!;
+    expect(fiveHits.groupCoverage.worthReviewing).toBe(true);
   });
 });

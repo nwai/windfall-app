@@ -1239,18 +1239,47 @@ tbody tr:hover {
   vertical-align: middle;
 }
 
+.windfall-info-help__button,
+.windfall-panel-help__trigger.windfall-hig-button {
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  padding: 0;
+}
+
+.windfall-help-mark {
+  --help-graphite: #41464d;
+  display: inline-flex;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--help-graphite);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--help-graphite);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+@media (forced-colors: active) {
+  .windfall-help-mark {
+    border-color: ButtonText;
+    color: ButtonText;
+  }
+}
+
 .windfall-info-help__button {
   display: inline-flex;
   width: 24px;
   height: 24px;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--wf-rule);
-  border-radius: 999px;
-  background: var(--wf-glass-surface-strong);
-  color: var(--wf-primary);
   font-size: 12px;
-  font-weight: 800;
   cursor: pointer;
 }
 
@@ -1299,12 +1328,6 @@ tbody tr:hover {
   font: inherit;
   font-weight: 700;
   cursor: pointer;
-}
-
-.windfall-sortable-header .windfall-info-help__button {
-  width: 20px;
-  height: 20px;
-  font-size: 11px;
 }
 
 .windfall-section {
@@ -1405,12 +1428,6 @@ tbody tr:hover {
   min-width: 32px;
   height: 32px;
   min-height: 32px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--wf-rule);
-  color: var(--wf-primary);
-  background: #fff;
-  font-weight: 700;
 }
 
 .windfall-panel-help {
@@ -1687,6 +1704,58 @@ tbody tr:hover {
   padding: 13px;
 }
 
+.windfall-prediction-journal-read-card {
+  border: 1px solid #d6e4f0;
+  border-radius: 8px;
+  background: #f8fbff;
+  color: #334155;
+}
+
+.windfall-prediction-journal-read-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+}
+
+.windfall-prediction-journal-read-card__heading {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.windfall-prediction-journal-read-card__title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.windfall-prediction-journal-read-card__heading p {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.windfall-prediction-journal-read-card__body {
+  border-top: 1px solid #d6e4f0;
+  padding: 10px;
+}
+
+.windfall-prediction-journal-read-card__body .windfall-prediction-journal-read-card,
+.windfall-prediction-journal-read-card__body > fieldset {
+  margin: 0;
+}
+
+.windfall-prediction-journal-entry-list {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
 .windfall-prediction-journal-top-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -1834,6 +1903,10 @@ tbody tr:hover {
 
   .windfall-prediction-journal-notes-field {
     grid-column: auto;
+  }
+
+  .windfall-prediction-journal-read-card__header {
+    align-items: flex-start;
   }
 }
 

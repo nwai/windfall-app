@@ -1,13 +1,15 @@
 import React from "react";
 
 import type {
+  ConsecutiveRunDrawEvidence,
+  ConsecutiveRunDroughtDrawEvidence,
   ConsecutiveRunDroughtFamily,
   ConsecutiveRunDroughtFamilyRow,
   ConsecutiveRunMonthRow,
   ConsecutiveRunMonthlyWatchResult,
-  ConsecutiveRunOccurrence,
 } from "../lib/consecutiveRunMonthlyWatch";
-import { InfoHelp } from "./shared/HigControls";
+import { HigButton, InfoHelp } from "./shared/HigControls";
+import "./ConsecutiveRunMonthlyWatchPanel.css";
 
 export interface ConsecutiveRunMonthlyWatchPanelProps {
   analysis: ConsecutiveRunMonthlyWatchResult;
@@ -25,7 +27,7 @@ const percentagePointLift = (value: number | null): string => {
 
 const formatRun = (numbers: readonly number[]): string => numbers.join("–");
 
-const formatOccurrence = (occurrence: ConsecutiveRunOccurrence): string => (
+const formatOccurrence = (occurrence: ConsecutiveRunDrawEvidence): string => (
   `D${occurrence.drawOrdinal} ${occurrence.runs.map((run) => formatRun(run.numbers)).join(" · ")}`
 );
 
@@ -63,6 +65,67 @@ const monthOccurrenceText = (month: ConsecutiveRunMonthRow): string => {
   if (!month.occurrences.length) return "None";
   return month.occurrences.map(formatOccurrence).join(" · ");
 };
+
+type SourceDraw = ConsecutiveRunDrawEvidence | ConsecutiveRunDroughtDrawEvidence | (ConsecutiveRunDrawEvidence & { firstRisk: boolean });
+
+function DrawnNumbers({ draws, context, firstObservedOrdinal }: {
+  draws: readonly SourceDraw[];
+  context: string;
+  firstObservedOrdinal?: number | null;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [copyState, setCopyState] = React.useState<"idle" | "copied" | "failed">("idle");
+  React.useEffect(() => {
+    if (copyState !== "copied") return;
+    const timer = window.setTimeout(() => setCopyState("idle"), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
+
+  if (!draws.length) return <>None</>;
+  const drawCountLabel = `${draws.length} ${draws.length === 1 ? "draw" : "draws"}`;
+  const copyNumbers = async () => {
+    try {
+      await navigator.clipboard.writeText(draws.map(({ main, supp }) => [...main, ...supp].join(",")).join("\r\n"));
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+  };
+
+  return <>
+    <div className="consecutive-run-draw-numbers__actions">
+      <HigButton variant="quiet" size="compact" className="consecutive-run-draw-numbers__copy"
+        aria-label={`Copy drawn numbers for ${context}: ${drawCountLabel}`} title="Copy drawn numbers"
+        data-copied={copyState === "copied" || undefined} onClick={copyNumbers}>
+        <span aria-hidden="true">{copyState === "copied" ? "\u2713" : "\u29c9"}</span>
+      </HigButton>
+      <details className="consecutive-run-draw-numbers" onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary aria-label={`Drawn numbers for ${context}: ${drawCountLabel}`}>
+          <span className="windfall-section__disclosure-button" aria-hidden="true"><span className="windfall-section__disclosure-icon">▸</span></span>
+          {drawCountLabel}
+        </summary>
+        {open ? <ul>{draws.map((draw) => {
+          const firstRun = "firstRisk" in draw ? draw.firstRisk : draw.drawOrdinal === firstObservedOrdinal;
+          return <li key={draw.drawId}>
+            <div><strong>Draw D{draw.drawId}</strong> · <time dateTime={draw.date}>{draw.date}</time> · monthly D{draw.drawOrdinal}</div>
+            <div className="consecutive-run-draw-numbers__balls">
+              <span><strong>Mains</strong> {draw.main.join(", ")}</span>
+              <span><strong>Supps</strong> {draw.supp.join(", ")}</span>
+            </div>
+            {"droughtMatches" in draw ? draw.droughtMatches.map(({ run, strict, empirical }) => (
+              <div key={run.start}><strong>Run {formatRun(run.numbers)}</strong> · Strict: {strict.join(", ") || "none"} · Empirical: {empirical.join(", ") || "none"}</div>
+            )) : draw.runs.length ? (
+              <div><strong>{firstRun ? "First observed run" : "Later run"}:</strong> {draw.runs.map((run) => formatRun(run.numbers)).join(" · ")}</div>
+            ) : <div>No run</div>}
+          </li>;
+        })}</ul> : null}
+      </details>
+    </div>
+    <div role="status" className={copyState === "failed" ? "consecutive-run-draw-numbers__copy-error" : "windfall-visually-hidden"}>
+      {copyState === "copied" ? `Copied ${drawCountLabel} for ${context}.` : copyState === "failed" ? "Clipboard unavailable." : ""}
+    </div>
+  </>;
+}
 
 export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatchPanelProps> = ({ analysis }) => {
   const current = analysis.currentState;
@@ -195,8 +258,8 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
             <table style={{ width: "100%", minWidth: 920, borderCollapse: "separate", borderSpacing: 0, fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
               <thead>
                 <tr>
-                  {["Stage", "Target draws", "Sequences", "Strict obs / coverage", "Empirical obs / coverage", "Either obs / coverage", "Sample"].map((label) => (
-                    <th key={label} scope="col" style={{ position: "sticky", top: 0, zIndex: 1, padding: "7px 8px", borderBottom: "1px solid #c7c7cc", background: "#f5f5f7", color: "#3a3a3c", textAlign: label === "Stage" || label === "Sample" ? "left" : "right", whiteSpace: "nowrap" }}>
+                  {["Stage", "Target draws", "Drawn numbers", "Sequences", "Strict obs / coverage", "Empirical obs / coverage", "Either obs / coverage", "Sample"].map((label) => (
+                    <th key={label} scope="col" style={{ position: "sticky", top: 0, zIndex: 1, padding: "7px 8px", borderBottom: "1px solid #c7c7cc", background: "#f5f5f7", color: "#3a3a3c", textAlign: ["Stage", "Drawn numbers", "Sample"].includes(label) ? "left" : "right", whiteSpace: "nowrap" }}>
                       {label}
                     </th>
                   ))}
@@ -214,6 +277,7 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
                     <tr key={row.drawOrdinal}>
                       <th scope="row" style={{ padding: "7px 8px", borderBottom: "1px solid #ececef", textAlign: "left" }}>D{row.drawOrdinal}</th>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #ececef", textAlign: "right" }}>{row.targetDraws}</td>
+                      <td className="consecutive-run-draw-numbers-cell"><DrawnNumbers draws={row.sourceDraws} context={`drought cross-check D${row.drawOrdinal}`} /></td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #ececef", textAlign: "right" }}>{row.sequenceTrials}</td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #ececef", textAlign: "right", color: droughtFamilyColor("strict") }}>{familyCell(strict)}</td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #ececef", textAlign: "right", color: droughtFamilyColor("empirical") }}>{familyCell(empirical)}</td>
@@ -237,7 +301,7 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
         <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap", marginBottom: 8 }}>
           <strong style={{ color: "#1d1d1f", fontSize: 13 }}>First-occurrence survival by monthly draw ordinal</strong>
           <InfoHelp label="How to read first-occurrence survival">
-            First-risk is the number of months that reached this draw without an earlier run. First at D is how many of those months recorded their first run here. Cumulative is the share of months that had recorded at least one run by this stage. The random comparison is exact combinatorics, not simulated data.
+            First-risk is the number of months that reached this draw without an earlier run. First at D is how many of those months recorded their first run here. Cumulative is the share of months that had recorded at least one run by this stage. Drawn numbers shows every draw in the Trials count, including those without runs. The random comparison is exact combinatorics, not simulated data.
           </InfoHelp>
         </div>
         <div style={{ maxHeight: 390, overflow: "auto", border: "1px solid #d8d8dc", borderRadius: 8, background: "#fff" }}>
@@ -247,6 +311,7 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
                 {[
                   "Stage",
                   "Trials",
+                  "Drawn numbers",
                   "Any run at D",
                   "First-risk",
                   "First at D",
@@ -255,7 +320,7 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
                   "Random cumulative",
                   "Sample",
                 ].map((label) => (
-                  <th key={label} scope="col" style={{ position: "sticky", top: 0, zIndex: 1, padding: "8px 9px", borderBottom: "1px solid #c7c7cc", background: "#f5f5f7", color: "#3a3a3c", textAlign: label === "Stage" || label === "Sample" ? "left" : "right", whiteSpace: "nowrap" }}>
+                  <th key={label} scope="col" style={{ position: "sticky", top: 0, zIndex: 1, padding: "8px 9px", borderBottom: "1px solid #c7c7cc", background: "#f5f5f7", color: "#3a3a3c", textAlign: ["Stage", "Drawn numbers", "Sample"].includes(label) ? "left" : "right", whiteSpace: "nowrap" }}>
                     {label}
                   </th>
                 ))}
@@ -266,6 +331,7 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
                 <tr key={row.drawOrdinal} style={{ background: current?.targetDrawOrdinal === row.drawOrdinal ? "#f4f8ff" : "#fff" }}>
                   <th scope="row" style={{ padding: "7px 9px", borderBottom: "1px solid #ececef", color: "#1d1d1f", textAlign: "left" }}>D{row.drawOrdinal}</th>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef", textAlign: "right" }}>{row.trials}</td>
+                  <td className="consecutive-run-draw-numbers-cell"><DrawnNumbers draws={row.sourceDraws} context={`first-occurrence D${row.drawOrdinal}`} /></td>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef", textAlign: "right" }}>{row.occurrenceCount}/{row.trials} · {percent(row.occurrenceRate)}</td>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef", textAlign: "right" }}>{row.firstRiskTrials}</td>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef", textAlign: "right" }}>{row.firstOccurrenceCount}</td>
@@ -289,8 +355,9 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
                 {[
                   "Month",
                   "Recorded / scheduled",
-                  "First run",
+                  "First observed run",
                   "Observed runs",
+                  "Drawn numbers",
                   "State",
                 ].map((label) => (
                   <th key={label} scope="col" style={{ position: "sticky", top: 0, zIndex: 1, padding: "8px 9px", borderBottom: "1px solid #c7c7cc", background: "#f5f5f7", color: "#3a3a3c", textAlign: "left" }}>{label}</th>
@@ -304,6 +371,7 @@ export const ConsecutiveRunMonthlyWatchPanel: React.FC<ConsecutiveRunMonthlyWatc
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef" }}>{month.recordedDrawCount}/{month.expectedDrawCount}</td>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef" }}>{month.firstOccurrenceOrdinal ? `D${month.firstOccurrenceOrdinal}` : "None"}</td>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef" }}>{monthOccurrenceText(month)}</td>
+                  <td className="consecutive-run-draw-numbers-cell"><DrawnNumbers draws={month.recordedDraws} context={month.monthLabel} firstObservedOrdinal={month.firstOccurrenceOrdinal} /></td>
                   <td style={{ padding: "7px 9px", borderBottom: "1px solid #ececef", color: month.complete ? "#3a3a3c" : "#1557b0" }}>{month.complete ? "Complete" : "In progress"}</td>
                 </tr>
               ))}

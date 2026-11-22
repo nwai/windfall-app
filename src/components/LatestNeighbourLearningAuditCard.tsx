@@ -17,6 +17,7 @@ interface Props {
   historyScopeLabel: string;
   liveMode: LatestNeighbourSupportMode;
   liveEnabled: boolean;
+  liveExactCountsLabel?: string;
 }
 
 const CURRENT_GATE_LABELS: Record<LatestNeighbourAuditGateStatus, string> = {
@@ -48,6 +49,7 @@ const LatestNeighbourLearningAuditCard: React.FC<Props> = ({
   historyScopeLabel,
   liveMode,
   liveEnabled,
+  liveExactCountsLabel,
 }) => {
   const [expanded, setExpanded] = React.useState(false);
   const result = React.useMemo(
@@ -86,7 +88,7 @@ const LatestNeighbourLearningAuditCard: React.FC<Props> = ({
     >
       <div style={contentStyle}>
         <div role="status" style={truthBannerStyle}>
-          <strong>{result.modelVersion} audits the rule Windfall actually uses.</strong>
+          <strong>{liveExactCountsLabel ? `${result.modelVersion} audits the eligibility screens, not the requested exact counts.` : `${result.modelVersion} audits the rule Windfall actually uses.`}</strong>
           Each historical next draw is hidden while the latest-draw neighbour cloud and its fixed streak, drought, month-bucket and terminal-family screens are rebuilt from earlier draws only. This card does not switch the live mode, change generation, or treat its scores as probabilities.
         </div>
 
@@ -99,8 +101,8 @@ const LatestNeighbourLearningAuditCard: React.FC<Props> = ({
 
         <div style={metricGridStyle}>
           <Metric label="Scored targets" value={String(result.records.length)} detail="strict walk-forward rows" />
-          <Metric label="Live control" value={`${liveEnabled ? "On" : "Off"} · ${modeLabel(liveMode)}`} detail="read from Candidate Generation Setup" compact />
-          <Metric label="Current-mode verdict" value={CURRENT_GATE_LABELS[result.currentGate.status]} detail="against equal-size random expectation" compact />
+          <Metric label="Live control" value={`${liveEnabled ? "On" : "Off"} · ${liveExactCountsLabel ?? modeLabel(liveMode)}`} detail="read from Candidate Generation Setup" compact />
+          <Metric label={liveExactCountsLabel ? "Screened cloud verdict" : "Current-mode verdict"} value={CURRENT_GATE_LABELS[result.currentGate.status]} detail="against equal-size random expectation" compact />
           <Metric label="Mode comparison" value={MODE_PREFERENCE_LABELS[result.modePreference.status]} detail="manual control remains unchanged" compact />
           <Metric label="Eligibility screens" value={SCREEN_GATE_LABELS[result.screenGate.status]} detail="screened vs raw neighbour cloud" compact />
         </div>

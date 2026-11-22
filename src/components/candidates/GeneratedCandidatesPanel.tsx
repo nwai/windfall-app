@@ -5,7 +5,9 @@ import RwR45OutputSummary from "../RwR45OutputSummary";
 import type { GenerationPreflight, GenerationPreflightTarget, ForcedRemoval } from "../../lib/generationPreflight";
 import type { GeneratedCompositionSnapshot } from "../../lib/generatedComposition";
 import { generateExhaustiveCombos } from "../../lib/exhaustiveGenerator";
+import { terminalDigitBoostTrace, type TerminalDigitSelectionBoost } from "../../lib/terminalDigitSelectionBoost";
 import { isDisplayedValueInRange } from "../../lib/generatedCandidateFilterUtils";
+import { formatLatestNeighbourExactCounts, type LatestNeighbourExactCounts } from "../../lib/latestNeighbourExactCounts";
 import {
   buildHistoricalPrizeBacktest,
   candidateTerminalComposition,
@@ -104,7 +106,9 @@ export interface ExportSettings {
   maxLastDrawMatchesValue?: number;
   recentMatchBias: number;
   previousNeighbourConstraintNumbers?: number[];
+  latestNeighbourSupportEnabled?: boolean;
   latestNeighbourSupportMode?: "pm1" | "pm1pm2";
+  latestNeighbourExactCounts?: LatestNeighbourExactCounts;
   entropyEnabled: boolean;
   entropyThreshold: number;
   hammingEnabled: boolean;
@@ -136,7 +140,10 @@ const formatLastDrawOverlapExport = (settings: ExportSettings): string => {
 };
 
 export interface GeneratedCandidatesPanelProps {
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
+  onTrace?: (line: string) => void;
   generationPreflight?: GenerationPreflight;
+  undrawnNumbersReminder?: React.ReactNode;
   monthlyOriginPlanningControls?: React.ReactNode;
   forcedRemovalNotice?: ForcedRemoval[];
   onDismissForcedRemovalNotice?: () => void;
@@ -282,6 +289,8 @@ const toNineBucketDistribution = (values: readonly number[] | null | undefined):
 };
 
 export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> = ({
+  terminalDigitBoost,
+  onTrace,
   onGenerate,
   onStopGenerate,
   candidates,
@@ -291,6 +300,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   setNumCandidates,
   rwr45Enabled = false,
   generationPreflight,
+  undrawnNumbersReminder,
   monthlyOriginPlanningControls,
   forcedRemovalNotice,
   onDismissForcedRemovalNotice,
@@ -387,6 +397,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
     const [exCombos, setExCombos] = useState<CandidateSet[]>([]);
     const [exTotal, setExTotal] = useState<number>(0);
     const [exCapped, setExCapped] = useState<boolean>(false);
+    const [exEndingPriority, setExEndingPriority] = useState(false);
      const [pressedButton, setPressedButton] = useState<string | null>(null);
      const [copyPasteStatus, setCopyPasteStatus] = useState<string>("");
      const [lastKeptCandidateIdx, setLastKeptCandidateIdx] = useState<number | null>(null);
@@ -1691,7 +1702,11 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   const handleExhaustiveGenerate = () => {
     const cappedValue = Math.max(1, exCap);
     setExCap(cappedValue);
-    const { combos, total, capped } = generateExhaustiveCombos(exhaustivePool, { cap: cappedValue });
+    const { combos, total, capped, endingPriorityApplied } = generateExhaustiveCombos(exhaustivePool, { cap: cappedValue, terminalDigitBoost });
+    setExEndingPriority(!!endingPriorityApplied);
+    if (terminalDigitBoost) onTrace?.(terminalDigitBoostTrace("Exhaustive generator", terminalDigitBoost,
+      endingPriorityApplied ? "priority by selected-ending count in the capped subset"
+        : "no ending priority needed for this pool and cap", combos.length > 0, ""));
 
     let combosWithOga: CandidateSet[] = combos;
     if (historyForOGA && historyForOGA.length) {
@@ -2085,7 +2100,8 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
          );
          tag(
            "Automatic latest support mode",
-           es.latestNeighbourSupportMode === "pm1pm2" ? "LD±1/±2" : "LD±1",
+           es.latestNeighbourSupportEnabled === false ? "Off" : es.latestNeighbourExactCounts ? formatLatestNeighbourExactCounts(es.latestNeighbourExactCounts)
+             : es.latestNeighbourSupportMode === "pm1pm2" ? "LD±1/±2" : "LD±1",
          );
          tag("Monthly boostPenalize", es.monthlyBoostPenalize ? "ON" : "OFF");
 
@@ -2241,6 +2257,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
        {generationPreflight && onReviewGenerationConflict && <GenerationConflictSummary result={generationPreflight}
          removals={forcedRemovalNotice} onDismissRemovals={onDismissForcedRemovalNotice} onReview={onReviewGenerationConflict} />}
        <RwR45OutputSummary snapshot={rwR45Composition} />
+       {undrawnNumbersReminder}
        <header style={hdr}>
           <label style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
            Count
@@ -3625,7 +3642,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
            </div>
          )}
          <div style={{ marginTop: 8, fontSize: 12, color: "#555" }}>
-           Pool: {exhaustivePool.length} numbers → combos: {totalCombosEstimate.toLocaleString()} {exCapped ? "(showing capped subset)" : ""}
+           Pool: {exhaustivePool.length} numbers → combos: {totalCombosEstimate.toLocaleString()} {exCapped ? (exEndingPriority ? "(capped subset prioritises selected endings)" : "(showing capped subset)") : ""}
          </div>
          {exCombos.length > 0 && (
            <div style={{ marginTop: 8 }}>

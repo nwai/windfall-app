@@ -35,7 +35,8 @@ export function parseCsv(content: string): CsvParseResult {
   if (lines.length === 0) return { rows: [], header: DEFAULT_HEADER.slice() };
   const first = lines[0].trim();
   const tokens = first.split(",").map(s => s.trim());
-  const looksLikeHeader = tokens[0].toLowerCase() === "date" || tokens.some(t => isNaN(Number(t)));
+  // A date such as "5/1/24" is not numeric, so only the number columns decide whether this is a header row.
+  const looksLikeHeader = tokens[0].toLowerCase() === "date" || tokens.slice(1, 9).some(t => t !== "" && isNaN(Number(t)));
   let startIdx = 0;
   let header = DEFAULT_HEADER.slice();
   if (looksLikeHeader) {

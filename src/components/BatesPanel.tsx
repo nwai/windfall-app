@@ -9,6 +9,7 @@ import { assessBatesGuardrails } from "../lib/batesGuardrails";
 import { buildBatesCandidate, uniqueValidNumbers, type BatesCandidate } from "../lib/batesCandidate";
 import { showToast } from "../lib/toastBus";
 import { computeBatesDiagnostics, type BatesDiagnostics } from "../lib/batesDiagnostics";
+import { terminalDigitBoostTrace, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "../lib/terminalDigitSelectionBoost";
 
 interface BatesPanelProps {
   excludedNumbers: number[];
@@ -25,6 +26,8 @@ interface BatesPanelProps {
     targetWeighted: number;
   } | null;
   onDiagnostics?: (diagnostics: BatesDiagnostics) => void;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
+  onTrace?: (line: string) => void;
 }
 
 type NumericParamKey =
@@ -50,6 +53,8 @@ export const BatesPanel: React.FC<BatesPanelProps> = ({
   controlledParams,
   probabilityOverlay,
   onDiagnostics,
+  terminalDigitBoost,
+  onTrace,
 }) => {
   const [params, setParams] = useState<BatesParameterSet>(DEFAULT_BATES_PARAMETERS);
   const [lastCandidate, setLastCandidate] = useState<BatesCandidate | null>(null);
@@ -122,11 +127,14 @@ export const BatesPanel: React.FC<BatesPanelProps> = ({
   }
 
   function handleGenerate() {
+    const weights = weightsResult.finalWeights.map((weight, index) => weight * terminalDigitSelectionFactor(index + 1, terminalDigitBoost));
     const result = buildBatesCandidate({
-      weights: weightsResult.finalWeights,
+      weights,
       forcedNumbers,
       excludedNumbers,
     });
+    if (terminalDigitBoost) onTrace?.(terminalDigitBoostTrace("Bates Weighting", terminalDigitBoost,
+      "sampling weight for eligible candidate numbers; Bates diagnostics unchanged", result.ok));
     if (!result.ok) {
       setGenerationError(result.reason);
       showToast(`Bates generation blocked: ${result.reason}`);
@@ -138,7 +146,7 @@ export const BatesPanel: React.FC<BatesPanelProps> = ({
     onGenerate?.({
       main: result.candidate.main,
       supp: result.candidate.supp,
-      weights: weightsResult.finalWeights,
+      weights,
     });
     showToast("Bates candidate generated");
   }

@@ -30,9 +30,11 @@ import type { Draw } from "../types";
 import type { LatestNeighbourSupportMode } from "../lib/latestNeighbourSupport";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 import LatestNeighbourLearningAuditCard from "./LatestNeighbourLearningAuditCard";
+import { PreviousNeighbourOccurrenceAudit } from "./PreviousNeighbourOccurrenceAudit";
 
 interface PreviousNeighbourBacktestPanelProps {
   draws: Draw[];
+  fullHistory: readonly Draw[];
   auditDraws?: Draw[];
   auditHistoryScopeLabel?: string;
   atlasAnalysis: PreviousNeighbourCountShapeAtlasAnalysis;
@@ -47,6 +49,7 @@ interface PreviousNeighbourBacktestPanelProps {
   planningTargetMonthExpectedDrawCount?: number;
   liveNeighbourMode?: LatestNeighbourSupportMode;
   liveNeighbourEnabled?: boolean;
+  liveExactCountsLabel?: string;
   userSelectedNumbers?: readonly number[];
   excludedNumbers?: readonly number[];
   onToggleUserSelectedNumber?: (number: number) => void;
@@ -1500,6 +1503,7 @@ const PreviousNeighbourReplay: React.FC<{
 
 export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestPanelProps> = ({
   draws,
+  fullHistory,
   auditDraws = draws,
   auditHistoryScopeLabel = "Current history slice",
   atlasAnalysis,
@@ -1514,6 +1518,7 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
   planningTargetMonthExpectedDrawCount,
   liveNeighbourMode = "pm1",
   liveNeighbourEnabled = false,
+  liveExactCountsLabel,
   userSelectedNumbers = [],
   excludedNumbers = [],
   onToggleUserSelectedNumber,
@@ -1583,7 +1588,7 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
       </div>
 
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <HigField label="Scope" help="Use all 8 drawn numbers or mains only.">
+        <HigField label="Scope" help="Use all 8 drawn numbers or mains only for the Atlas and related diagnostics. The draw-by-draw audit always uses all 8.">
           <select
             name="previousNeighbourScope"
             value={scope}
@@ -1595,7 +1600,7 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
             ))}
           </select>
         </HigField>
-        <HigField label="±1/±2 lookback" help="Use the previous one draw or previous two draws to build the directional target cloud.">
+        <HigField label="±1/±2 lookback" help="Sets how many previous draws build the cloud in the draw-by-draw audit and the Atlas.">
           <select
             name="previousNeighbourDirectionalLookback"
             value={directionalLookback}
@@ -1609,11 +1614,14 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
         </HigField>
       </div>
 
+      <PreviousNeighbourOccurrenceAudit history={fullHistory} lookbackDraws={directionalLookback} />
+
       <LatestNeighbourLearningAuditCard
         history={auditDraws}
         historyScopeLabel={auditHistoryScopeLabel}
         liveMode={liveNeighbourMode}
         liveEnabled={liveNeighbourEnabled}
+        liveExactCountsLabel={liveExactCountsLabel}
       />
 
       <LiveHandoffPlanningCard

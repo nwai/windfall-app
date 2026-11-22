@@ -11,6 +11,7 @@ import { predictorCompositionInputKey, type PredictorCompositionInput, type Pred
 import { PredictorCompositionControls, PredictorGameCountControls } from "./PredictorCompositionControls";
 import { JournalNumberGroup } from "./JournalNumberGroup";
 import { assessPredictorTiming, predictorCloseLabel, PREDICTOR_CLOSE_SOURCE, type PredictorSavedTiming } from "../lib/predictorAuditTiming";
+import { terminalDigitBoostKey, terminalDigitBoostTrace, TERMINAL_DIGIT_SELECTION_FACTOR, type TerminalDigitSelectionBoost } from "../lib/terminalDigitSelectionBoost";
 import "./WindfallPredictorPanel.css";
 
 const list = (ns: number[]) => ns.join(", ") || "none";
@@ -46,6 +47,7 @@ export function WindfallPredictorRecord({ snapshot, history, onSimulate, highlig
       <div><dt>Supplementary roles</dt><dd>{snapshot.roleAudit.cleared ? "Historical method · separate screen passed" : "Seeded uniform · role screen not passed"}</dd></div>
       <div><dt>Composition</dt><dd>{snapshot.composition ? `${snapshot.games.length} games · shared quotas applied` : "Off · generator quotas not applied"}</dd></div>
     </dl>
+    {snapshot.terminalDigitBoost && <p>Manual ending boost: {snapshot.terminalDigitBoost.digits.join(", ")} at ×{TERMINAL_DIGIT_SELECTION_FACTOR}. Scored against the actual draw, but excluded from the fixed-policy audit. Unplayed controls did not use this boost.</p>}
     {omitted.length ? <div className="windfall-predictor__notice"><p><strong>Small-batch coverage:</strong> {omitted.length} selected {omitted.length === 1 ? "category receives" : "categories receive"} zero allocation credits after quota rounding. No representation is guaranteed for these selections; an exact run may still occur incidentally without quota credit.</p><details><summary>Show zero-game categories</summary><p>{omitted.join("; ")}</p></details></div> : null}
     <p><strong>Audit entry-close cutoff:</strong> {predictorCloseLabel(snapshot.targetDate)} (Melbourne). {timing.reason}</p>
     <details><summary>Audit timing policy · {timing.policy}</summary>
@@ -95,8 +97,10 @@ interface Props {
   onSave: (snapshot: WindfallPredictorSnapshot, reviewed: boolean) => void;
   onViewJournal: () => void; onSimulate?: (game: PredictorGame) => void;
   compositionInput?: PredictorCompositionInput;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
+  onTrace?: (line: string) => void;
 }
-export function WindfallPredictorPanel({ history, targetDate, forced, excluded, onSave, onViewJournal, onSimulate, compositionInput }: Props) {
+export function WindfallPredictorPanel({ history, targetDate, forced, excluded, onSave, onViewJournal, onSimulate, compositionInput, terminalDigitBoost, onTrace }: Props) {
   const [seed, setSeed] = useState(1), [running, setRunning] = useState(false), [reviewed, setReviewed] = useState(false);
   const [preview, setPreview] = useState<WindfallPredictorSnapshot | null>(null), [message, setMessage] = useState("");
   const [entries, setEntries] = useState<PredictionJournalEntry[]>(() => loadPredictionJournalEntries());
@@ -139,6 +143,7 @@ export function WindfallPredictorPanel({ history, targetDate, forced, excluded, 
   }, [useComposition, compositionInput, forced, excluded, planKey]);
   const compositionBlocked = useComposition && (!plan || !!planError || gameCount === 4 && !plan.four.feasible);
   const stale = preview && (preview.historyFingerprint !== fingerprint || preview.targetDate !== targetDate || preview.seed !== seed
+    || terminalDigitBoostKey(preview.terminalDigitBoost) !== terminalDigitBoostKey(terminalDigitBoost)
     || predictorConstraintKey(preview.constraints.forced, preview.constraints.excluded) !== constraints
     || !!preview.composition !== useComposition || useComposition && (!plan || preview.games.length !== gameCount || JSON.stringify(preview.composition?.settings) !== JSON.stringify(plan.settings)));
   const saved = entries.some(entry => entry.windfallPredictor?.id === preview?.id && !!preview);
@@ -150,19 +155,21 @@ export function WindfallPredictorPanel({ history, targetDate, forced, excluded, 
       const worker = new Worker(new URL("../workers/windfallPredictorWorker.ts", import.meta.url), {type:"module"}); workerRef.current = worker;
       worker.onmessage = (event: MessageEvent<{snapshot?: WindfallPredictorSnapshot; error?: string}>) => {
         if (workerRef.current !== worker) return;
+        if (terminalDigitBoost) onTrace?.(terminalDigitBoostTrace("Windfall Predictor", terminalDigitBoost,
+          "sampling weight for live games only", isWindfallPredictorSnapshot(event.data.snapshot)));
         if (event.data.snapshot && isWindfallPredictorSnapshot(event.data.snapshot)) { setPreview(event.data.snapshot); setMessage(event.data.snapshot.games.length === 4 ? "Four experimental games and four unplayed controls frozen. Review before saving." : `${event.data.snapshot.games.length} experimental games and ${event.data.snapshot.controls.length} unplayed controls frozen. Review before saving.`); }
         else setMessage(event.data.error ?? "Invalid predictor result. Nothing was saved.");
         worker.terminate(); workerRef.current = null; setRunning(false);
       };
       worker.onerror = () => { if (workerRef.current !== worker) return; setMessage("Predictor worker failed. Nothing was saved."); worker.terminate(); workerRef.current = null; setRunning(false); };
-      worker.postMessage({ history, targetDate, seed, now: new Date().toISOString(), forced, excluded,
+      worker.postMessage({ history, targetDate, seed, now: new Date().toISOString(), forced, excluded, terminalDigitBoost,
         ...(useComposition && compositionInput ? {composition: {input: compositionInput, gameCount, countChoice: gameCount === 4 ? "four" : "suggested"}} : {}) });
     } catch (error) { workerRef.current?.terminate(); workerRef.current = null; setRunning(false); setMessage(error instanceof Error ? error.message : "Unable to start predictor."); }
   };
   return <section className="windfall-predictor" aria-label="Windfall Predictor">
     <p className="windfall-predictor__disclaimer"><strong>Entertainment only</strong><br />{WINDFALL_PREDICTOR_DISCLAIMER}</p>
     <p>Experimental · {WINDFALL_PREDICTOR_VERSION} · next target <strong>{targetDate}</strong>. Live features use only the target month's recorded draws. Global WFMQYH is not changed. Earlier completed months supply learned state counts and prior-only audits; no future draw, synthetic training history or guessed audit result is used.</p>
-    <p>Forced: <strong>{list(forced)}</strong> · excluded: <strong>{list(excluded)}</strong>. These apply across all eight suggestions in each row. Only the composition controls explicitly enabled below are additionally inherited; other generator controls are <strong>not applied</strong>. A short window outperforming All History is a hypothesis, not an established property of this model.</p>
+    <p>Forced: <strong>{list(forced)}</strong> · excluded: <strong>{list(excluded)}</strong>. These apply across all eight suggestions in each row. The optional composition controls and the explicit Ending Digit Sequences boost are also supported. Other generator controls are <strong>not applied</strong>. A short window outperforming All History is a hypothesis, not an established property of this model.</p>
     <PredictorCompositionControls enabled={useComposition} available={!!compositionInput} plan={plan} error={planError} count={gameCount} running={running}
       onEnabled={enabled => {setUseComposition(enabled); setAcceptedCount(null);}} />
     {targetLoaded ? <p role="alert">The target or a later real result is already loaded. New pre-draw construction is unavailable for this target; saved receipts still receive their outcome checks.</p>
@@ -189,7 +196,8 @@ export function WindfallPredictorPanel({ history, targetDate, forced, excluded, 
       </div>
     </details>
     {message ? <p role="status">{message}</p> : null}
-    {stale ? <p role="alert">History, target, seed, composition or forced/excluded numbers changed. Create games again before saving; the old receipt is not relabelled.</p> : null}
+    {stale ? <p role="alert">{terminalDigitBoostKey(preview?.terminalDigitBoost) !== terminalDigitBoostKey(terminalDigitBoost)
+      ? "The ending boost changed." : "History, target, seed, composition or forced/excluded numbers changed."} Create games again before saving; the old receipt is not relabelled.</p> : null}
     {preview ? <>
       <WindfallPredictorRecord snapshot={preview} history={history} onSimulate={onSimulate} />
       <div className="windfall-predictor__actions"><label><input type="checkbox" checked={reviewed} disabled={saved} onChange={event => setReviewed(event.target.checked)} />Reviewed by user</label>

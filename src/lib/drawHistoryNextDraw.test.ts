@@ -41,4 +41,10 @@ describe("findNextHistoryDrawDate", () => {
     expect(result.latestRecordedDate).toBe("2026-09-02");
     expect(result.targetDate).toBe("2026-09-04");
   });
+
+  it("advances by calendar days across Melbourne's daylight-saving change", () => {
+    const result = findNextHistoryDrawDate([draw("2026-04-03")], "2026-04-05");
+    expect(result.targetDate).toBe("2026-04-06");
+    expect(result.isFuture).toBe(true);
+  });
 });

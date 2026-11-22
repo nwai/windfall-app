@@ -42,6 +42,19 @@ describe("Evidence Portfolio fixed policy against recorded CSV history", () => {
     expect(options.history).toEqual(history);
   }, 30_000);
 
+  it("freezes manual ending picks without changing history evidence or the unplayed rows", () => {
+    const terminalDigitBoost = { enabled: true, digits: [2, 7] };
+    const boosted = buildEvidencePortfolio({ ...options, terminalDigitBoost });
+    expect(boosted.terminalDigitBoost).toEqual(terminalDigitBoost);
+    expect(isEvidencePortfolioSnapshot(boosted)).toBe(true);
+    expect(boosted.candidates).not.toEqual(snapshot.candidates);
+    expect(boosted.groups).toEqual(snapshot.groups);
+    expect(boosted.shadowBaseline).toEqual(snapshot.shadowBaseline);
+    expect(boosted.challenger).toEqual(snapshot.challenger);
+    expect(scoreEvidencePortfolio(boosted, [...history, target]).status).toBe("scored");
+    expect(auditEvidencePortfolios([{ snapshot: boosted, reviewed: true, savedAt: now, reviewedAt: now }], [...history, target]).eligibleDraws).toBe(0);
+  });
+
   it("replay uses exactly the production construction without a fabricated saved setup", () => {
     const candidates = buildEvidencePortfolioCandidatesForReplay({ history, activeHistory: options.activeHistory,
       targetDate: options.targetDate, seed: options.seed });

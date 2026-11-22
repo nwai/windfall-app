@@ -9,18 +9,18 @@ describe("DGA workflow header", () => {
     const appSource = source("src/App.tsx");
     const nhbSectionStart = appSource.indexOf('panelId="next-hot-blocks"');
     const dgaAnchorStart = appSource.indexOf('<WorkflowAnchor\n        id="workflow-dga"');
-    const dgaSectionStart = appSource.indexOf("{/* [ORDER-ANCHOR] 25 Diamond Grid Analysis (DGA) */}");
+    const dgaSectionStart = appSource.indexOf('<CollapsibleSection\n        title="Diamond Grid Analysis"');
     const patternsStart = appSource.indexOf('<WorkflowAnchor\n        id="workflow-patterns"');
 
     expect(dgaAnchorStart).toBeGreaterThan(-1);
     expect(nhbSectionStart).toBeGreaterThan(dgaAnchorStart);
     expect(dgaSectionStart).toBeGreaterThan(dgaAnchorStart);
-    expect(dgaSectionStart).toBeGreaterThan(nhbSectionStart);
-    expect(patternsStart).toBeGreaterThan(dgaSectionStart);
+    expect(nhbSectionStart).toBeGreaterThan(dgaSectionStart);
+    expect(patternsStart).toBeGreaterThan(nhbSectionStart);
 
-    const nhbSectionBlock = appSource.slice(nhbSectionStart, dgaSectionStart);
+    const nhbSectionBlock = appSource.slice(nhbSectionStart, patternsStart);
     const dgaAnchorBlock = appSource.slice(dgaAnchorStart, dgaSectionStart);
-    const dgaSectionBlock = appSource.slice(dgaSectionStart, patternsStart);
+    const dgaSectionBlock = appSource.slice(dgaSectionStart, nhbSectionStart);
 
     expect(nhbSectionBlock).toContain("NextHotBlocksPanel");
     expect(dgaAnchorBlock).toContain('favoritePanelId="diamond-grid-analysis"');

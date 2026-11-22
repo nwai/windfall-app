@@ -2,6 +2,7 @@ import type { Draw } from "../types";
 import { buildPlanningDrawContext } from "./planningDrawContext";
 import { parseDrawDateToEpoch, sortDrawsChronologically } from "./recentDraws";
 import type { MonthlyBucketKey } from "./monthlyDrawSummary";
+import { formatLatestNeighbourExactCounts, type LatestNeighbourExactCounts } from "./latestNeighbourExactCounts";
 
 export const LATEST_NEIGHBOUR_SUPPORT_TRACE_TAG = "LD±1";
 
@@ -34,6 +35,7 @@ export interface LatestNeighbourMonthlyBucketSets {
 export interface LatestNeighbourSupportOptions {
   enabled?: boolean;
   mode?: LatestNeighbourSupportMode;
+  exactCounts?: LatestNeighbourExactCounts;
   recentWindow?: number;
   maxRecentConsecutiveHits?: number;
   droughtDisqualifyThreshold?: number;
@@ -296,7 +298,7 @@ export function analyzeLatestNeighbourSupport(
   options: LatestNeighbourSupportOptions = {},
 ): LatestNeighbourSupportAnalysis {
   const normalizedOptions = {
-    mode: normalizeMode(options.mode),
+    mode: options.exactCounts ? "pm1pm2" as const : normalizeMode(options.mode),
     recentWindow: normalizePositiveInteger(options.recentWindow, DEFAULT_RECENT_WINDOW),
     maxRecentConsecutiveHits: normalizeNonNegativeInteger(options.maxRecentConsecutiveHits, DEFAULT_MAX_RECENT_CONSECUTIVE_HITS),
     droughtDisqualifyThreshold: normalizeNonNegativeInteger(options.droughtDisqualifyThreshold, DEFAULT_DROUGHT_DISQUALIFY_THRESHOLD),
@@ -405,7 +407,9 @@ export function analyzeLatestNeighbourSupport(
   const targetNumbers = targets.map((target) => target.number);
   if (!monthlyBuckets) warnings.push("monthly bucket state unavailable; terminal-family drought screen skipped");
   const modeLabel = LATEST_NEIGHBOUR_SUPPORT_MODE_LABELS[normalizedOptions.mode];
-  if (targetNumbers.length === 0) warnings.push(`no eligible latest ${modeLabel} targets remained after exclusions/screens; hard rule skipped`);
+  if (targetNumbers.length === 0) warnings.push(options.exactCounts
+    ? `no eligible latest ${modeLabel} targets remained after exclusions/screens; exact counts still apply`
+    : `no eligible latest ${modeLabel} targets remained after exclusions/screens; hard rule skipped`);
 
   const eligiblePreview = targets
     .slice(0, 12)
@@ -416,9 +420,9 @@ export function analyzeLatestNeighbourSupport(
     .map((item) => `${item.number}:${item.reason}`)
     .join(" | ");
   const traceSummary = [
-    `${latestNeighbourSupportTraceTag(normalizedOptions.mode)} ${targetNumbers.length > 0 ? "ON" : "skipped"}`,
+    `${latestNeighbourSupportTraceTag(normalizedOptions.mode)} ${targetNumbers.length > 0 || options.exactCounts ? "ON" : "skipped"}`,
     `latest ${latestDraw.date || "unknown"}`,
-    `requires ≥1 eligible ${modeLabel} target`,
+    options.exactCounts ? `requires ${formatLatestNeighbourExactCounts(options.exactCounts)} across all 8 numbers` : `requires ≥1 eligible ${modeLabel} target`,
     `eligible ${targetNumbers.length}${eligiblePreview ? ` [${eligiblePreview}]` : ""}`,
     `disqualified ${disqualified.length}${disqualifiedPreview ? ` [${disqualifiedPreview}]` : ""}`,
     `recent streak cap ${normalizedOptions.maxRecentConsecutiveHits}/${normalizedOptions.recentWindow}`,

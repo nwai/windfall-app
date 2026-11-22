@@ -1,12 +1,14 @@
 import type { CandidateSet } from "../types";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
 import { buildOddEvenRatioQuotas, candidateOddEvenRatio, parseOddEvenRatio, type OddEvenRatioOption } from "./oddEvenRatios";
+import { isActiveTerminalDigitBoost, sampleSelectedEndings, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 
 export interface RwR45OddEvenOptions {
   ratios: readonly string[];
   ratioOptions?: readonly OddEvenRatioOption[];
   eligibleNumbers: readonly number[];
   forcedNumbers: readonly number[];
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   monthly?: { constraints: MonthlyFrequencyConstraints; buckets: MonthlyBucketSets };
 }
 
@@ -129,7 +131,13 @@ function globalPartition(options: RwR45OddEvenOptions, targets: number[], rng: (
     mainOddCounts.push(count);
     remainingOdd -= count;
   });
-  const shuffledOdds = shuffle(odds, rng), shuffledEvens = shuffle(evens, rng);
+  const boost = options.terminalDigitBoost;
+  const partition = (pool: number[], mainCount: number) => {
+    if (!isActiveTerminalDigitBoost(boost) || !suppSlots) return shuffle(pool, rng);
+    const leftover = sampleSelectedEndings(pool, pool.length - mainCount, rng, boost);
+    return [...shuffle(pool.filter(number => !leftover.includes(number)), rng), ...leftover];
+  };
+  const shuffledOdds = partition(odds, totalOdd), shuffledEvens = partition(evens, totalSlots - totalOdd);
   const suppOdds = shuffledOdds.slice(totalOdd), suppEvens = shuffledEvens.slice(totalSlots - totalOdd);
   let oddCursor = 0, evenCursor = 0;
   return targets.map((target, row) => {
@@ -137,7 +145,9 @@ function globalPartition(options: RwR45OddEvenOptions, targets: number[], rng: (
     const main = [...forcedMain, ...shuffledOdds.slice(oddCursor, oddCursor + count), ...shuffledEvens.slice(evenCursor, evenCursor + mainSlots - count)];
     oddCursor += count;
     evenCursor += mainSlots - count;
-    const supp = [...forcedSupp, ...shuffle(suppOdds, rng).slice(0, suppOdd), ...shuffle(suppEvens, rng).slice(0, suppSlots - suppOdd)];
+    const pick = (pool: number[], count: number) => isActiveTerminalDigitBoost(boost)
+      ? sampleSelectedEndings(pool, count, rng, boost) : shuffle(pool, rng).slice(0, count);
+    const supp = [...forcedSupp, ...pick(suppOdds, suppOdd), ...pick(suppEvens, suppSlots - suppOdd)];
     return { main: sorted(main), supp: sorted(supp), trace: ["PNUaRW45 parity-aware global partition; selected odd/even ratio checked across all 8 numbers."] };
   });
 }
@@ -179,7 +189,9 @@ export function generateRwR45OddEven(options: RwR45OddEvenOptions, rng: () => nu
       const allocation = feasible[index(rng, feasible.length)];
       const group = plan.groups[groupIndex];
       for (const [pool, count] of [[group.odd, allocation.odd], [group.even, allocation.even]] as const) {
-        selected.push(...shuffle(pool, rng).sort((a, b) => (totalUse.get(a) ?? 0) - (totalUse.get(b) ?? 0)).slice(0, count));
+        const boost = options.terminalDigitBoost;
+        const ordered = isActiveTerminalDigitBoost(boost) ? sampleSelectedEndings(pool, pool.length, rng, boost) : shuffle(pool, rng);
+        selected.push(...ordered.sort((a, b) => (totalUse.get(a) ?? 0) - (totalUse.get(b) ?? 0)).slice(0, count));
       }
       remaining -= allocation.odd + allocation.even;
       oddRemaining -= allocation.odd;

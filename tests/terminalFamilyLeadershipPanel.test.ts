@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TerminalFamilyLeadershipPanel, TerminalFamilyLeadershipView } from "../src/components/TerminalFamilyLeadershipPanel";
 import { analyzeTerminalFamilyLeadership } from "../src/lib/terminalFamilyLeadership";
+import { parseCSVorJSON } from "../src/parseCSVorJSON";
+import type { Draw } from "../src/types";
 import { getPanelOwnership, panelCanProvideIndependentPortfolioEvidence } from "../src/lib/evidenceFamilyRegistry";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,6 +56,66 @@ describe("terminal family leadership view", () => {
       expect(container.textContent).toContain("not today’s shortlist");
       expect(container.textContent).toContain("n/a");
       expect(container.textContent).not.toContain("100.0%");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("shows the running and recent ranks side by side with the separate forward D2 ledger", async () => {
+    const container = document.createElement("div"), root = createRoot(container);
+    const d1 = { ...history[0], date: "2026-12-02" };
+    try {
+      await act(async () => root.render(React.createElement(TerminalFamilyLeadershipView, {
+        analysis: analyzeTerminalFamilyLeadership([...history, d1]),
+      })));
+      const carry = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "D1 carry-over")!;
+      await act(async () => carry.click());
+      expect(carry.getAttribute("aria-pressed")).toBe("true");
+      expect(container.textContent).toContain("Running-total leaders");
+      expect(container.textContent).toContain("Recent 3-draw leaders");
+      expect(container.textContent).toContain("D1 leaders: 1, 2, 3");
+      expect(container.textContent).toContain("No forward D2 draws scored yet.");
+      expect(container.textContent).toContain("Awaiting D2");
+      const d2 = { ...history[0], date: "2026-12-04" };
+      await act(async () => root.render(React.createElement(TerminalFamilyLeadershipView, {
+        analysis: analyzeTerminalFamilyLeadership([...history, d1, d2]),
+      })));
+      expect(container.textContent).toContain("1 scored month");
+      expect(container.textContent).toContain("8 hits vs 2.67 expected");
+      expect(container.textContent).not.toContain("Awaiting D2");
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("sorts Strict 6+ by ending rank in both directions without changing shortlist entries", async () => {
+    const container = document.createElement("div"), root = createRoot(container);
+    const csv = parseCSVorJSON(readFileSync("src/windfall_history_lottolyzer.csv", "utf8")) as Draw[];
+    const recorded = analyzeTerminalFamilyLeadership(csv);
+    const month = recorded.months.find(row => row.key === "2026-10")!;
+    const data = { ...recorded, planningMonth: month.key };
+    try {
+      await act(async () => root.render(React.createElement(TerminalFamilyLeadershipView, { analysis: data })));
+      const button = container.querySelector<HTMLButtonElement>('button[aria-label="Strict 6+: Sort by terminal-digit rank"]')!;
+      const header = button.closest("th")!;
+      const rows = () => [...header.closest("table")!.querySelectorAll("tbody tr")];
+      const order = () => rows().map(row => row.querySelector("th")!.textContent);
+      const results = () => Object.fromEntries(rows().map(row => [row.querySelector("th")!.textContent!, row.querySelector("td:nth-last-child(2)")!.textContent]));
+      const initialOrder = order(), strict = results();
+      expect(Object.values(strict).some(text => text?.includes("rank "))).toBe(true);
+      await act(async () => button.click());
+      expect(header.getAttribute("aria-sort")).toBe("ascending");
+      const ranks = () => rows().map(row => Number(row.children[4].textContent));
+      expect(ranks()[0]).toBe(1);
+      expect(ranks()).toEqual([...ranks()].sort((a, b) => a - b));
+      expect(results()).toEqual(strict);
+      await act(async () => button.click());
+      expect(header.getAttribute("aria-sort")).toBe("descending");
+      expect(ranks()).toEqual([...ranks()].sort((a, b) => b - a));
+      expect(results()).toEqual(strict);
+      await act(async () => button.click());
+      expect(header.getAttribute("aria-sort")).toBe("none");
+      expect(order()).toEqual(initialOrder);
+      await act(async () => root.render(React.createElement(TerminalFamilyLeadershipView, {
+        analysis: analyzeTerminalFamilyLeadership(history.slice(0, 2)),
+      })));
+      expect(button.disabled).toBe(true);
     } finally { await act(async () => root.unmount()); }
   });
 

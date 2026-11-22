@@ -24,6 +24,7 @@ import {
 import { scoreMonthEndCarryOverCandidate } from "./lib/monthEndCarryOver";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketKey } from "./lib/monthlyDrawSummary";
 import { weightedSampleWithoutReplacement } from "./lib/weightedSample";
+import { terminalDigitBoostTrace, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "./lib/terminalDigitSelectionBoost";
 import {
   analyzeBucketCoveragePlanner,
   buildBucketCoverageGenerationPlan,
@@ -59,6 +60,7 @@ import {
   latestNeighbourSupportTraceTag,
   type LatestNeighbourSupportOptions,
 } from "./lib/latestNeighbourSupport";
+import { buildLatestNeighbourExactCountPlan, formatLatestNeighbourExactCounts } from "./lib/latestNeighbourExactCounts";
 import {
   formatRepeatedTerminalDigitFamilyRule,
   normalizeRepeatedTerminalDigitFamilyRule,
@@ -232,7 +234,7 @@ export function generateCandidates(
   d1TerminalMomentumProfile?: D1TerminalMomentumGenerationProfile,
   /** Optional progress callback used by the worker to expose accepted partial results. */
   progressSetter?: GenerateCandidatesProgressSetter,
-  /** Default-off experimental rule requiring at least one eligible latest-draw neighbour support number. */
+  /** Default-off latest-draw neighbour support: minimum one or separate exact counts. */
   latestNeighbourSupportOptions?: LatestNeighbourSupportOptions,
   /** Default-off strict drought-break shortlist quota, optionally advised by SDSR. */
   strictDroughtQuotaOptions?: StrictDroughtQuotaGenerationOptions,
@@ -249,7 +251,9 @@ export function generateCandidates(
   terminalRunRuleOptions?: TerminalRunRuleOptions,
   samplingAuditOptions?: GeneratorSamplingAuditOptions,
   selectedTerminalRule?: SelectedTerminalRule,
+  terminalDigitBoost?: TerminalDigitSelectionBoost,
 ): GenerateCandidatesResult {
+  if (terminalDigitBoost) traceSetter(terminalDigitBoostTrace("Main generator", terminalDigitBoost, "sampling weight for eligible mains and supps"));
 
   if (DEBUG) {
     console.log('[generateCandidates] args snapshot', {
@@ -589,8 +593,10 @@ export function generateCandidates(
     }
   }
 
+  const latestNeighbourExactCounts = latestNeighbourSupportOptions?.enabled ? latestNeighbourSupportOptions.exactCounts : undefined;
   const latestNeighbourSupport = analyzeLatestNeighbourSupport(history, monthlyBucketOptions?.buckets, {
     ...latestNeighbourSupportOptions,
+    supportBoostFactor: latestNeighbourExactCounts ? 1 : latestNeighbourSupportOptions?.supportBoostFactor,
     terminalRuleActive: {
       0: hasActiveTerminalCoordinationRule(mainZeroOptions),
       5: hasActiveTerminalCoordinationRule(mainFiveOptions),
@@ -866,6 +872,7 @@ export function generateCandidates(
       droughtGovernor: droughtEvidenceGovernorMultiplier(n, droughtEvidenceGovernorProfile),
       monthlyGovernor: monthlyBucketTransitionGovernorMultiplier(n, monthlyBucketTransitionGovernorProfile),
       D1: d1TerminalMomentumMultiplier(n, d1TerminalMomentumProfile),
+      selectedEnding: terminalDigitSelectionFactor(n, terminalDigitBoost),
       neighbour: latestNeighbourSupport.active && latestNeighbourSupportSet.has(n) ? latestNeighbourSupport.supportBoostFactor : 1,
       strictQuota: strictDroughtQuotaActive && strictDroughtQuotaSet.has(n) ? strictDroughtQuotaMultiplier(n) : 1,
       empiricalQuota: empiricalDroughtQuotaActive && empiricalDroughtQuotaSet.has(n) ? empiricalDroughtQuotaMultiplier(n) : 1,
@@ -944,6 +951,16 @@ export function generateCandidates(
   const monthlyUndrawnSet = monthlyBucketOptions?.boostPenalize ? monthlyBucketOptions.buckets.undrawn : null;
   const suppBasePool = Array.from({ length: 45 }, (_, i) => i + 1)
     .filter(n => !fullExcludedSet.has(n) && !(monthlyUndrawnSet?.has(n)));
+
+  const exactNeighbourPlan = latestNeighbourExactCounts
+    ? buildLatestNeighbourExactCountPlan(latestNeighbourSupport, latestNeighbourExactCounts, suppBasePool) : null;
+  const initialNeighbourAllocation = exactNeighbourPlan?.allocationsFor(forcedClean);
+  if (exactNeighbourPlan && latestNeighbourExactCounts && initialNeighbourAllocation) {
+    const error = exactNeighbourPlan.errorFor(forcedClean, initialNeighbourAllocation.allocations.length > 0);
+    if (error) return blocked(error);
+    const { pm1, pm2, both, neither } = exactNeighbourPlan.availability;
+    traceSetter(`[TRACE] Latest neighbour separate counts: ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}; eligible ±1 ${pm1}, ±2 ${pm2}, both ${both}, neither ${neither}; ${digitWidthTargets.enabled ? "hard count check after digit-width construction" : "constructive fill after monthly/drought seeds"}. A shared target counts at both distances and uses one slot. Neighbour boost not applied.`);
+  }
 
   // Pre-compute history bitmasks for fast Hamming/Jaccard checks in the hot loop
   const histBitmasks = precomputeHistoryBitmasks(history);
@@ -1097,7 +1114,20 @@ export function generateCandidates(
       }
     }
 
-    if (digitWidthTargets.enabled && digitWidthTargets.scope === "mainAndSupp") {
+    if (exactNeighbourPlan && initialNeighbourAllocation && !digitWidthTargets.enabled) {
+      const seeded = [...main, ...supp];
+      const { remaining, allocations } = seeded.length === forcedClean.length
+        ? initialNeighbourAllocation : exactNeighbourPlan.allocationsFor(seeded);
+      if (!allocations.length) { stats.latestNeighbourSupport++; continue; }
+      let draw = rng() * allocations.reduce((sum, allocation) => sum + allocation.combinations, 0);
+      const allocation = allocations.find(({ combinations }) => (draw -= combinations) < 0) ?? allocations[allocations.length - 1];
+      const picks = allocation.counts.flatMap((count, i) => drawWeightedUnique(remaining[i], count, true));
+      if (picks.length + seeded.length !== 8) { stats.latestNeighbourSupport++; continue; }
+      const shuffled = shuffledIntegerRange(0, picks.length - 1).map(i => picks[i]);
+      const mainSlots = 6 - main.length;
+      main.push(...shuffled.slice(0, mainSlots));
+      supp.push(...shuffled.slice(mainSlots));
+    } else if (digitWidthTargets.enabled && digitWidthTargets.scope === "mainAndSupp") {
       const countedSeedNumbers = [...main, ...supp];
       const seedSingleCount = countSingleDigitNumbers(countedSeedNumbers);
       const seedTwoDigitCount = countedSeedNumbers.length - seedSingleCount;
@@ -1303,7 +1333,11 @@ export function generateCandidates(
       if (hits < minFromRecentUnionM) { stats.repeatUnion++; continue; }
     }
 
-    if (!candidateSatisfiesLatestNeighbourSupport(nums8, latestNeighbourSupport)) {
+    const neighbourCounts = exactNeighbourPlan?.countsFor(nums8);
+    const passesNeighbourRule = latestNeighbourExactCounts && neighbourCounts
+      ? neighbourCounts.pm1 === latestNeighbourExactCounts.pm1 && neighbourCounts.pm2 === latestNeighbourExactCounts.pm2
+      : candidateSatisfiesLatestNeighbourSupport(nums8, latestNeighbourSupport);
+    if (!passesNeighbourRule) {
       stats.latestNeighbourSupport++;
       continue;
     }
@@ -1523,7 +1557,9 @@ export function generateCandidates(
       `[TRACE] Repeated Terminal Digit Families rule: ${formatRepeatedTerminalDigitFamilyRule(repeatedTerminalDigitFamilyRule)} rejects=${stats.repeatedTerminalFamilies}; accepted repeated-family count ${familyCounts} (${(familyCounts / acceptedCandidateCount).toFixed(2)} per candidate)`
     );
   }
-  if (latestNeighbourSupport.enabled) {
+  if (latestNeighbourExactCounts) {
+    traceSetter(`[TRACE] Latest neighbour separate counts results: ${candidates.length} accepted with ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}; rejects=${stats.latestNeighbourSupport}.`);
+  } else if (latestNeighbourSupport.enabled) {
     const acceptedCandidateCount = Math.max(1, candidates.length);
     const hits = candidates.reduce((sum, candidate) => {
       return sum + [...candidate.main, ...candidate.supp].filter((number) => latestNeighbourSupportSet.has(number)).length;

@@ -16,7 +16,9 @@ import type { SelectedTerminalRule } from "./selectedTerminalRule";
 import { normalizeTerminalShapeSelectionMode, type TerminalShapeSelectionMode } from "./terminalShapeQuotas";
 import { normalizeMonthlyOriginTargetMode, type MonthlyOriginScope, type MonthlyOriginTargetMode, type monthlyOriginSnapshot } from "./monthlyBucketOriginProfile";
 import type { PreviousNeighbourAtlasEvidenceSnapshot } from "./previousNeighbourAtlasEvidence";
+import { normalizeLatestNeighbourCountSettings, type LatestNeighbourCountSettings } from "./latestNeighbourExactCounts";
 import { normalizeDroughtEvidenceGovernorMode, normalizeDroughtEvidenceGovernorSettings, type DroughtEvidenceGovernorMode, type DroughtEvidenceGovernorSettings } from "./droughtEvidenceGovernor";
+import { normalizeTerminalDigitSelectionBoost, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 import { normalizeWeightedTargetNumbers, normalizeWeightedTargets } from "./weightedTargets";
 import { normalizeMonthlyBucketTransitionGovernorMode, type MonthlyBucketTransitionGovernorMode } from "./monthlyBucketTransitionGovernor";
 
@@ -287,6 +289,7 @@ export interface AppPresetSnapshot {
   mainNineSetMode?: "off" | "atLeast" | "exactly" | "atMost";
   mainBucketBoosts?: Partial<Record<MainEndingDigitBucketKey, number | MainBucketBoostSnapshot>>;
   mainDecadeBiases?: Partial<Record<MainDecadeBucketKey, number>>;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   digitWidthConstraintEnabled?: boolean;
   digitWidthSingleDigitPercent?: number;
   digitWidthScope?: "main" | "mainAndSupp";
@@ -355,6 +358,7 @@ export interface AppPresetSnapshot {
   previousNeighbourConstraintNumbers?: number[];
   latestNeighbourSupportEnabled?: boolean;
   latestNeighbourSupportMode?: "pm1" | "pm1pm2";
+  latestNeighbourCountSettings?: LatestNeighbourCountSettings;
   strictDroughtQuotaMode?: "off" | "manual" | "advised";
   strictDroughtQuotaManualMin?: number;
   strictDroughtQuotaEffectiveMin?: number;
@@ -562,6 +566,7 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
 
   const normalized: AppPresetSnapshot = {
     ...snapshot,
+    ...(snapshot.terminalDigitBoost ? { terminalDigitBoost: normalizeTerminalDigitSelectionBoost(snapshot.terminalDigitBoost) } : {}),
     userSelectedNumbers,
     hotColdRankingSettings: snapshot.hotColdRankingSettings
       ? normalizeHotColdRankingSettings(snapshot.hotColdRankingSettings) : undefined,
@@ -625,6 +630,7 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
     previousNeighbourConstraintNumbers: normalizeWeightedTargetNumbers(snapshot.previousNeighbourConstraintNumbers).slice(0, 8),
     latestNeighbourSupportEnabled: !!snapshot.latestNeighbourSupportEnabled,
     latestNeighbourSupportMode: snapshot.latestNeighbourSupportMode === "pm1pm2" ? "pm1pm2" : "pm1",
+    latestNeighbourCountSettings: normalizeLatestNeighbourCountSettings(snapshot.latestNeighbourCountSettings),
     strictDroughtQuotaMode: snapshot.strictDroughtQuotaMode === "manual" || snapshot.strictDroughtQuotaMode === "advised"
       ? snapshot.strictDroughtQuotaMode
       : "off",

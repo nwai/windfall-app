@@ -1,0 +1,61 @@
+.windfall-undrawn-reminder {
+  display: grid;
+  gap: 5px;
+  margin-block: 12px;
+  padding: 10px 12px;
+  border: 1px solid #d29743;
+  border-inline-start: 5px solid #a3540a;
+  border-radius: 8px;
+  background: #fff4d9;
+  color: #582d0c;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.windfall-undrawn-reminder__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.windfall-undrawn-reminder__stage {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #874308;
+  color: white;
+  font-weight: 700;
+}
+
+.windfall-undrawn-reminder h3 {
+  margin: 0;
+  font-size: 16px;
+  color: inherit;
+}
+
+.windfall-undrawn-reminder p {
+  margin: 0;
+}
+
+.windfall-undrawn-reminder__note {
+  font-size: 12px;
+}
+
+.windfall-undrawn-reminder__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.windfall-undrawn-reminder__actions .windfall-hig-button {
+  max-width: 100%;
+  letter-spacing: 0;
+}
+
+@media (pointer: coarse) {
+  .windfall-undrawn-reminder__actions .windfall-hig-button {
+    min-height: 44px;
+  }
+}

@@ -15,6 +15,7 @@ import {
   type OddEvenRatioSummary,
 } from "./oddEvenRatios";
 import { weightedSampleWithoutReplacement } from "./weightedSample";
+import { terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 
 const MIN_NUMBER = 1;
 const MAX_NUMBER = 45;
@@ -523,6 +524,7 @@ export function generatePasteWeightedCandidates(
     candidateCount: number;
     rng?: () => number;
     constraints?: PasteWeightedCandidateConstraints;
+    terminalDigitBoost?: TerminalDigitSelectionBoost;
   },
 ): PasteWeightedGenerationResult {
   const parsed = parsePastedCandidateNumbers(input);
@@ -599,7 +601,7 @@ export function generatePasteWeightedCandidates(
 
   const eligibleNumbers = numbers.filter((number) => isAllowedByExclusions(number, constraints));
   const fillerNumbers = eligibleNumbers.filter((number) => !forcedNumbers.includes(number));
-  const fillerWeights = fillerNumbers.map((number) => weightByNumber.get(number) ?? 0);
+  const fillerWeights = fillerNumbers.map((number) => (weightByNumber.get(number) ?? 0) * terminalDigitSelectionFactor(number, options.terminalDigitBoost));
   const stageIdmWarnings = stageIdmConstraint?.enabled
     ? stageIdmConstraintWarnings(eligibleNumbers, stageIdmConstraint, stageIdmTargetCounts)
     : [];

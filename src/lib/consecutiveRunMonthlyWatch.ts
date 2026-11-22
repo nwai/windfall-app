@@ -8,6 +8,7 @@ import {
   monthLabelFromDateParts,
   parseDrawDateParts,
 } from "./planningDrawContext";
+import { sortDrawsChronologically } from "./recentDraws";
 import {
   buildEmpiricalDroughtQuotaShortlist,
   buildStrictDroughtQuotaShortlist,
@@ -29,10 +30,13 @@ export interface ConsecutiveNumberRun {
   numbers: number[];
 }
 
-export interface ConsecutiveRunOccurrence {
+export interface ConsecutiveRunDrawEvidence {
+  drawId: number;
   date: string;
   monthLabel: string;
   drawOrdinal: number;
+  main: readonly number[];
+  supp: readonly number[];
   runs: ConsecutiveNumberRun[];
 }
 
@@ -43,7 +47,8 @@ export interface ConsecutiveRunMonthRow {
   recordedDrawOrdinals: number[];
   complete: boolean;
   firstOccurrenceOrdinal: number | null;
-  occurrences: ConsecutiveRunOccurrence[];
+  recordedDraws: ConsecutiveRunDrawEvidence[];
+  occurrences: ConsecutiveRunDrawEvidence[];
 }
 
 export type ConsecutiveRunSampleQuality = "No sample" | "Very thin" | "Thin" | "Developing";
@@ -61,6 +66,7 @@ export interface ConsecutiveRunStageRow {
   exactRandomDrawRate: number;
   exactRandomCumulativeRate: number;
   sampleQuality: ConsecutiveRunSampleQuality;
+  sourceDraws: (ConsecutiveRunDrawEvidence & { firstRisk: boolean })[];
 }
 
 export interface ConsecutiveRunCurrentState {
@@ -71,7 +77,7 @@ export interface ConsecutiveRunCurrentState {
   completedDrawCount: number;
   observationCompleteThroughLatestDraw: boolean;
   firstOccurrenceOrdinal: number | null;
-  occurrences: ConsecutiveRunOccurrence[];
+  occurrences: ConsecutiveRunDrawEvidence[];
   nextStageEvidence: ConsecutiveRunStageRow | null;
 }
 
@@ -106,6 +112,11 @@ export interface ConsecutiveRunDroughtStageRow {
   sequenceTrials: number;
   familyRows: ConsecutiveRunDroughtFamilyRow[];
   sampleQuality: ConsecutiveRunSampleQuality;
+  sourceDraws: ConsecutiveRunDroughtDrawEvidence[];
+}
+
+export interface ConsecutiveRunDroughtDrawEvidence extends ConsecutiveRunDrawEvidence {
+  droughtMatches: { run: ConsecutiveNumberRun; strict: number[]; empirical: number[] }[];
 }
 
 export interface ConsecutiveRunDroughtCrossCheck {
@@ -155,6 +166,7 @@ export interface ConsecutiveRunMonthlyWatchOptions {
 
 interface ValidatedDraw {
   draw: Draw;
+  drawId: number;
   date: string;
   timestamp: number;
   monthLabel: string;
@@ -162,6 +174,16 @@ interface ValidatedDraw {
   expectedDrawCount: number;
   runs: ConsecutiveNumberRun[];
 }
+
+const drawEvidence = (row: ValidatedDraw): ConsecutiveRunDrawEvidence => ({
+  drawId: row.drawId,
+  date: row.date,
+  monthLabel: row.monthLabel,
+  drawOrdinal: row.drawOrdinal,
+  main: row.draw.main,
+  supp: row.draw.supp,
+  runs: row.runs,
+});
 
 const combinationCount = (n: number, k: number): number => {
   if (!Number.isInteger(n) || !Number.isInteger(k) || k < 0 || k > n) return 0;
@@ -259,6 +281,11 @@ const prepareHistory = (history: readonly Draw[]): {
 } => {
   const validDraws: ValidatedDraw[] = [];
   const seenDates = new Set<string>();
+  // Keep DGA's full real-history numbering before filtering the analytical sample.
+  const drawIds = new Map<Draw, number>();
+  sortDrawsChronologically(history.filter((draw) => !draw.isSimulated)).forEach((draw, index) => {
+    if (!drawIds.has(draw)) drawIds.set(draw, index + 1);
+  });
   let excludedHistoryRows = 0;
   let simulatedRowsIgnored = 0;
 
@@ -290,6 +317,7 @@ const prepareHistory = (history: readonly Draw[]): {
     const monthLabel = monthLabelFromDateParts(parts);
     validDraws.push({
       draw: { ...draw, date },
+      drawId: drawIds.get(draw)!,
       date,
       timestamp: new Date(parts.year, parts.month - 1, parts.day).getTime(),
       monthLabel,
@@ -335,8 +363,7 @@ const poissonBinomialTail = (probabilities: readonly number[], observed: number)
 };
 
 interface ConsecutiveRunDroughtTrial {
-  targetDate: string;
-  drawOrdinal: number;
+  target: ValidatedDraw;
   run: ConsecutiveNumberRun;
   observed: Record<ConsecutiveRunDroughtFamily, boolean>;
   expected: Record<ConsecutiveRunDroughtFamily, number>;
@@ -460,8 +487,7 @@ const buildDroughtKeyCrossCheck = (
         return "neither";
       });
       trials.push({
-        targetDate: target.date,
-        drawOrdinal: target.drawOrdinal,
+        target,
         run,
         observed: {
           strict: run.numbers.some((number) => strictSet.has(number)),
@@ -504,18 +530,30 @@ const buildDroughtKeyCrossCheck = (
 
   const stageGroups = new Map<number, ConsecutiveRunDroughtTrial[]>();
   trials.forEach((trial) => {
-    const rows = stageGroups.get(trial.drawOrdinal) ?? [];
+    const rows = stageGroups.get(trial.target.drawOrdinal) ?? [];
     rows.push(trial);
-    stageGroups.set(trial.drawOrdinal, rows);
+    stageGroups.set(trial.target.drawOrdinal, rows);
   });
   const stageRows = [...stageGroups.entries()]
-    .map(([drawOrdinal, rows]): ConsecutiveRunDroughtStageRow => ({
-      drawOrdinal,
-      targetDraws: new Set(rows.map((row) => row.targetDate)).size,
-      sequenceTrials: rows.length,
-      familyRows: summarizeDroughtFamilies(rows),
-      sampleQuality: sampleQuality(rows.length),
-    }))
+    .map(([drawOrdinal, rows]): ConsecutiveRunDroughtStageRow => {
+      const byTarget = new Map<ValidatedDraw, ConsecutiveRunDroughtDrawEvidence["droughtMatches"]>();
+      for (const { target, run, memberSources } of rows) {
+        const matches = byTarget.get(target) ?? [];
+        matches.push({ run,
+          strict: run.numbers.filter((_, index) => memberSources[index] === "strict-only" || memberSources[index] === "both"),
+          empirical: run.numbers.filter((_, index) => memberSources[index] === "empirical-only" || memberSources[index] === "both"),
+        });
+        byTarget.set(target, matches);
+      }
+      return {
+        drawOrdinal,
+        targetDraws: byTarget.size,
+        sequenceTrials: rows.length,
+        familyRows: summarizeDroughtFamilies(rows),
+        sampleQuality: sampleQuality(rows.length),
+        sourceDraws: [...byTarget].map(([target, droughtMatches]) => ({ ...drawEvidence(target), droughtMatches })),
+      };
+    })
     .sort((left, right) => left.drawOrdinal - right.drawOrdinal);
 
   const warnings: string[] = [];
@@ -571,14 +609,8 @@ export const analyzeConsecutiveRunMonthlyWatch = (
     .map(([monthLabel, rows]): ConsecutiveRunMonthRow => {
       rows.sort((left, right) => left.timestamp - right.timestamp);
       const expectedDrawCount = rows[0]?.expectedDrawCount ?? countScheduledDrawsInMonth(monthLabel);
-      const occurrences = rows
-        .filter((draw) => draw.runs.length > 0)
-        .map((draw) => ({
-          date: draw.date,
-          monthLabel,
-          drawOrdinal: draw.drawOrdinal,
-          runs: draw.runs,
-        }));
+      const recordedDraws = rows.map(drawEvidence);
+      const occurrences = recordedDraws.filter((draw) => draw.runs.length > 0);
       const ordinals = new Set(rows.map((draw) => draw.drawOrdinal));
       return {
         monthLabel,
@@ -589,6 +621,7 @@ export const analyzeConsecutiveRunMonthlyWatch = (
           && rows.length >= expectedDrawCount
           && ordinals.size >= expectedDrawCount,
         firstOccurrenceOrdinal: occurrences[0]?.drawOrdinal ?? null,
+        recordedDraws,
         occurrences,
       };
     })
@@ -629,6 +662,9 @@ export const analyzeConsecutiveRunMonthlyWatch = (
       exactRandomDrawRate: exact.probability,
       exactRandomCumulativeRate: 1 - ((1 - exact.probability) ** drawOrdinal),
       sampleQuality: sampleQuality(firstRiskMonths.length),
+      sourceDraws: eligibleMonths.flatMap((month) => month.recordedDraws
+        .filter((draw) => draw.drawOrdinal === drawOrdinal)
+        .map((draw) => ({ ...draw, firstRisk: month.firstOccurrenceOrdinal === null || month.firstOccurrenceOrdinal >= drawOrdinal }))),
     });
   }
 

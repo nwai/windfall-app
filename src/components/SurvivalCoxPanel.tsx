@@ -280,8 +280,9 @@ export const SurvivalCoxPanel: React.FC<SurvivalCoxPanelProps> = ({
       covariate: cov,
       coef,
       "exp(coef)": Math.exp(coef),
-      z: 0,
-      p: 1,
+      se: res.stdErrors[cov],
+      z: res.zScores[cov],
+      p: res.pValues[cov],
     }));
     setSummary(summ);
     setHazardRatios(
@@ -613,6 +614,8 @@ export const SurvivalCoxPanel: React.FC<SurvivalCoxPanelProps> = ({
                   <th style={{ textAlign: "left", padding: 6, borderBottom: "1px solid #ccc" }}>Covariate</th>
                   <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #ccc" }}>β</th>
                   <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #ccc" }}>exp(β)</th>
+                  <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #ccc" }}>z</th>
+                  <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #ccc" }}>p</th>
                   {hasStdCols && (
                     <>
                       <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #ccc" }}>β per 1 SD</th>
@@ -635,6 +638,8 @@ export const SurvivalCoxPanel: React.FC<SurvivalCoxPanelProps> = ({
                       <td style={{ padding: 6 }}>{cov}</td>
                       <td style={{ padding: 6, textAlign: "right" }}>{coef.toFixed(4)}</td>
                       <td style={{ padding: 6, textAlign: "right" }}>{expb.toFixed(4)}</td>
+                      <td style={{ padding: 6, textAlign: "right" }}>{Number.isFinite(Number(row.z)) ? Number(row.z).toFixed(2) : "—"}</td>
+                      <td style={{ padding: 6, textAlign: "right" }}>{Number.isFinite(Number(row.p)) ? (Number(row.p) < 0.001 ? "<0.001" : Number(row.p).toFixed(3)) : "—"}</td>
                       {hasStdCols && (
                         <>
                           <td style={{ padding: 6, textAlign: "right" }}>{bsd !== undefined ? bsd.toFixed(4) : "—"}</td>
@@ -648,6 +653,11 @@ export const SurvivalCoxPanel: React.FC<SurvivalCoxPanelProps> = ({
               </tbody>
             </table>
           </div>
+          {diag?.path_used !== "python" && (
+            <div style={{ marginTop: 6, fontSize: 11, color: "#444" }}>
+              JS fit: β is per 1 SD of each covariate; z and p are Wald values from the penalized information matrix (approximate, not corrected for the ridge penalty or for repeated spells per number). They describe this fit only and are not evidence that a number is more likely to be drawn.
+            </div>
+          )}
           {diag?.standardized_reporting && (
             <div style={{ marginTop: 6, fontSize: 11, color: "#444" }}>
               Standardized metrics computed (see diag.feature_stats for mean/std).

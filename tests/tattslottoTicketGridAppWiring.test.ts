@@ -5,16 +5,16 @@ import { describe, expect, it } from "vitest";
 const readAppSource = () => readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
 
 describe("Tattslotto ticket grid replay app wiring", () => {
-  it("renders the panel under the DGA workflow after Next Hot Blocks and before Diamond Grid Analysis", () => {
+  it("renders the panel under the DGA workflow after Next Hot Blocks", () => {
     const appSource = readAppSource();
     const nextHotBlocksIndex = appSource.indexOf('panelId="next-hot-blocks"');
     const ticketReplayIndex = appSource.indexOf('panelId="tattslotto-ticket-grid-replay"');
-    const dgaIndex = appSource.indexOf("{/* [ORDER-ANCHOR] 25 Diamond Grid Analysis (DGA) */}");
 
     expect(appSource.includes('import { TattslottoTicketGridReplayPanel } from "./components/TattslottoTicketGridReplayPanel";')).toBe(true);
     expect(nextHotBlocksIndex).toBeGreaterThanOrEqual(0);
     expect(ticketReplayIndex).toBeGreaterThan(nextHotBlocksIndex);
-    expect(dgaIndex).toBeGreaterThan(ticketReplayIndex);
+    expect(nextHotBlocksIndex).toBeGreaterThan(appSource.indexOf('id="workflow-dga"'));
+    expect(ticketReplayIndex).toBeLessThan(appSource.indexOf('id="workflow-patterns"'));
   });
 
   it("passes realFilteredHistory and read-only candidate rows without wiring app-state setters", () => {

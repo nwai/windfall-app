@@ -9,6 +9,7 @@ import { filterRowsForHistoryBaselines } from "./monthlyAverageScope";
 import { analyzeMonthlyStageEvidence } from "./monthlyStageEvidenceAudit";
 import { datePartsToIso, isScheduledDrawDate, parseDrawDateParts, countScheduledDrawsInMonth } from "./planningDrawContext";
 import { computeWeekdayWindfallPrizeDivision, computeWeekdayWindfallPrizeHits } from "./prizeDivisions";
+import { isActiveTerminalDigitBoost, sampleSelectedEndings, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 
 export const EVIDENCE_PORTFOLIO_MODEL = "EP-1";
 export const EVIDENCE_PORTFOLIO_CHALLENGER = "EP-R1";
@@ -59,6 +60,7 @@ export interface EvidencePortfolioSnapshot {
   poolSize: number;
   appliedConstraints: { forced: number[]; excluded: number[] };
   settingsSnapshot: AppPresetSnapshot;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   groups: PortfolioEvidenceGroup[];
   familyAvailability: Array<{ family: EvidenceFamilyId; label: string; status: "included" | "unavailable" | "context"; reason: string }>;
   numberBuckets: number[];
@@ -87,6 +89,7 @@ export interface BuildEvidencePortfolioOptions {
   settingsSnapshot: AppPresetSnapshot;
   forcedNumbers?: readonly number[];
   excludedNumbers?: readonly number[];
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
 }
 
 export const portfolioIsoDate = (value: string): string => {
@@ -228,7 +231,7 @@ const challengerGroups = (groups: PortfolioEvidenceGroup[], active: Draw[]): Por
   });
 };
 
-const makePool = (forced: number[], excluded: number[], seed: number): number[][] => {
+const makePool = (forced: number[], excluded: number[], seed: number, boost?: TerminalDigitSelectionBoost): number[][] => {
   const eligible = allNumbers().filter(number => !excluded.includes(number) && !forced.includes(number));
   if (forced.length > 8) throw new Error("At most eight forced inclusions can fit in an eight-number portfolio candidate.");
   if (forced.some(number => excluded.includes(number))) throw new Error("A number is both forced and excluded. Resolve the conflict before building a portfolio.");
@@ -238,7 +241,7 @@ const makePool = (forced: number[], excluded: number[], seed: number): number[][
   const seen = new Set<string>();
   for (let attempt = 0; attempt < EVIDENCE_PORTFOLIO_POOL_SIZE * 12 && pool.length < EVIDENCE_PORTFOLIO_POOL_SIZE; attempt += 1) {
     const remaining = eligible.slice();
-    const numbers = forced.slice();
+    const numbers = [...forced, ...(boost ? sampleSelectedEndings(eligible, 8 - forced.length, rng, boost) : [])];
     while (numbers.length < 8) {
       const index = Math.floor(rng() * remaining.length);
       numbers.push(remaining.splice(index, 1)[0]);
@@ -360,8 +363,11 @@ export const buildEvidencePortfolioComparisonForReplay = (options: Omit<Portfoli
 export const buildEvidencePortfolio = (options: BuildEvidencePortfolioOptions): EvidencePortfolioSnapshot => {
   if (!Number.isFinite(Date.parse(options.now))) throw new Error("A valid freeze time is required.");
   const { targetDate, targetParts, prepared, history, active, forced, excluded, pool, evidence, candidates, latest, cutoff } = buildPortfolioConstruction(options);
+  const boost = isActiveTerminalDigitBoost(options.terminalDigitBoost) ? options.terminalDigitBoost : undefined;
+  const livePool = boost ? makePool(forced, excluded, options.seed, boost) : pool;
+  const liveCandidates = boost ? selectPortfolio(livePool, evidence.groups, history, active) : candidates;
   const shadowBaseline = buildShadowBaseline(pool, options.seed);
-  const ablations = buildAblations(pool, evidence.groups, history, active);
+  const ablations = buildAblations(livePool, evidence.groups, history, active);
   const revised = challengerGroups(evidence.groups, active);
   const challenger: PortfolioChallenger = { modelVersion: EVIDENCE_PORTFOLIO_CHALLENGER, groups: revised,
     candidates: selectPortfolio(pool, revised, history, active, undefined, true), ablations: buildAblations(pool, revised, history, active, true) };
@@ -370,12 +376,13 @@ export const buildEvidencePortfolio = (options: BuildEvidencePortfolioOptions): 
   const included = new Set(evidence.groups.filter(group => group.active).flatMap(group => group.familyIds));
   return {
     format: EVIDENCE_PORTFOLIO_FORMAT, version: 1, modelVersion: EVIDENCE_PORTFOLIO_MODEL, registryVersion: EVIDENCE_PORTFOLIO_VERSION,
-    id: `ep-${hash(`${EVIDENCE_PORTFOLIO_MODEL}|${targetDate}|${options.now}|${options.seed}|${fingerprint}|${portfolioHistoryFingerprint(active)}|${forced}|${excluded}`)}`, frozenAt: options.now, targetDate,
+    id: `ep-${hash(`${EVIDENCE_PORTFOLIO_MODEL}|${targetDate}|${options.now}|${options.seed}|${fingerprint}|${portfolioHistoryFingerprint(active)}|${forced}|${excluded}${boost ? `|endings:${boost.digits}` : ""}`)}`, frozenAt: options.now, targetDate,
     targetOrdinal: countScheduledDrawsInMonth(targetDate.slice(0, 7), targetParts.day), monthLength: countScheduledDrawsInMonth(targetDate.slice(0, 7)),
     cutoffDate: cutoff, cutoffDraw: latest, historyFingerprint: fingerprint,
     scopes: { allReal: history.length, baseline: evidence.baseline.length, active: active.length, activeDates: active.map(draw => portfolioIsoDate(draw.date)), windowLabel: options.windowLabel },
-    seed: options.seed, poolSize: pool.length, appliedConstraints: { forced, excluded }, settingsSnapshot: JSON.parse(JSON.stringify(options.settingsSnapshot)),
-    groups: evidence.groups, numberBuckets: evidence.buckets, candidates, shadowBaseline, ablations, challenger, formalTimingEligible,
+    seed: options.seed, poolSize: livePool.length, appliedConstraints: { forced, excluded }, settingsSnapshot: JSON.parse(JSON.stringify(options.settingsSnapshot)),
+    ...(boost ? { terminalDigitBoost: boost } : {}),
+    groups: evidence.groups, numberBuckets: evidence.buckets, candidates: liveCandidates, shadowBaseline, ablations, challenger, formalTimingEligible,
     familyAvailability: EVIDENCE_FAMILY_REGISTRY.map(family => ({ family: family.id, label: family.title, status: included.has(family.id) ? "included" : family.id === "monthly-stage" ? "unavailable" : "context", reason: included.has(family.id) ? "Included once through the frozen group contribution." : family.id === "monthly-stage" ? evidence.groups[3].reason : "EP-1 has no separate validated adapter for this family. Related counts, user state and downstream aggregators cannot add extra support." })),
     warnings: [...prepared.warnings, ...(!formalTimingEligible ? ["Frozen on or after the target Melbourne calendar date: descriptive comparison only; formal audits require an earlier calendar date because the physical draw time is not recorded."] : [])],
   };
@@ -390,6 +397,7 @@ export const isEvidencePortfolioSnapshot = (value: unknown): value is EvidencePo
   const bounded = (score: unknown) => typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1;
   if (!record(value)) return false;
   const item = value;
+  if (item.terminalDigitBoost !== undefined && !isActiveTerminalDigitBoost(item.terminalDigitBoost)) return false;
   if (item.format !== EVIDENCE_PORTFOLIO_FORMAT || item.version !== 1 || item.modelVersion !== EVIDENCE_PORTFOLIO_MODEL
     || typeof item.registryVersion !== "string" || typeof item.id !== "string" || !/^ep-[0-9a-f]{8}$/.test(item.id)
     || typeof item.frozenAt !== "string" || !Number.isFinite(Date.parse(item.frozenAt))
@@ -480,7 +488,7 @@ export const auditEvidencePortfolios = (entries: PortfolioAuditInput[], history:
   const accepted = new Map<string, { snapshot: EvidencePortfolioSnapshot; score: EvidencePortfolioScore }>();
   entries.slice().sort((a, b) => a.snapshot.frozenAt.localeCompare(b.snapshot.frozenAt)).forEach(entry => {
     const beforeTarget = (time: string | undefined) => Boolean(time && portfolioCalendarDate(time) && portfolioCalendarDate(time) < entry.snapshot.targetDate);
-    if (!entry.reviewed || entry.archived || !entry.snapshot.formalTimingEligible || !beforeTarget(entry.savedAt) || !beforeTarget(entry.reviewedAt) || accepted.has(entry.snapshot.targetDate)) return;
+    if (!entry.reviewed || entry.archived || entry.snapshot.terminalDigitBoost || !entry.snapshot.formalTimingEligible || !beforeTarget(entry.savedAt) || !beforeTarget(entry.reviewedAt) || accepted.has(entry.snapshot.targetDate)) return;
     const score = scoreEvidencePortfolio(entry.snapshot, history);
     if (score.status === "scored") accepted.set(entry.snapshot.targetDate, { snapshot: entry.snapshot, score });
   });

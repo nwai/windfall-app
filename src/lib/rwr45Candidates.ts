@@ -3,6 +3,7 @@ import { generateRwR45OddEven } from "./rwr45OddEven";
 import type { OddEvenRatioOption } from "./oddEvenRatios";
 import { selectedTerminalRuleSummary, type SelectedTerminalRule } from "./selectedTerminalRule";
 import { applyRwR45SelectedTerminal } from "./rwr45SelectedTerminal";
+import { isActiveTerminalDigitBoost, sampleSelectedEndings, terminalDigitBoostTrace, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 import type {
   MonthlyBucketKey,
   MonthlyBucketSets,
@@ -26,6 +27,7 @@ export interface RwR45GenerationOptions {
   forcedNumbers?: readonly number[];
   excludedNumbers?: readonly number[];
   debug?: boolean;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   oddEvenRatios?: readonly string[];
   oddEvenRatioOptions?: readonly OddEvenRatioOption[];
   selectedTerminalRule?: SelectedTerminalRule;
@@ -111,8 +113,10 @@ const chooseFromPool = (
   pool: readonly number[],
   count: number,
   rng: RandomSource,
+  boost?: TerminalDigitSelectionBoost,
 ): number[] => {
   if (count <= 0) return [];
+  if (isActiveTerminalDigitBoost(boost)) return sampleSelectedEndings(pool, count, rng, boost);
   return shuffled(pool, rng).slice(0, count);
 };
 
@@ -261,12 +265,13 @@ const chooseLeastUsedFromPool = (
   pool: readonly number[],
   rng: RandomSource,
   numberUseCounts: Map<number, number>,
+  boost?: TerminalDigitSelectionBoost,
 ): number | undefined => {
   if (!pool.length) return undefined;
   let lowest = Infinity;
   for (const number of pool) lowest = Math.min(lowest, numberUseCounts.get(number) ?? 0);
   const leastUsed = pool.filter((number) => (numberUseCounts.get(number) ?? 0) === lowest);
-  return chooseFromPool(leastUsed, 1, rng)[0];
+  return chooseFromPool(leastUsed, 1, rng, boost)[0];
 };
 
 const replacementTargets = (
@@ -304,6 +309,7 @@ const repairCandidateForMonthlyAcceptanceNeeds = (
     forcedSet: ReadonlySet<number>;
     mainUseCounts: Map<number, number>;
     numberUseCounts: Map<number, number>;
+    terminalDigitBoost?: TerminalDigitSelectionBoost;
     monthlyAcceptanceNeeds: NonNullable<RwR45GenerationOptions["monthlyAcceptanceNeeds"]>;
   },
 ): MonthlyRepairResult | null => {
@@ -354,7 +360,7 @@ const repairCandidateForMonthlyAcceptanceNeeds = (
     const target = targets[0];
     if (target.section === "main") {
       const preferred = basePool.filter((number) => (context.mainUseCounts.get(number) ?? 0) === 0);
-      const replacement = chooseLeastUsedFromPool(preferred.length ? preferred : basePool, rng, context.numberUseCounts);
+      const replacement = chooseLeastUsedFromPool(preferred.length ? preferred : basePool, rng, context.numberUseCounts, context.terminalDigitBoost);
       if (!replacement) return null;
       decrementMainUse(context.mainUseCounts, target.number);
       incrementMainUse(context.mainUseCounts, replacement);
@@ -362,7 +368,7 @@ const repairCandidateForMonthlyAcceptanceNeeds = (
       incrementNumberUse(context.numberUseCounts, replacement);
       main[target.index] = replacement;
     } else {
-      const replacement = chooseLeastUsedFromPool(basePool, rng, context.numberUseCounts);
+      const replacement = chooseLeastUsedFromPool(basePool, rng, context.numberUseCounts, context.terminalDigitBoost);
       if (!replacement) return null;
       decrementNumberUse(context.numberUseCounts, target.number);
       incrementNumberUse(context.numberUseCounts, replacement);
@@ -464,6 +470,16 @@ export function generateRwR45Candidates(
   rng: RandomSource = Math.random,
   options: RwR45GenerationOptions = {},
 ): RwR45GenerationResult {
+  const result = constructRwR45Candidates(rng, options);
+  if (options.terminalDigitBoost) result.traceLines.unshift(terminalDigitBoostTrace(
+    "RwR45 / PNUaRW45", options.terminalDigitBoost, "preference for supplementary pools and discretionary constrained picks; coverage rules kept",
+    result.candidates.length > 0,
+  ));
+  return result;
+}
+
+function constructRwR45Candidates(rng: RandomSource, options: RwR45GenerationOptions): RwR45GenerationResult {
+  const { terminalDigitBoost } = options;
   const excludedNumbers = ascendingNumbers(normalizeNumbers(options.excludedNumbers));
   const excludedSet = new Set(excludedNumbers);
   const forcedRequested = normalizeNumbers(options.forcedNumbers);
@@ -510,11 +526,11 @@ export function generateRwR45Candidates(
   }
 
   if (options.selectedTerminalRule) {
-    const base = generateRwR45Candidates(rng, { ...options, selectedTerminalRule: undefined });
+    const base = constructRwR45Candidates(rng, { ...options, selectedTerminalRule: undefined });
     if (base.candidates.length !== 7) return base;
     const result = applyRwR45SelectedTerminal(base.candidates, {
       rule: options.selectedTerminalRule, available: eligibleNumbers, forced: forcedNumbers,
-      ratios: options.oddEvenRatios, ratioOptions: options.oddEvenRatioOptions, monthly: monthlyAcceptanceNeeds,
+      ratios: options.oddEvenRatios, ratioOptions: options.oddEvenRatioOptions, monthly: monthlyAcceptanceNeeds, terminalDigitBoost,
     }, rng);
     if (result.error) return {
       candidates: [], supplementaryPool: [], error: result.error, oddEvenQuotas: base.oddEvenQuotas,
@@ -527,7 +543,7 @@ export function generateRwR45Candidates(
       `[TRACE] PNUaRW45 selected terminal rules honored: ${selectedTerminalRuleSummary(options.selectedTerminalRule)}.`,
       `[TRACE] PNUaRW45 active hard numbers: forced ${formatNumbers(forcedNumbers)}; excluded ${formatNumbers(excludedNumbers)}.`,
       `[TRACE] PNUaRW45 odd/even targets: ${base.oddEvenQuotas ? Object.entries(base.oddEvenQuotas).map(([ratio, count]) => `${ratio}=${count}`).join(" · ") : "none; no odd/even quota"}.`,
-      `[TRACE] PNUaRW45 selected-terminal construction: ${result.rebuiltRows} rows rebuilt from feasible digit-count vectors, with integer monthly allocation; vectors chosen randomly, lower-use numbers/main roles preferred, random ties. Not uniform sampling or predictive evidence.`,
+      `[TRACE] PNUaRW45 selected-terminal construction: ${result.rebuiltRows} rows rebuilt from feasible digit-count vectors, with integer monthly allocation; vectors sampled${isActiveTerminalDigitBoost(terminalDigitBoost) ? " with ending weights" : " uniformly"}, lower-use numbers/main roles preferred, random ties. Not predictive evidence.`,
       `[TRACE] PNUaRW45 actual final coverage: ${mainCount} distinct mains across 42 placements; actual supplementary union ${formatNumbers(supplementaryPool)}. Template repairs can reduce global no-replacement coverage; within-row uniqueness and active ratios, forced numbers, exclusions and monthly minimums remain mandatory.`,
     ];
     if (monthlyAcceptanceNeeds && hasMonthlyConstraints(monthlyAcceptanceNeeds.constraints)) traceLines.push(
@@ -545,6 +561,7 @@ export function generateRwR45Candidates(
       eligibleNumbers,
       forcedNumbers,
       monthly: monthlyAcceptanceNeeds,
+      terminalDigitBoost,
     }, rng);
     if (result.error) return {
       candidates: [], supplementaryPool: [], oddEvenQuotas: result.quotas, error: result.error,
@@ -563,7 +580,7 @@ export function generateRwR45Candidates(
     if (forcedRemovedByExclusion.length) traceLines.push(`[TRACE] PNUaRW45 exclusions overrode forced inclusions: removed ${formatNumbers(forcedRemovedByExclusion)}.`);
     if (forcedOverflow.length) traceLines.push(`[TRACE] PNUaRW45 ignored forced inclusions beyond the 8-number candidate capacity: ${formatNumbers(forcedOverflow)}.`);
     if (result.rebuiltRows) traceLines.push(
-      `[TRACE] PNUaRW45 row-safe fallback/adjustment: ${result.rebuiltRows} rows used joint parity/bucket construction; ${result.partitioned ? "monthly minimums required rebuilding initial partition rows" : "selected ratios or hard number rules prevent a global no-replacement main partition with a shared leftover supplementary pool"}. Feasible bucket/parity counts are randomly chosen; lower-use eligible numbers and lower main-use roles are preferred, with random ties (not uniform sampling). Within-row uniqueness and all selected constraints were preserved; global main reuse and a wider supplementary pool are permitted.`,
+      `[TRACE] PNUaRW45 row-safe fallback/adjustment: ${result.rebuiltRows} rows used joint parity/bucket construction; ${result.partitioned ? "monthly minimums required rebuilding initial partition rows" : "selected ratios or hard number rules prevent a global no-replacement main partition with a shared leftover supplementary pool"}. Feasible bucket/parity counts are randomly chosen; lower-use eligible numbers and lower main-use roles are preferred, with ${isActiveTerminalDigitBoost(terminalDigitBoost) ? "ending-weighted equivalent picks" : "random ties"} (not uniform sampling). Within-row uniqueness and all selected constraints were preserved; global main reuse and a wider supplementary pool are permitted.`,
     );
     if (monthlyAcceptanceNeeds && hasMonthlyConstraints(monthlyAcceptanceNeeds.constraints)) {
       traceLines.push(`[TRACE] PNUaRW45 monthly Acceptance Needs honored: ${formatMonthlyConstraints(monthlyAcceptanceNeeds.constraints)} checked jointly with odd/even ratios against all 8 numbers in every row.`,
@@ -577,10 +594,11 @@ export function generateRwR45Candidates(
 
   const mainFillSlotsPerCandidate = RWR45_MAIN_COUNT - forcedMain.length;
   const totalMainFillSlots = RWR45_CANDIDATE_COUNT * mainFillSlotsPerCandidate;
-  const shuffledFillable = shuffled(
-    eligibleNumbers.filter((number) => !forcedSet.has(number)),
-    rng,
-  );
+  const fillable = eligibleNumbers.filter((number) => !forcedSet.has(number));
+  // Weight the leftover pool first so favouring an ending cannot keep it out of repeatable supp slots.
+  const preferredSupp = chooseFromPool(fillable, isActiveTerminalDigitBoost(terminalDigitBoost) && forcedSupp.length < RWR45_SUPP_COUNT
+    ? Math.max(0, fillable.length - totalMainFillSlots) : 0, rng, terminalDigitBoost);
+  const shuffledFillable = [...shuffled(fillable.filter(number => !preferredSupp.includes(number)), rng), ...preferredSupp];
   const globalMainFillPool = shuffledFillable.slice(0, Math.min(totalMainFillSlots, shuffledFillable.length));
   const supplementaryPool = ascendingNumbers(shuffledFillable.slice(globalMainFillPool.length));
   let globalMainFillCursor = 0;
@@ -602,21 +620,21 @@ export function generateRwR45Candidates(
       usedRowSafeFallback = true;
       partitionFallbackUsed = true;
       const rowSafeMainPool = eligibleNumbers.filter((number) => !main.includes(number) && !supp.includes(number));
-      main.push(...chooseFromPool(rowSafeMainPool, RWR45_MAIN_COUNT - main.length, rng));
+      main.push(...chooseFromPool(rowSafeMainPool, RWR45_MAIN_COUNT - main.length, rng, terminalDigitBoost));
     }
 
     const suppFillNeeded = RWR45_SUPP_COUNT - supp.length;
     if (suppFillNeeded > 0) {
       const usedForCandidate = new Set([...main, ...supp]);
       const preferredSuppPool = supplementaryPool.filter((number) => !usedForCandidate.has(number));
-      const preferredSuppFill = chooseFromPool(preferredSuppPool, suppFillNeeded, rng);
+      const preferredSuppFill = chooseFromPool(preferredSuppPool, suppFillNeeded, rng, terminalDigitBoost);
       supp.push(...preferredSuppFill);
 
       if (supp.length < RWR45_SUPP_COUNT) {
         usedRowSafeFallback = true;
         partitionFallbackUsed = true;
         const rowSafeSuppPool = eligibleNumbers.filter((number) => !main.includes(number) && !supp.includes(number));
-        supp.push(...chooseFromPool(rowSafeSuppPool, RWR45_SUPP_COUNT - supp.length, rng));
+        supp.push(...chooseFromPool(rowSafeSuppPool, RWR45_SUPP_COUNT - supp.length, rng, terminalDigitBoost));
       }
     }
 
@@ -643,6 +661,7 @@ export function generateRwR45Candidates(
         mainUseCounts,
         numberUseCounts,
         monthlyAcceptanceNeeds,
+        terminalDigitBoost,
       });
       if (!repaired) {
         return {

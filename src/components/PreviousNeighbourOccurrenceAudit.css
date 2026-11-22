@@ -1,0 +1,41 @@
+.neighbour-occurrence { min-width: 0; color: var(--wf-text); font-size: 12px; line-height: 1.5; }
+.neighbour-occurrence > p { margin: 0 0 8px; }
+.neighbour-occurrence-summary, .neighbour-occurrence-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; }
+.neighbour-occurrence-controls { margin: 10px 0; }
+.neighbour-occurrence-controls select { min-height: 32px; padding: 4px 8px; max-width: 100%; }
+.neighbour-occurrence-controls [role="status"] { align-self: center; color: var(--wf-muted); }
+.neighbour-occurrence .neighbour-occurrence-scroll { max-height: 390px; min-width: 0; overflow: auto; border: 1px solid var(--wf-rule); border-radius: 6px; }
+.neighbour-occurrence-scroll table { min-width: 790px; width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.neighbour-occurrence-scroll th, .neighbour-occurrence-scroll td { padding: 3px 8px; text-align: center; white-space: nowrap; border-bottom: 1px solid var(--wf-soft-rule); }
+.neighbour-occurrence-scroll [data-column="pm1Hits"] { border-left: 1px solid var(--wf-rule); }
+.neighbour-occurrence-scroll [data-column="pm1Numbers"],
+.neighbour-occurrence-scroll [data-column="pm2Numbers"],
+.neighbour-occurrence-scroll [data-column="uniqueNumbers"] { border-right: 1px solid var(--wf-rule); }
+.neighbour-occurrence-scroll td[data-column="pm1Numbers"] { color: var(--wf-primary); font-weight: 600; }
+.neighbour-occurrence-scroll td[data-column="pm2Numbers"] { color: var(--wf-workflow-signals); font-weight: 600; }
+.neighbour-occurrence-scroll thead { position: sticky; top: 0; z-index: 1; background: var(--wf-table-header-surface); }
+.neighbour-occurrence-averages { background: var(--wf-page); font-weight: 700; }
+.neighbour-occurrence-averages > th, .neighbour-occurrence-averages > td { padding-block: 5px; }
+.neighbour-occurrence-scroll th button { min-height: 32px; padding: 4px; text-transform: none; letter-spacing: 0; }
+.neighbour-occurrence-scroll th .windfall-info-help__button { width: 32px; }
+.neighbour-occurrence-scroll p { margin: 8px; }
+.neighbour-occurrence-zero { background: #fff7e8; }
+.neighbour-occurrence-detail { margin-top: 10px; padding: 8px 10px; border-left: 3px solid var(--wf-primary); background: #f5f8fc; }
+.neighbour-occurrence-detail dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 4px 12px; margin: 4px 0 0; }
+.neighbour-occurrence-detail dt { color: var(--wf-muted); }
+.neighbour-occurrence-detail dd { margin: 0; }
+.neighbour-replay-scroll table { min-width: 560px; }
+.neighbour-replay-scroll th:first-child { text-align: left; }
+.neighbour-occurrence .neighbour-replay-note { margin-top: 6px; color: var(--wf-muted); }
+.neighbour-replay-latest { border-top: 1px solid var(--wf-rule); padding-top: 8px; }
+.neighbour-replay-latest p, .neighbour-replay-latest dl { margin: 4px 0 0; }
+.neighbour-replay-latest dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.neighbour-replay-latest dd { margin: 0; }
+@media (max-width: 650px) {
+  .neighbour-occurrence-controls select, .neighbour-occurrence-controls button, .neighbour-occurrence-scroll th button { min-height: 44px; }
+  .neighbour-occurrence-scroll th .windfall-info-help__button { width: 44px; }
+  .neighbour-occurrence-detail dl { display: block; }
+  .neighbour-occurrence-detail dd { margin-bottom: 6px; }
+  .neighbour-replay-latest dl { grid-template-columns: minmax(0, 1fr); }
+  .neighbour-replay-latest dd { margin-bottom: 4px; }
+}

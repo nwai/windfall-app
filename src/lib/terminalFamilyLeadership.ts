@@ -14,6 +14,14 @@ export const TERMINAL_LEADERSHIP_PROTOCOL = {
   drawSize: 8,
 } as const;
 
+export const D1_CARRY_OVER_PROTOCOL = {
+  version: "D1-CO-1",
+  referenceThroughMonth: "2026-10",
+  firstForwardMonth: "2026-12",
+  leaders: 3,
+  recentDraws: 3,
+} as const;
+
 export interface FamilyDroughtMember { number: number; rank: number; k: number }
 export interface FamilyLeadershipState {
   digit: number;
@@ -21,6 +29,7 @@ export interface FamilyLeadershipState {
   recentHits: number;
   expectedHits: number;
   index: number | null;
+  endingRank: number | null;
   leader: boolean;
   entered: boolean;
   left: boolean;
@@ -49,11 +58,43 @@ export interface FamilyLeadershipMonth {
   prefixComplete: boolean;
   snapshots: FamilyLeadershipSnapshot[];
   droughtTrainingDraws: number;
+  carryOver: D1CarryOverMonth;
 }
 export interface LeadershipResponse {
   trials: number;
   actual: number;
   expected: number;
+}
+export interface D1CarryOverStage {
+  ordinal: number;
+  runningLeaders: number[];
+  recentLeaders: number[] | null;
+  enteredRecent: number[];
+  runningRetained: number;
+  recentRetained: number | null;
+  actual: number;
+  expected: number;
+}
+export interface D1CarryOverMonth {
+  openingLeaders: number[];
+  stages: D1CarryOverStage[];
+  handover: { started: number; confirmed: number } | null;
+}
+export interface D2CarryOverWatchRow {
+  month: string;
+  sourceDate: string;
+  targetDate: string;
+  status: "scored" | "pending" | "unavailable";
+  leaders: number[];
+  hits: number | null;
+  expected: number | null;
+}
+export interface D1CarryOverAnalysis {
+  referenceMonths: number;
+  noHandover: number;
+  historical: Array<LeadershipResponse & { ordinal: number; runningHalf: number; recentHalf: number | null; handovers: number; handoverTrials: number }>;
+  forward: LeadershipResponse;
+  watch: D2CarryOverWatchRow[];
 }
 export interface LeadershipStageResponse {
   ordinal: number;
@@ -112,6 +153,7 @@ export interface TerminalFamilyLeadershipAnalysis {
   droughtComparisons: FamilyDroughtComparison[];
   droughtAudit: FamilyDroughtAuditRow[];
   droughtEligibleDraws: number;
+  carryOver: D1CarryOverAnalysis;
   warnings: string[];
 }
 
@@ -163,15 +205,88 @@ const median = (values: number[]): number | null => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+function rankTerminalFamilies(counts: number[], leaders: number, positiveOnly = false): number[] {
+  const ranked = counts.map((hits, digit) => ({ hits, digit, size: familySizes[digit] }))
+    .filter(row => !positiveOnly || row.hits > 0)
+    .sort((a, b) => b.hits * a.size - a.hits * b.size || a.digit - b.digit);
+  const cutoff = ranked[leaders - 1];
+  // Compare integer fractions so exact third-place ties never depend on rounding.
+  return ranked.filter(row => !cutoff || row.hits * cutoff.size >= cutoff.hits * row.size)
+    .map(row => row.digit).sort((a, b) => a - b);
+}
+
 export function terminalFamilyLeaders(rows: readonly Draw[]): number[] {
   if (rows.length < TERMINAL_LEADERSHIP_PROTOCOL.lookback) return [];
   const counts = digitCounts(rows.slice(-TERMINAL_LEADERSHIP_PROTOCOL.lookback));
-  const ranked = counts.map((hits, digit) => ({ hits, digit, size: familySizes[digit] }))
-    .sort((a, b) => b.hits * a.size - a.hits * b.size || a.digit - b.digit);
-  const cutoff = ranked[TERMINAL_LEADERSHIP_PROTOCOL.leaders - 1];
-  // Compare integer fractions so exact third-place ties never depend on rounding.
-  return ranked.filter(row => row.hits * cutoff.size >= cutoff.hits * row.size)
-    .map(row => row.digit).sort((a, b) => a - b);
+  return rankTerminalFamilies(counts, TERMINAL_LEADERSHIP_PROTOCOL.leaders);
+}
+
+const d1Group = (draw: Draw): number[] => rankTerminalFamilies(digitCounts([draw]), D1_CARRY_OVER_PROTOCOL.leaders, true);
+const groupExpected = (group: readonly number[]): number => 8 * group.reduce((sum, digit) => sum + familySizes[digit], 0) / 45;
+const groupHits = (group: readonly number[], draw: Draw): number => drawNumbers(draw).filter(number => group.includes(number % 10)).length;
+
+function inspectD1CarryOver(month: PreparedMonth): D1CarryOverMonth {
+  if (!month.prefixComplete || !month.rows.length) return { openingLeaders: [], stages: [], handover: null };
+  const openingLeaders = d1Group(month.rows[0]);
+  const expected = groupExpected(openingLeaders);
+  const running = Array<number>(10).fill(0);
+  const retain = (leaders: number[]) => openingLeaders.filter(digit => leaders.includes(digit)).length;
+  let previousRecent: number[] | null = null;
+  const stages = month.rows.map((draw, i): D1CarryOverStage => {
+    const ordinal = i + 1;
+    drawNumbers(draw).forEach(number => { running[number % 10]++; });
+    const runningLeaders = rankTerminalFamilies(running, D1_CARRY_OVER_PROTOCOL.leaders, true);
+    const recentLeaders = ordinal < D1_CARRY_OVER_PROTOCOL.recentDraws ? null
+      : rankTerminalFamilies(digitCounts(month.rows.slice(ordinal - D1_CARRY_OVER_PROTOCOL.recentDraws, ordinal)), D1_CARRY_OVER_PROTOCOL.leaders, true);
+    const prior = previousRecent;
+    const enteredRecent = prior && recentLeaders ? recentLeaders.filter(digit => !prior.includes(digit)) : [];
+    previousRecent = recentLeaders;
+    return { ordinal, runningLeaders, recentLeaders, enteredRecent, runningRetained: retain(runningLeaders),
+      recentRetained: recentLeaders ? retain(recentLeaders) : null, actual: groupHits(openingLeaders, draw), expected };
+  });
+  const belowHalf = (row: D1CarryOverStage) => row.runningRetained * 2 < openingLeaders.length;
+  const confirmed = stages.find((stage, i) => i >= 2 && belowHalf(stages[i - 1]) && belowHalf(stage))?.ordinal;
+  return { openingLeaders, stages, handover: confirmed ? { started: confirmed - 1, confirmed } : null };
+}
+
+function summarizeD1CarryOver(months: FamilyLeadershipMonth[], source: PreparedMonth[], latestDate: string | undefined): D1CarryOverAnalysis {
+  const reference = months.filter(month => month.complete && month.key <= D1_CARRY_OVER_PROTOCOL.referenceThroughMonth);
+  const stageTotals = new Map<number, D1CarryOverAnalysis["historical"][number]>();
+  for (const month of reference) {
+    const { stages, openingLeaders, handover } = month.carryOver;
+    for (const stage of stages.slice(1)) {
+      const row = stageTotals.get(stage.ordinal) ?? {
+        ordinal: stage.ordinal, ...blankResponse(), runningHalf: 0,
+        recentHalf: stage.recentRetained === null ? null : 0, handovers: 0, handoverTrials: 0,
+      };
+      addResponse(row, stage.actual, stage.expected);
+      if (stage.runningRetained * 2 >= openingLeaders.length) row.runningHalf++;
+      if (row.recentHalf !== null && stage.recentRetained !== null && stage.recentRetained * 2 >= openingLeaders.length) row.recentHalf++;
+      if (stage.ordinal < stages.length && (!handover || handover.started >= stage.ordinal)) row.handoverTrials++;
+      if (handover?.started === stage.ordinal) row.handovers++;
+      stageTotals.set(stage.ordinal, row);
+    }
+  }
+  const forward = blankResponse();
+  const watch: D2CarryOverWatchRow[] = [];
+  for (const month of source) {
+    if (month.key < D1_CARRY_OVER_PROTOCOL.firstForwardMonth || !latestDate) continue;
+    const [sourceDate, targetDate] = month.expected;
+    const d1 = month.rows.find(row => row.key === sourceDate);
+    const d2 = month.rows.find(row => row.key === targetDate);
+    if (!d1 && !month.rows.length) continue;
+    // D2 is scored on its scheduled date, even if a later stage of that month is missing.
+    const leaders = d1 ? d1Group(d1) : [];
+    const expected = d1 ? groupExpected(leaders) : null;
+    const hits = d1 && d2 ? groupHits(leaders, d2) : null;
+    const status = hits !== null ? "scored" : d1 && latestDate < targetDate ? "pending" : "unavailable";
+    if (hits !== null && expected !== null) addResponse(forward, hits, expected);
+    watch.push({ month: month.key, sourceDate, targetDate, status, leaders, hits, expected });
+  }
+  return {
+    referenceMonths: reference.length, noHandover: reference.filter(month => !month.carryOver.handover).length,
+    historical: [...stageTotals.values()].sort((a, b) => a.ordinal - b.ordinal), forward, watch: watch.reverse(),
+  };
 }
 
 function prepareHistory(history: readonly Draw[]): { rows: PreparedDraw[]; warnings: string[] } {
@@ -230,6 +345,9 @@ function snapshotsForMonth(month: PreparedMonth): FamilyLeadershipSnapshot[] {
       return {
         digit, familySize: familySizes[digit], recentHits: hits, expectedHits,
         index: ready ? hits / expectedHits : null,
+        endingRank: ready ? 1 + counts.filter((otherHits, otherDigit) => (
+          otherHits * familySizes[digit] > hits * familySizes[otherDigit]
+        )).length : null,
         leader, entered: entered.includes(digit), left: left.includes(digit), leaderStart: leaderStarts[digit],
         leaderSpan: leaderStarts[digit] === null ? 0 : ordinal - leaderStarts[digit]! + 1,
         seedStart: seeds[digit], runSpan, confirmed: runSpan >= 2,
@@ -261,8 +379,9 @@ export function analyzeTerminalFamilyLeadership(history: readonly Draw[]): Termi
   const outputs: FamilyLeadershipMonth[] = months.map(month => ({
     key: month.key, nextAfterState: month.rows.length ? nextScheduledDate(month.rows[month.rows.length - 1].key) : month.expected[0] ?? null,
     expectedDraws: month.expected.length, complete: month.complete, prefixComplete: month.prefixComplete,
-    snapshots: snapshotsForMonth(month), droughtTrainingDraws: 0,
+    snapshots: snapshotsForMonth(month), droughtTrainingDraws: 0, carryOver: inspectD1CarryOver(month),
   }));
+  const carryOver = summarizeD1CarryOver(outputs, months, rows[rows.length - 1]?.key);
   const byMonth = new Map(outputs.map(month => [month.key, month]));
   const prefixEligible = new Set(months.filter(month => month.prefixComplete).map(month => month.key));
   const eligibleKeys = new Set(completeMonths.map(month => month.key));
@@ -401,6 +520,6 @@ export function analyzeTerminalFamilyLeadership(history: readonly Draw[]): Termi
       mean: lengths.length ? lengths.reduce((a, b) => a + b, 0) / lengths.length : null,
       longest: lengths.length ? Math.max(...lengths) : null, censored: censored[digit] })),
     runAges: [...runAges.values()].sort((a, b) => a.age - b.age), earlyLater,
-    droughtComparisons: comparisons, droughtAudit: droughtAudit.reverse(), droughtEligibleDraws, warnings,
+    droughtComparisons: comparisons, droughtAudit: droughtAudit.reverse(), droughtEligibleDraws, carryOver, warnings,
   };
 }

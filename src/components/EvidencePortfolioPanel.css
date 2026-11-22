@@ -17,7 +17,7 @@
 .ep-numbers { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ep-numbers--main { color: #b72736; }
 .ep-numbers--supp { color: #197346; }
-.ep-table-scroll .ep-simulate { min-width: 150px; min-height: 32px; white-space: nowrap; }
+.ep-table-scroll .ep-simulate { width: 170px; min-height: 32px; white-space: nowrap; }
 .ep-notice { border-left: 3px solid #3475bd; padding: 7px 10px; background: #f1f6fc; }
 .ep-panel details, .ep-record details { border-top: 1px solid #d8dce2; padding: 9px 0; }
 .ep-panel summary, .ep-record summary { cursor: pointer; min-height: 32px; display: list-item; align-content: center; font-weight: 600; }

@@ -21,6 +21,7 @@ describe("PreviousNeighbourBacktestPanel", () => {
 
     const html = renderToStaticMarkup(React.createElement(PreviousNeighbourBacktestPanel, {
       draws,
+      fullHistory: draws,
       userSelectedNumbers: [14],
       excludedNumbers: [18],
       onToggleUserSelectedNumber: () => undefined,
@@ -34,6 +35,7 @@ describe("PreviousNeighbourBacktestPanel", () => {
     }));
 
     expect(html).toContain("Neighbour Count &amp; Shape Atlas");
+    expect(html).toContain("Draw-by-draw neighbour audit");
     expect(html).toContain("Count &amp; stage");
     expect(html).toContain("Transition ledger");
     expect(html).toContain("Unique-hit count by monthly draw ordinal");
@@ -76,8 +78,9 @@ describe("PreviousNeighbourBacktestPanel", () => {
     const draws = ["10/26/26", "10/28/26", "10/30/26"].map((date) => (
       draw(date, [1, 10, 20, 30, 40, 45], [5, 15])
     ));
-    const html = renderToStaticMarkup(React.createElement(PreviousNeighbourBacktestPanel, {
+    const props: React.ComponentProps<typeof PreviousNeighbourBacktestPanel> = {
       draws,
+      fullHistory: draws,
       atlasAnalysis: analyzePreviousNeighbourCountShapeAtlas(draws),
       scope: "mains-plus-supps",
       onScopeChange: () => undefined,
@@ -88,12 +91,20 @@ describe("PreviousNeighbourBacktestPanel", () => {
       planningTargetDate: "2026-11-02",
       planningTargetDrawOrdinal: 1,
       planningTargetMonthExpectedDrawCount: 13,
-    }));
+    };
+    const html = renderToStaticMarkup(React.createElement(PreviousNeighbourBacktestPanel, props));
 
     expect(html).toContain("2026-11-02 · D1/13");
     expect(html).toContain("No historical D1 trials in this source");
     expect(html).not.toContain("Planning ordinal unavailable");
     expect(html).toContain("D12/13");
     expect(html).toContain("D13/13");
+    expect(html).toContain("Previous 1 draw · 0 of 2 tested draws");
+    const twoDrawHtml = renderToStaticMarkup(React.createElement(PreviousNeighbourBacktestPanel, {
+      ...props,
+      directionalLookback: 2,
+      atlasAnalysis: analyzePreviousNeighbourCountShapeAtlas(draws, { lookbackDraws: 2 }),
+    }));
+    expect(twoDrawHtml).toContain("Previous 2 draws · 0 of 1 tested draws");
   });
 });

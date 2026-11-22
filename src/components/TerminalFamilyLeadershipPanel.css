@@ -65,6 +65,15 @@
 .terminal-leadership__scroll tbody th { font-weight: 600; }
 .terminal-leadership__scroll tbody tr:nth-child(even) { background: #f8fafc; }
 .terminal-leadership__scroll tbody tr:nth-child(odd) { background: #fff; }
+.terminal-leadership .terminal-leadership__sort {
+  min-height: 32px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.terminal-leadership__sort span { min-width: 1em; text-align: center; }
 .terminal-leadership__numbers { font-weight: 700; }
 .terminal-leadership__numbers.is-strict { color: #ae2440; }
 .terminal-leadership__numbers.is-empirical { color: #1959a5; }
@@ -75,4 +84,7 @@
 @media (max-width: 620px) {
   .terminal-leadership__controls .windfall-hig-button { min-height: 44px; }
   .terminal-leadership .windfall-hig-field { max-width: none; }
+}
+@media (pointer: coarse) {
+  .terminal-leadership .terminal-leadership__sort { min-height: 44px; }
 }

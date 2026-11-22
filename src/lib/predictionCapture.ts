@@ -151,6 +151,12 @@ export interface PredictionCaptureBatchScore {
   allEightSpreadCovered: boolean;
   bestDivision: WeekdayWindfallPrizeDivision;
   bestGameIds: string[];
+  groupCoverage: {
+    bestMainHits: number;
+    expectedHits: number;
+    worthReviewing: boolean;
+    drawnNumbers: { number: number; role: "main" | "supp"; gameIds: string[] }[];
+  };
 }
 
 const validLotteryNumber = (value: unknown): value is number => (
@@ -524,6 +530,10 @@ export const scorePredictionCaptureBatch = (
   const coveredMainNumbers = drawnMainValues.filter((number) => uniquePlayedNumbers.includes(number));
   const coveredSuppNumbers = [...drawnSupp].filter((number) => uniquePlayedNumbers.includes(number));
   const coveredDrawNumbers = [...coveredMainNumbers, ...coveredSuppNumbers].sort((left, right) => left - right);
+  const distinctGameCount = new Set(batch.games.map((game) => game.mainKey)).size;
+  const coverageForRole = (numbers: number[], role: "main" | "supp") => numbers.map((number) => ({
+    number, role, gameIds: gameScores.filter((game) => game.numbers.includes(number)).map((game) => game.gameId),
+  }));
   const bestRank = gameScores.reduce(
     (rank, game) => Math.min(rank, rankWeekdayWindfallPrizeDivision(game.division)),
     rankWeekdayWindfallPrizeDivision("—"),
@@ -534,7 +544,7 @@ export const scorePredictionCaptureBatch = (
     targetDate: targetDraw.date,
     gameScores,
     forecastScores,
-    distinctGameCount: batch.games.length,
+    distinctGameCount,
     purchasedLineCount: batch.games.reduce((sum, game) => sum + game.quantity, 0),
     totalCostCents: batch.games.reduce((sum, game) => sum + game.quantity, 0) * batch.unitCostCents,
     uniquePlayedNumbers,
@@ -544,6 +554,12 @@ export const scorePredictionCaptureBatch = (
     allEightSpreadCovered: coveredDrawNumbers.length === 8,
     bestDivision,
     bestGameIds: gameScores.filter((game) => game.division === bestDivision && bestDivision !== "—").map((game) => game.gameId),
+    groupCoverage: {
+      bestMainHits: gameScores.reduce((best, game) => Math.max(best, game.mainHits), 0),
+      expectedHits: uniquePlayedNumbers.length * 8 / 45,
+      worthReviewing: distinctGameCount >= 4 && coveredDrawNumbers.length >= 5,
+      drawnNumbers: [...coverageForRole(drawnMainValues, "main"), ...coverageForRole([...drawnSupp], "supp")],
+    },
   };
 };
 

@@ -1,18 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AutomaticSetupReceipt } from "./AutomaticSetupReceipt";
 import { annotateJournalGamePrize, eligibleJournalPrizeTarget, type JournalGamePrizeReports, type ReportedPrizeDivision } from "../lib/predictionGamePrizes";
-import { EvidencePortfolioRecord, type EvidencePortfolioSimulationSource } from "./EvidencePortfolioPanel";
+import { EvidencePortfolioRecord, type SimulatePortfolioCandidate } from "./EvidencePortfolioPanel";
 import { WindfallPredictorRecord } from "./WindfallPredictorPanel";
 import { JournalNumberGroup } from "./JournalNumberGroup";
 import { bestJournalNumberMatch, type JournalNumberMatch } from "../lib/journalNumberMatches";
 import { scoreWindfallPredictor, type PredictorGame } from "../lib/windfallPredictor";
-import type { PortfolioCandidate } from "../lib/evidencePortfolio";
 import { PREDICTION_JOURNAL_UPDATED_EVENT } from "../lib/predictionJournal";
 
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 import { PredictionSelectionReasonOptions } from "./PredictionSelectionReasonOptions";
 import { PredictionJournalGamesDraft, type PlayedGamesDraftValue } from "./PredictionJournalGamesDraft";
 import { PredictionGameReview } from "./PredictionGameInspection";
+import { PredictionGroupCoverageReview } from "./PredictionGroupCoverageReview";
 import { looksLikePastedGameRows, preparePredictionGameHistory } from "../lib/predictionGameHistory";
 import { formatPredictionSelectionReasons, getPredictionSelectionReasons, type PredictionJournalSelectionReason } from "../lib/predictionSelectionReasons";
 import type { Draw } from "../types";
@@ -28,6 +28,7 @@ import {
   normalizePredictionJournalShortlistInputs,
   parsePredictionJournalBackup,
   parsePredictionJournalDate,
+  predictionCaptureTargetDate,
   savePredictionJournalEntries,
   scorePredictionJournalEntry,
   serializePredictionJournalBackup,
@@ -69,6 +70,7 @@ import {
 } from "../lib/predictionJournalFindings";
 import {
   scorePredictionCaptureBatch,
+  type PredictionCaptureBatchScore,
   type PredictionCaptureBatch,
   type PredictionCaptureSession,
   predictionCaptureGameReasons,
@@ -76,7 +78,8 @@ import {
 
 export interface PredictionJournalPanelProps {
   history: Draw[];
-  onSimulateEvidencePortfolioCandidate?: (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource) => void;
+  onSimulateEvidencePortfolioCandidate?: SimulatePortfolioCandidate;
+  activeEvidencePortfolioSimulationKey?: string;
   initialEntries?: PredictionJournalEntry[];
   now?: () => string;
   getSetupSnapshot?: () => AppPresetSnapshot | undefined;
@@ -97,6 +100,32 @@ export interface PredictionJournalDraftRequest {
 }
 
 type PredictionJournalViewMode = "entries" | "draft";
+
+type PredictionJournalReadCardId = "storage" | "findings" | "latestReplay";
+
+const PREDICTION_JOURNAL_READ_CARDS_STORAGE_KEY = "windfall:prediction-journal:read-cards:v1";
+
+const loadPredictionJournalReadCards = (): Set<PredictionJournalReadCardId> => {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(PREDICTION_JOURNAL_READ_CARDS_STORAGE_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((value): value is PredictionJournalReadCardId => (
+      value === "storage" || value === "findings" || value === "latestReplay"
+    )));
+  } catch {
+    return new Set();
+  }
+};
+
+const savePredictionJournalReadCards = (cards: Set<PredictionJournalReadCardId>): void => {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PREDICTION_JOURNAL_READ_CARDS_STORAGE_KEY, JSON.stringify([...cards]));
+  } catch {
+    // This preference is a convenience only. The journal itself remains independently protected.
+  }
+};
 
 type BucketTextState = Record<PredictionBucketKey, string>;
 
@@ -278,6 +307,37 @@ const JournalLegendBox: React.FC<{
     </fieldset>
   );
 };
+
+const JournalReadOnceCard: React.FC<{
+  title: string;
+  summary: string;
+  help?: React.ReactNode;
+  open: boolean;
+  onReadDone: () => void;
+  onReadAgain: () => void;
+  children: React.ReactNode;
+}> = ({ title, summary, help, open, onReadDone, onReadAgain, children }) => (
+  <section className="windfall-prediction-journal-read-card" aria-label={title}>
+    <div className="windfall-prediction-journal-read-card__header">
+      <div className="windfall-prediction-journal-read-card__heading">
+        <div className="windfall-prediction-journal-read-card__title-row">
+          <strong>{title}</strong>
+          {help ? <InfoHelp label={`${title} help`}>{help}</InfoHelp> : null}
+        </div>
+        <p>{summary}</p>
+      </div>
+      <HigButton
+        size="compact"
+        variant={open ? "secondary" : "quiet"}
+        aria-label={open ? `Mark ${title} as read and collapse it` : `Open ${title} again`}
+        onClick={open ? onReadDone : onReadAgain}
+      >
+        {open ? "Read/done" : "Read again"}
+      </HigButton>
+    </div>
+    {open ? <div className="windfall-prediction-journal-read-card__body">{children}</div> : null}
+  </section>
+);
 
 const formatJournalNumbers = (numbers: number[] | undefined): string => (
   numbers?.length ? numbers.join(", ") : "none"
@@ -686,7 +746,9 @@ const renderPredictionCaptureDraftSummary = (batch: PredictionCaptureBatch) => (
 
 const renderPredictionCaptureScorecard = (
   batch: PredictionCaptureBatch,
-  targetDraw: Draw | undefined,
+  validTarget: Draw | undefined,
+  score: PredictionCaptureBatchScore | null,
+  intendedTargetDate: string | null,
   reviewStatus: PredictionJournalReviewStatus,
   history: Draw[],
   cutoffDate: string,
@@ -694,8 +756,6 @@ const renderPredictionCaptureScorecard = (
   prizeReports?: JournalGamePrizeReports,
   onPrizeReportChange?: (key: string, enabled: boolean, division: ReportedPrizeDivision | null) => void,
 ) => {
-  const validTarget = eligibleJournalPrizeTarget(history, targetDraw);
-  const score = validTarget ? scorePredictionCaptureBatch(batch, validTarget) : null;
   const highlightDraw = bestJournalNumberMatch(batch.games.map(game => game.numbers), validTarget ? [validTarget] : [])?.draw;
   return (
     <section
@@ -743,11 +803,11 @@ const renderPredictionCaptureScorecard = (
                 </tr>
               </thead>
               <tbody>
-                {score.gameScores.map((gameScore) => {
+                {score.gameScores.map((gameScore, index) => {
                   const game = batch.games.find((item) => item.id === gameScore.gameId);
                   return (
                     <tr key={gameScore.gameId}>
-                      <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}><JournalNumberGroup numbers={gameScore.numbers} role="main" targetDraw={highlightDraw} /></td>
+                      <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}><span style={{ display: "block", marginBottom: 3 }}>Game {index + 1}</span><JournalNumberGroup numbers={gameScore.numbers} role="main" targetDraw={highlightDraw} /></td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", textAlign: "center" }}>{gameScore.quantity}</td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", textAlign: "center" }}>{gameScore.mainHits}</td>
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", textAlign: "center" }}>{gameScore.suppHits}</td>
@@ -763,6 +823,7 @@ const renderPredictionCaptureScorecard = (
               </tbody>
             </table>
           </div>
+          {intendedTargetDate ? <PredictionGroupCoverageReview batch={batch} score={score} /> : null}
           {score.forecastScores.length ? (
             <div style={{ marginTop: 8, color: "#526477", fontSize: 12, lineHeight: 1.45 }}>
               <strong>6+2 analytical forecasts:</strong>{" "}
@@ -772,7 +833,7 @@ const renderPredictionCaptureScorecard = (
         </>
       ) : (
         <div style={{ marginTop: 8, color: "#64748b", fontSize: 12 }}>
-          Pending. Per-game prize results and portfolio coverage appear only after the real target draw is present in history.
+          {intendedTargetDate ? `Awaiting the valid ${intendedTargetDate} draw result. Later draws are not substituted.` : "Per-game prize results and portfolio coverage appear only after the real target draw is present in history."}
         </div>
       )}
     </section>
@@ -839,17 +900,7 @@ const renderFindingCard = (finding: PredictionJournalFinding): React.ReactNode =
 const renderPredictionJournalFindingsReport = (report: PredictionJournalFindingsReport): React.ReactNode => {
   const enoughGroups = report.groups.slice(0, 4);
   return (
-    <JournalLegendBox
-      title="Prediction Journal Findings Report"
-      tone="soft"
-      style={{ marginTop: 16 }}
-      help={(
-        <span>
-          PJFR is observe-only. It reads scored journal entries and flags repeated habits or useful-looking signals without changing generation.
-        </span>
-      )}
-    >
-      <section data-testid="prediction-journal-findings-report" aria-label="Prediction Journal Findings Report" style={{ display: "grid", gap: 10 }}>
+    <section data-testid="prediction-journal-findings-report" aria-label="Prediction Journal Findings Report" style={{ display: "grid", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ color: "#26313d", fontSize: 14, fontWeight: 900 }}>Collective scorecard read</div>
@@ -992,8 +1043,7 @@ const renderPredictionJournalFindingsReport = (report: PredictionJournalFindings
             {report.caveats.map((caveat) => <li key={caveat}>{caveat}</li>)}
           </ul>
         </details>
-      </section>
-    </JournalLegendBox>
+    </section>
   );
 };
 
@@ -1009,17 +1059,7 @@ const renderLatestDrawReplay = (
   const latestMainSet = new Set(latestDrawMainNumbers);
   const latestSuppSet = new Set(latestDrawSuppNumbers);
   return (
-    <JournalLegendBox
-      title="Compare active entries to latest draw"
-      tone="soft"
-      style={{ marginTop: 16 }}
-      help={(
-        <span>
-          Observe-only replay. It compares unarchived journal entries with saved Numbers against the newest real draw without changing their formal scorecards.
-        </span>
-      )}
-    >
-      <section data-testid="prediction-latest-draw-replay" aria-label="Compare active entries to latest draw" style={{ display: "grid", gap: 10 }}>
+    <section data-testid="prediction-latest-draw-replay" aria-label="Compare active entries to latest draw" style={{ display: "grid", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
           <div>
             <div style={{ color: "#26313d", fontSize: 14, fontWeight: 900 }}>Latest real draw replay</div>
@@ -1104,8 +1144,7 @@ const renderLatestDrawReplay = (
             {omittedNoNumberCount} active entr{omittedNoNumberCount === 1 ? "y has" : "ies have"} no saved Numbers field and {omittedNoNumberCount === 1 ? "was" : "were"} omitted from this replay.
           </div>
         ) : null}
-      </section>
-    </JournalLegendBox>
+    </section>
   );
 };
 
@@ -1869,6 +1908,7 @@ const derivePredictionJournalAutoFill = (
 export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
   history,
   onSimulateEvidencePortfolioCandidate,
+  activeEvidencePortfolioSimulationKey,
   initialEntries,
   now = () => new Date().toISOString(),
   getSetupSnapshot,
@@ -1913,6 +1953,11 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
   const [showValidationErrors, setShowValidationErrors] = useState(false);
   const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
   const [showArchivedEntries, setShowArchivedEntries] = useState(false);
+  const [, setReadJournalCards] = useState<Set<PredictionJournalReadCardId>>(() => loadPredictionJournalReadCards());
+  const [openJournalCards, setOpenJournalCards] = useState<Set<PredictionJournalReadCardId>>(() => {
+    const readCards = loadPredictionJournalReadCards();
+    return new Set((["storage", "findings", "latestReplay"] as PredictionJournalReadCardId[]).filter((card) => !readCards.has(card)));
+  });
   const [journalStorageMessage, setJournalStorageMessage] = useState<{
     kind: "status" | "error";
     text: string;
@@ -1921,6 +1966,30 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
   const journalImportInputRef = useRef<HTMLInputElement | null>(null);
   const revealDraftRegionRef = useRef(false);
   const lastNumbersAutoFillRef = useRef<PredictionJournalAutoFillSnapshot>(emptyAutoFillSnapshot());
+
+  const markJournalCardRead = (card: PredictionJournalReadCardId) => {
+    setOpenJournalCards((current) => {
+      if (!current.has(card)) return current;
+      const next = new Set(current);
+      next.delete(card);
+      return next;
+    });
+    setReadJournalCards((current) => {
+      if (current.has(card)) return current;
+      const next = new Set(current).add(card);
+      savePredictionJournalReadCards(next);
+      return next;
+    });
+  };
+
+  const reopenJournalCard = (card: PredictionJournalReadCardId) => {
+    setOpenJournalCards((current) => {
+      if (current.has(card)) return current;
+      const next = new Set(current);
+      next.add(card);
+      return next;
+    });
+  };
 
   const hasControlledInitialEntries = initialEntries !== undefined;
   const latestDraw = useMemo(() => latestRealDraw(history), [history]);
@@ -2596,10 +2665,12 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
 
   return (
     <section className="windfall-ledger-panel" aria-label="Prediction Journal & Scorecard">
-      <JournalLegendBox
+      <JournalReadOnceCard
         title="Stored locally for this browser address"
-        tone="soft"
-        style={{ marginBottom: 14 }}
+        summary="Your journal stays in this browser address. Back up or import entries here."
+        open={openJournalCards.has("storage")}
+        onReadDone={() => markJournalCardRead("storage")}
+        onReadAgain={() => reopenJournalCard("storage")}
       >
         <div
           data-testid="prediction-journal-local-storage-notice"
@@ -2658,7 +2729,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
             {journalStorageMessage.text}
           </div>
         ) : null}
-      </JournalLegendBox>
+      </JournalReadOnceCard>
       {journalViewMode === "draft" ? <div role="status" style={{ margin: "12px 0", padding: "10px 12px", borderLeft: "3px solid #1671b8", background: "#f1f7fb", fontSize: 13 }}>
         <strong>{editingEntry ? "Original setup receipt is preserved." : "Setup is captured automatically when you save."}</strong>{" "}
         {editingEntry ? "Editing notes, reasons or review status does not replace the recorded settings. Missing older settings stay unknown."
@@ -3014,10 +3085,30 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
         </div>
       ) : null}
 
-      {journalViewMode === "entries" ? renderPredictionJournalFindingsReport(findingsReport) : null}
-      {journalViewMode === "entries"
-        ? renderLatestDrawReplay(latestDrawReplayRows, latestDraw, latestDrawReplayOmittedNoNumberCount, handleOpenLatestReplayEntry)
-        : null}
+      {journalViewMode === "entries" ? (
+        <JournalReadOnceCard
+          title="Prediction Journal Findings Report"
+          summary="Observe-only scorecard patterns from reviewed journal entries. It never changes generation."
+          help="PJFR reads scored journal entries and flags repeated habits or useful-looking signals without changing generation."
+          open={openJournalCards.has("findings")}
+          onReadDone={() => markJournalCardRead("findings")}
+          onReadAgain={() => reopenJournalCard("findings")}
+        >
+          {renderPredictionJournalFindingsReport(findingsReport)}
+        </JournalReadOnceCard>
+      ) : null}
+      {journalViewMode === "entries" ? (
+        <JournalReadOnceCard
+          title="Compare active entries to latest draw"
+          summary="An observe-only check of saved numbers against the newest real draw."
+          help="It compares unarchived journal entries with saved Numbers against the newest real draw without changing their formal scorecards."
+          open={openJournalCards.has("latestReplay")}
+          onReadDone={() => markJournalCardRead("latestReplay")}
+          onReadAgain={() => reopenJournalCard("latestReplay")}
+        >
+          {renderLatestDrawReplay(latestDrawReplayRows, latestDraw, latestDrawReplayOmittedNoNumberCount, handleOpenLatestReplayEntry)}
+        </JournalReadOnceCard>
+      ) : null}
 
       <div style={{ marginTop: 16 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
@@ -3049,12 +3140,15 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
             )}
           </div>
         ) : (
-          <div style={{ display: "grid", gap: 8, maxHeight: "min(560px, 62vh)", overflowY: "auto", paddingRight: 2 }}>
+          <div className="windfall-prediction-journal-entry-list">
             {visibleScoredEntries.map((entry) => {
                 const isExpanded = expandedEntryId === entry.id;
                 const detailId = `prediction-journal-entry-${domSafeId(entry.id)}`;
                 const inputSummary = summarizePredictionInputs(entry);
-                const captureTarget = entry.captureBatch ? eligibleJournalPrizeTarget(history, entry.targetDraws[0]) : undefined;
+                const hasExactCaptureTarget = entry.captureBatch && entry.targetKind === "nextDraw" && !entry.windfallPredictor && !entry.evidencePortfolio;
+                const intendedCaptureDate = hasExactCaptureTarget ? predictionCaptureTargetDate(entry) : null;
+                const captureTarget = hasExactCaptureTarget ? entry.targetDraws[0]
+                  : entry.captureBatch ? eligibleJournalPrizeTarget(history, entry.targetDraws[0]) : undefined;
                 const captureScore = entry.captureBatch && captureTarget ? scorePredictionCaptureBatch(entry.captureBatch, captureTarget) : null;
                 const scoreSummary = entry.inputMode === "playedGames"
                   ? captureScore ? `${captureScore.distinctGameCount} games checked · ${captureScore.gameScores.filter(game => game.division !== "—").length} prize-eligible games` : "Awaiting real target draw"
@@ -3123,12 +3217,13 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                         <span style={{ display: "block", marginTop: 2, color: "#51606f", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                           {scoreSummary}
                           {inputSummary.length ? ` · ${inputSummary.join(" · ")}` : ""}
-                          {entry.canEdit ? " · Editable until first target draw appears" : " · Locked after target draw arrived"}
+                          {entry.canEdit ? " · Editable until first target draw appears" : entry.targetDraws.length ? " · Locked after target draw arrived" : " · Editing locked"}
                         </span>
                         {renderCollapsedPickedNumbers(savedLines[summaryLineIndex], entry.inputMode === "shortlist", numberMatch, gameLabel)}
                         {entry.captureBatch ? (
                           <span style={{ display: "block", marginTop: 4, color: "#31506b", fontSize: 12, fontWeight: 850 }}>
                             Played portfolio: {entry.captureBatch.sourceSummary.distinctGames} distinct game{entry.captureBatch.sourceSummary.distinctGames === 1 ? "" : "s"} · {entry.captureBatch.sourceSummary.purchasedLines} line{entry.captureBatch.sourceSummary.purchasedLines === 1 ? "" : "s"}
+                            {intendedCaptureDate && captureScore?.groupCoverage.worthReviewing ? ` · Worth reviewing: ${captureScore.coveredDrawNumbers.length}/8 covered` : ""}
                           </span>
                         ) : null}
                       </span>
@@ -3202,9 +3297,9 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
                           </div>
                         ) : null}
                         {entry.provenance && !entry.windfallPredictor && entry.inputMode !== "playedGames" && entry.inputMode !== "shortlist" ? renderStructuredProvenance(entry.provenance) : null}
-                        {entry.captureBatch ? renderPredictionCaptureScorecard(entry.captureBatch, entry.targetDraws[0], normalizedReviewStatus, history, entry.anchorLatestDrawDate, onSimulateGame, entry.gamePrizeReports,
+                        {entry.captureBatch ? renderPredictionCaptureScorecard(entry.captureBatch, captureTarget, captureScore, intendedCaptureDate, normalizedReviewStatus, history, entry.anchorLatestDrawDate, onSimulateGame, entry.gamePrizeReports,
                           (key, enabled, division) => handleGamePrizeReport(entry.id, key, enabled, division)) : null}
-                        {entry.evidencePortfolio ? <EvidencePortfolioRecord snapshot={entry.evidencePortfolio} history={history} onSimulate={onSimulateEvidencePortfolioCandidate} highlightTargetDraw={numberMatch?.draw} /> : null}
+                        {entry.evidencePortfolio ? <EvidencePortfolioRecord snapshot={entry.evidencePortfolio} history={history} onSimulate={onSimulateEvidencePortfolioCandidate} activeSimulationKey={activeEvidencePortfolioSimulationKey} highlightTargetDraw={numberMatch?.draw} /> : null}
                         {entry.windfallPredictor ? <WindfallPredictorRecord snapshot={entry.windfallPredictor} history={history} onSimulate={onSimulatePredictorGame} highlightTargetDraw={numberMatch?.draw} savedTiming={entry} /> : null}
                         {!entry.windfallPredictor ? <AutomaticSetupReceipt snapshot={entry.setupSnapshot} savedAt={entry.createdAt} timing={entry.setupTiming} runs={entry.captureBatch?.runSnapshots} /> : null}
                         {terminalDigitHistory ? renderTerminalDigitHistory(terminalDigitHistory) : null}

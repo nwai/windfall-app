@@ -80,5 +80,10 @@ describe("evidence family registry and panel ownership", () => {
       currentHome: "generation", primaryFamily: "frequency-recency", role: "consumer", allowedUse: "observe-only",
     });
     expect(panelCanProvideIndependentPortfolioEvidence("historical-oga-distribution")).toBe(false);
+    expect(getPanelOwnership("dga-blank-space")).toMatchObject({
+      currentHome: "dga", primaryFamily: "spatial-dga", role: "consumer", allowedUse: "observe-only",
+      dependencies: ["history-source", "drought"],
+    });
+    expect(panelCanProvideIndependentPortfolioEvidence("dga-blank-space")).toBe(false);
   });
 });

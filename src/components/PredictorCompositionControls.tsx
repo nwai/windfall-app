@@ -18,11 +18,11 @@ export function PredictorCompositionControls({ enabled, available, plan, error, 
     <legend>Composition constraints</legend>
     <div className="windfall-predictor__composition-heading"><label><input type="checkbox" checked={enabled} disabled={!available} onChange={event => onEnabled(event.target.checked)} />Use current composition constraints</label>
     <InfoHelp label="About Predictor composition and game count">
-      Opt-in only: selected odd/even ratios, terminal repetition shapes and exact terminal runs. Shares come from the real WFMQYH composition source, or your explicit equal manual plan. Predictor learning still uses its own current-month context and completed prior months. Other main-generator controls are not inherited.
+      Opt-in only: selected odd/even ratios, terminal repetition shapes and exact terminal runs. Shares come from the real WFMQYH composition source, or your explicit equal manual plan. Predictor learning still uses its own current-month context and completed prior months.
       The suggested count is the smallest verified count from 4 to 40 that gives every selected allocation category at least one game. Joint quotas, forced numbers and exclusions are checked together. Percentages use largest-remainder rounding, not exact fractional games. This is a representation check, not an optimal playing count or a predictive advantage.
       A structural check cannot guarantee distinct six-main rows; bounded construction can still fail. No settings are silently relaxed. Suggestions and unplayed controls share the same count and quotas. More games mean broader coverage, not stronger evidence.
     </InfoHelp></div>
-    {!enabled ? <p>Off · four games. Only shared forced inclusions and exclusions apply.</p> : error ? <p role="alert">{error}</p> : !plan ? <p role="status">Checking joint allocations...</p> : <>
+    {!enabled ? <p>Off · four games without composition quotas.</p> : error ? <p role="alert">{error}</p> : !plan ? <p role="status">Checking joint allocations...</p> : <>
       <p>{plan.settings.sourceDates.length} valid real WFMQYH composition draws{plan.settings.sourceDates.length ? ` · ${plan.settings.sourceDates[0]} to ${plan.settings.sourceDates[plan.settings.sourceDates.length - 1]}` : ""}.
         {plan.settings.linked ? " Shape shares use the matching selected-run history." : " Shape choices remain independent."}</p>
       <p>{plan.suggested

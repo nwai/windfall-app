@@ -66,3 +66,17 @@ describe("draw-history terminal composition CSV", () => {
     expect(enriched.split("\n").slice(1).every(line=>line.split(",").length===11)).toBe(true);
   });
 });
+
+describe("parseCsv header detection", () => {
+  it("keeps the first data row when the file has no header line", () => {
+    const { rows } = parseCsv("11/16/26,1,13,16,18,28,35,21,23\n11/13/26,5,33,35,16,30,9,31,40\n");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].date).toBe("11/16/26");
+    expect(rows[0].mains).toEqual([1, 13, 16, 18, 28, 35]);
+  });
+  it("still skips a real header line", () => {
+    const { rows, header } = parseCsv("date,main1,main2,main3,main4,main5,main6,supp1,supp2\n11/16/26,1,13,16,18,28,35,21,23\n");
+    expect(rows).toHaveLength(1);
+    expect(header[0]).toBe("date");
+  });
+});

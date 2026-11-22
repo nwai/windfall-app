@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { Draw } from "../types";
 import {
@@ -6,7 +6,6 @@ import {
   analyzeEndingDigitSequences,
   analyzeEndingDigitMonthStage,
   buildEndingDigitMonthOptions,
-  predictNextEndingDigitSequence,
   type D1TerminalMomentumAnalysis,
   type D1TerminalMomentumDigitRow,
   type D1TerminalMomentumStageMode,
@@ -25,17 +24,24 @@ import {
 import { TerminalDigitStageSplitCard } from "./TerminalDigitStageSplitCard";
 import { TerminalStructureTransitionLab } from "./TerminalStructureTransitionLab";
 import { TerminalFamilyLeadershipPanel } from "./TerminalFamilyLeadershipPanel";
-import { InfoHelp } from "./shared/HigControls";
+import { TerminalDigitProgressGrid, type TerminalDigitBoostControls } from "./TerminalDigitProgressGrid";
+import { buildTerminalDigitProgress } from "../lib/terminalDigitProgress";
+import { dateFromMonthLabel } from "../lib/planningDrawContext";
+import type { EndingDigitRankingRequest, EndingDigitRankingResponse } from "../workers/endingDigitRankingWorker";
+import { HigButton, InfoHelp } from "./shared/HigControls";
 
 interface EndingDigitSequencePanelProps {
   draws: Draw[];
   allDraws?: Draw[];
+  currentMonthKey?: string;
   stageIdealDrawState?: StageIdealDrawState | null;
+  terminalDigitBoost?: TerminalDigitBoostControls;
 }
 
 type SortMode = "dateDesc" | "coveredDesc" | "runDesc";
 type RecentWindowChoice = "6" | "10" | "20" | "36" | "WFMQYH";
 type HalfLifeChoice = "3" | "6" | "9" | "12" | "24" | "36" | "WFMQYH";
+type RankingState = { status: "running" } | { status: "ready"; result: EndingDigitSequencePrediction } | { status: "error" };
 
 const StatChip: React.FC<{
   label: string;
@@ -113,13 +119,18 @@ const formatComponent = (value: number): string => `${Math.round(value * 100)}%`
 export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> = ({
   draws,
   allDraws,
+  currentMonthKey,
   stageIdealDrawState = null,
+  terminalDigitBoost,
 }) => {
   const [includeSupp, setIncludeSupp] = useState<boolean>(true);
   const [sortMode, setSortMode] = useState<SortMode>("dateDesc");
   const [recentWindowChoice, setRecentWindowChoice] = useState<RecentWindowChoice>("20");
   const [halfLifeChoice, setHalfLifeChoice] = useState<HalfLifeChoice>("12");
-  const [prediction, setPrediction] = useState<EndingDigitSequencePrediction | null>(null);
+  const [ranking, setRanking] = useState<RankingState | null>(null);
+  const rankingWorker = useRef<Worker | null>(null);
+  const rankingResultId = useId();
+  const isRanking = ranking?.status === "running";
   const [monthStageMonthKey, setMonthStageMonthKey] = useState<string>("");
   const [monthStageDrawCount, setMonthStageDrawCount] = useState<number>(1);
   const monthStageDraws = allDraws?.length ? allDraws : draws;
@@ -136,36 +147,38 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
   );
 
   useEffect(() => {
-    setPrediction(null);
+    setRanking(null);
+    return () => {
+      rankingWorker.current?.terminate();
+      rankingWorker.current = null;
+    };
   }, [drawSignature, halfLifeChoice, includeSupp, recentWindowChoice]);
 
-  const monthOptions = useMemo(
-    () => buildEndingDigitMonthOptions(monthStageDraws, { includeSupp }),
-    [includeSupp, monthStageDraws],
-  );
-
-  useEffect(() => {
-    if (monthOptions.length === 0) {
-      if (monthStageMonthKey) setMonthStageMonthKey("");
-      return;
+  const monthOptions = useMemo(() => {
+    const options = buildEndingDigitMonthOptions(monthStageDraws, { includeSupp });
+    const currentMonth = currentMonthKey ? dateFromMonthLabel(currentMonthKey) : null;
+    if (currentMonthKey && currentMonth) {
+      const index = options.findIndex(option => option.monthKey === currentMonthKey);
+      const option = index >= 0 ? options.splice(index, 1)[0] : {
+        monthKey: currentMonthKey, drawCount: 0, firstDate: "", lastDate: "",
+        monthLabel: new Intl.DateTimeFormat("en-AU", { month: "short", year: "numeric" }).format(currentMonth),
+      };
+      options.unshift(option);
     }
-    if (!monthOptions.some((option) => option.monthKey === monthStageMonthKey)) {
-      setMonthStageMonthKey(monthOptions[0].monthKey);
-      setMonthStageDrawCount(1);
-    }
-  }, [monthOptions, monthStageMonthKey]);
+    return options;
+  }, [currentMonthKey, includeSupp, monthStageDraws]);
 
   const selectedMonthOption = useMemo(
     () => monthOptions.find((option) => option.monthKey === monthStageMonthKey) ?? monthOptions[0] ?? null,
     [monthOptions, monthStageMonthKey],
   );
 
-  const effectiveMonthStageDrawCount = selectedMonthOption
+  const effectiveMonthStageDrawCount = selectedMonthOption?.drawCount
     ? Math.min(selectedMonthOption.drawCount, Math.max(1, monthStageDrawCount))
     : 1;
 
   useEffect(() => {
-    if (!selectedMonthOption) return;
+    if (!selectedMonthOption?.drawCount) return;
     if (monthStageDrawCount > selectedMonthOption.drawCount) {
       setMonthStageDrawCount(selectedMonthOption.drawCount);
     }
@@ -175,21 +188,23 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
   }, [monthStageDrawCount, selectedMonthOption]);
 
   const monthStageAnalysis = useMemo(
-    () => analyzeEndingDigitMonthStage(monthStageDraws, {
+    () => selectedMonthOption?.drawCount ? analyzeEndingDigitMonthStage(monthStageDraws, {
       includeSupp,
       monthKey: selectedMonthOption?.monthKey,
       drawCount: effectiveMonthStageDrawCount,
-    }),
-    [effectiveMonthStageDrawCount, includeSupp, monthStageDraws, selectedMonthOption?.monthKey],
+    }) : null,
+    [effectiveMonthStageDrawCount, includeSupp, monthStageDraws, selectedMonthOption],
   );
   const terminalMomentumAnalysis = useMemo(
-    () => analyzeD1TerminalMomentum(monthStageDraws, {
+    () => selectedMonthOption?.drawCount ? analyzeD1TerminalMomentum(monthStageDraws, {
       includeSupp,
       monthKey: selectedMonthOption?.monthKey,
       drawCount: effectiveMonthStageDrawCount,
-    }),
-    [effectiveMonthStageDrawCount, includeSupp, monthStageDraws, selectedMonthOption?.monthKey],
+    }) : null,
+    [effectiveMonthStageDrawCount, includeSupp, monthStageDraws, selectedMonthOption],
   );
+  const progress = useMemo(() => buildTerminalDigitProgress(monthStageDraws, selectedMonthOption?.monthKey ?? "", includeSupp),
+    [includeSupp, monthStageDraws, selectedMonthOption?.monthKey]);
 
   const sortedDraws = useMemo(() => {
     const rows = [...summary.perDraw];
@@ -209,13 +224,37 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
     return `${((value / summary.totalDraws) * 100).toFixed(1)}%`;
   };
 
-  const handleSuggestNext = () => {
-    setPrediction(predictNextEndingDigitSequence(draws, {
-      includeSupp,
-      sequenceLength: "auto",
-      recentWindow: resolveHorizon(recentWindowChoice, draws.length, 20),
-      halfLife: resolveHorizon(halfLifeChoice, draws.length, 12),
-    }));
+  const handleRankEndings = () => {
+    if (!draws.length || rankingWorker.current) return;
+    setRanking({ status: "running" });
+    try {
+      const worker = new Worker(new URL("../workers/endingDigitRankingWorker.ts", import.meta.url), { type: "module" });
+      rankingWorker.current = worker;
+      const finish = (next: RankingState) => {
+        if (rankingWorker.current !== worker) return;
+        worker.terminate();
+        rankingWorker.current = null;
+        setRanking(next);
+      };
+      worker.onmessage = ({ data }: MessageEvent<EndingDigitRankingResponse>) => {
+        finish("result" in data ? { status: "ready", result: data.result } : { status: "error" });
+      };
+      worker.onerror = worker.onmessageerror = () => finish({ status: "error" });
+      const request: EndingDigitRankingRequest = {
+        draws,
+        options: {
+          includeSupp,
+          sequenceLength: "auto",
+          recentWindow: resolveHorizon(recentWindowChoice, draws.length, 20),
+          halfLife: resolveHorizon(halfLifeChoice, draws.length, 12),
+        },
+      };
+      worker.postMessage(request);
+    } catch {
+      rankingWorker.current?.terminate();
+      rankingWorker.current = null;
+      setRanking({ status: "error" });
+    }
   };
 
   return (
@@ -270,16 +309,25 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
               <option value="WFMQYH">WFMQYH</option>
             </select>
           </div>
-          <button
-            type="button"
-            onClick={handleSuggestNext}
-            disabled={draws.length === 0}
-            style={buttonStyle(draws.length === 0)}
+          <HigButton
+            variant="primary"
+            onClick={handleRankEndings}
+            disabled={draws.length === 0 || isRanking}
+            aria-controls={rankingResultId}
+            style={{ inlineSize: "min(12rem, 100%)", minHeight: 44, textTransform: "none", letterSpacing: 0 }}
             title="Rank ending-digit runs from transitions, WFMQYH ending history, adjacent combos, observed shape, and hot/cold movement"
           >
-            Rank ending candidates
-          </button>
+            {isRanking ? "Ranking…" : "Rank ending candidates"}
+          </HigButton>
         </div>
+      </div>
+
+      <div role="status" style={mutedText}>
+        {isRanking ? "Running the walk-forward backtest…" : ranking?.status === "ready" && ranking.result.topSequence ? "Ranking ready." : ""}
+      </div>
+      <div id={rankingResultId} aria-busy={isRanking}>
+        {ranking?.status === "ready" && <PredictionResult prediction={ranking.result} />}
+        {ranking?.status === "error" && <p role="alert" style={mutedText}>The ranking could not finish. No results were substituted. Press Rank ending candidates to retry.</p>}
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
@@ -304,6 +352,8 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
 
       <TerminalDigitMonthStageCard
         analysis={monthStageAnalysis}
+        progress={progress}
+        includeSupp={includeSupp}
         monthOptions={monthOptions}
         selectedMonthKey={selectedMonthOption?.monthKey ?? ""}
         selectedDrawCount={effectiveMonthStageDrawCount}
@@ -312,6 +362,7 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
           setMonthStageDrawCount(1);
         }}
         onDrawCountChange={setMonthStageDrawCount}
+        terminalDigitBoost={terminalDigitBoost}
       />
 
       <TerminalDigitStageSplitCard
@@ -322,8 +373,6 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
       />
 
       <D1TerminalMomentumCard analysis={terminalMomentumAnalysis} />
-
-      {prediction && <PredictionResult prediction={prediction} />}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12, marginBottom: 14 }}>
         <FrequencyBars
@@ -386,23 +435,26 @@ export const EndingDigitSequencePanel: React.FC<EndingDigitSequencePanelProps> =
 
 const TerminalDigitMonthStageCard: React.FC<{
   analysis: EndingDigitMonthStageAnalysis | null;
+  progress: ReturnType<typeof buildTerminalDigitProgress>;
+  includeSupp: boolean;
   monthOptions: EndingDigitMonthOption[];
   selectedMonthKey: string;
   selectedDrawCount: number;
   onMonthChange: (monthKey: string) => void;
   onDrawCountChange: (drawCount: number) => void;
+  terminalDigitBoost?: TerminalDigitBoostControls;
 }> = ({
   analysis,
+  progress,
+  includeSupp,
   monthOptions,
   selectedMonthKey,
   selectedDrawCount,
   onMonthChange,
   onDrawCountChange,
+  terminalDigitBoost,
 }) => {
   const selectedMonth = monthOptions.find((option) => option.monthKey === selectedMonthKey) ?? monthOptions[0] ?? null;
-  const drawCountOptions = selectedMonth
-    ? Array.from({ length: selectedMonth.drawCount }, (_, index) => index + 1)
-    : [];
   const rows = [...(analysis?.rows ?? [])].sort((left, right) => (
     Number(right.firstDrawMultiple) - Number(left.firstDrawMultiple)
     || right.firstDrawHits - left.firstDrawHits
@@ -419,44 +471,24 @@ const TerminalDigitMonthStageCard: React.FC<{
             Observe whether terminal digits that appear early in a month keep advancing through monthly buckets. This is descriptive evidence, not a forecast.
           </div>
         </div>
-        <div style={monthStageControls}>
-          <label style={controlLabel}>
-            Month
-            <select
-              value={selectedMonthKey}
-              onChange={(event) => onMonthChange(event.target.value)}
-              disabled={monthOptions.length === 0}
-              style={selectStyle}
-            >
-              {monthOptions.map((option) => (
-                <option key={option.monthKey} value={option.monthKey}>
-                  {option.monthLabel} · {option.drawCount} draw{option.drawCount === 1 ? "" : "s"}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label style={controlLabel}>
-            First draws
-            <select
-              value={selectedDrawCount}
-              onChange={(event) => onDrawCountChange(Number(event.target.value))}
-              disabled={!selectedMonth}
-              style={selectStyle}
-            >
-              {drawCountOptions.map((count) => (
-                <option key={count} value={count}>
-                  {count} of {selectedMonth?.drawCount ?? count}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
       </div>
 
+      <TerminalDigitProgressGrid progress={progress} monthLabel={selectedMonth?.monthLabel ?? ""} includeSupp={includeSupp} boost={terminalDigitBoost}
+        monthSelection={{ options: monthOptions, value: selectedMonthKey, onChange: onMonthChange }} />
       {!analysis ? (
-        <div style={{ ...mutedText, marginTop: 10 }}>No real dated draw history is available for month-stage terminal digit analysis.</div>
+        <div style={{ ...mutedText, marginTop: 10 }}>No real dated results for the month-stage summary.</div>
       ) : (
         <>
+          <div style={monthStageControls}>
+            <label style={controlLabel}>
+              First draws
+              <select value={selectedDrawCount} onChange={(event) => onDrawCountChange(Number(event.target.value))} style={selectStyle}>
+                {Array.from({ length: analysis.totalDrawsInMonth }, (_, index) => (
+                  <option key={index + 1} value={index + 1}>{index + 1} of {analysis.totalDrawsInMonth}</option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div style={monthStageMeta}>
             <span>{analysis.monthLabel}</span>
             <span>{analysis.includeSupp ? "Mains + supps" : "Mains only"}</span>
@@ -880,17 +912,6 @@ const tdRight: React.CSSProperties = {
   fontVariantNumeric: "tabular-nums",
 };
 
-const buttonStyle = (disabled: boolean): React.CSSProperties => ({
-  padding: "6px 10px",
-  borderRadius: 6,
-  border: "1px solid #cbd5e1",
-  background: disabled ? "#f1f5f9" : "#0f172a",
-  color: disabled ? "#94a3b8" : "#fff",
-  cursor: disabled ? "not-allowed" : "pointer",
-  fontSize: 12,
-  fontWeight: 700,
-});
-
 const predictionShell: React.CSSProperties = {
   border: "1px solid #dbe4ef",
   borderRadius: 8,
@@ -1069,6 +1090,7 @@ const monthStageControls: React.CSSProperties = {
   flexWrap: "wrap",
   gap: 8,
   alignItems: "flex-end",
+  marginTop: 10,
 };
 
 const controlLabel: React.CSSProperties = {

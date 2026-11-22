@@ -70,6 +70,9 @@ describe("Consecutive Run Monthly Watch", () => {
       sampleQuality: "Very thin",
     });
     expect(d13?.conditionalFirstRate).toBeCloseTo(2 / 3);
+    expect(d13?.sourceDraws.map((draw) => [draw.monthLabel, draw.runs.length])).toEqual([
+      ["2024-08", 1], ["2024-09", 0], ["2024-10", 1],
+    ]);
   });
 
   it("ignores simulated and malformed rows instead of converting them into evidence", () => {
@@ -99,6 +102,10 @@ describe("Consecutive Run Monthly Watch", () => {
       occurrenceCount: 0,
       firstRiskTrials: 1,
       firstOccurrenceCount: 0,
+    });
+    expect(d2?.sourceDraws.map((draw) => draw.monthLabel)).toEqual(["2024-08"]);
+    expect(result.monthRows.find((month) => month.monthLabel === "2024-09")?.recordedDraws[0]).toMatchObject({
+      date: incompleteSeptember[0].date, drawOrdinal: 2, main: incompleteSeptember[0].main, supp: incompleteSeptember[0].supp,
     });
     expect(result.currentState?.observationCompleteThroughLatestDraw).toBe(false);
     expect(result.currentState?.firstOccurrenceOrdinal).toBeNull();
@@ -151,6 +158,32 @@ describe("Consecutive Run Monthly Watch", () => {
     expect(crossCheck.sourceRows.find((row) => row.source === "empirical-only")).toMatchObject({
       memberCount: 1,
       sequenceCount: 1,
+    });
+    expect(crossCheck.stageRows[0].sourceDraws).toMatchObject([{
+      drawId: history.length, drawOrdinal: 13, date: target.date, main: target.main, supp: target.supp,
+      droughtMatches: [{ run: { numbers: [1, 2, 3] }, strict: [1, 2], empirical: [3] }],
+    }]);
+  });
+
+  it("keeps full history IDs and role splits without counting a two-run draw twice", () => {
+    const opening = drawFor("2024-07-31", safeNumbers);
+    const august = scheduledMonth(2024, 8, [1]);
+    const target = drawFor(august[1].date, [5, 8, 9, 20, 21, 35, 10, 22]);
+    const history = [opening, august[0], target];
+    const result = analyzeConsecutiveRunMonthlyWatch([...history].reverse(), {
+      now: target.date,
+      droughtCrossCheck: { minTrainingDraws: 1, strictShortlistBuilder: () => [10, 22], empiricalShortlistBuilder: () => [10, 20] },
+    });
+
+    expect(result.excludedOpeningMonthLabels).toEqual(["2024-07"]);
+    expect(result.monthRows[0].recordedDraws.map((draw) => draw.drawId)).toEqual([2, 3]);
+    expect(result.stageRows[1].sourceDraws).toMatchObject([{ drawId: 3, firstRisk: false, main: target.main, supp: target.supp }]);
+    expect(result.droughtKeyCrossCheck.stageRows[1]).toMatchObject({
+      targetDraws: 1, sequenceTrials: 2,
+      sourceDraws: [{ drawId: 3, droughtMatches: [
+        { run: { numbers: [8, 9, 10] }, strict: [10], empirical: [10] },
+        { run: { numbers: [20, 21, 22] }, strict: [22], empirical: [20] },
+      ] }],
     });
   });
 });

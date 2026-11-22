@@ -34,6 +34,21 @@ describe("Windfall Predictor integrity", () => {
     expect(JSON.stringify(prior)).toBe(before);
     expect(buildWindfallPredictor({...options, seed:18}).games).not.toEqual(snapshot.games);
   });
+
+  it("applies manual ending weights only to live games and keeps the fixed-policy audit neutral", () => {
+    const terminalDigitBoost = { enabled: true, digits: [2, 7] };
+    const boosted = buildWindfallPredictor({ ...options, terminalDigitBoost });
+    expect(isWindfallPredictorSnapshot(boosted)).toBe(true);
+    expect(boosted.terminalDigitBoost).toEqual(terminalDigitBoost);
+    expect(boosted.games).not.toEqual(snapshot.games);
+    expect(boosted.controls).toEqual(snapshot.controls);
+    expect(boosted.audits).toEqual(snapshot.audits);
+    expect(boosted.numberEvidence).toEqual(snapshot.numberEvidence);
+    const history = [...prior, recorded[holdoutIndex]];
+    expect(scoreWindfallPredictor(boosted, history).actual).toBeDefined();
+    const entry = createWindfallPredictorEntry(boosted, true, "2026-10-16T02:00:00Z");
+    expect(auditSavedWindfallPredictors([entry], history).targets).toBe(0);
+  });
   it("does not train on the current month, even when more live outcomes arrive", () => {
     const earlier = buildWindfallPredictor({...options, history: prior.slice(0, -1), targetDate: portfolioIsoDate(prior[prior.length - 1].date)});
     expect(earlier.audits).toEqual(snapshot.audits);

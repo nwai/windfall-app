@@ -75,6 +75,52 @@ describe("PredictionJournalPanel", () => {
     expect(html).not.toContain("1,2,3,4,5,6");
   });
 
+  it("collapses each pre-entry read card after Read/done and keeps it closed after a reload", async () => {
+    const history = [
+      draw("6/22/26", [2, 4, 6, 8, 10, 12], [14, 16]),
+      draw("6/24/26", [1, 3, 5, 7, 9, 11], [13, 15]),
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(React.createElement(PredictionJournalPanel, { history }));
+    });
+
+    const storageCard = container.querySelector("section[aria-label='Stored locally for this browser address']") as HTMLElement;
+    expect(storageCard.textContent).toContain("Backup JSON");
+    const doneButton = Array.from(storageCard.querySelectorAll("button")).find((button) => button.textContent === "Read/done") as HTMLButtonElement;
+    expect(doneButton).toBeTruthy();
+
+    await act(async () => {
+      doneButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(storageCard.textContent).toContain("Read again");
+    expect(storageCard.textContent).not.toContain("Backup JSON");
+    expect(window.localStorage.getItem("windfall:prediction-journal:read-cards:v1")).toContain("storage");
+
+    await act(async () => root.unmount());
+    const reloadedRoot = createRoot(container);
+    await act(async () => {
+      reloadedRoot.render(React.createElement(PredictionJournalPanel, { history }));
+    });
+
+    const reloadedStorageCard = container.querySelector("section[aria-label='Stored locally for this browser address']") as HTMLElement;
+    expect(reloadedStorageCard.textContent).toContain("Read again");
+    expect(reloadedStorageCard.textContent).not.toContain("Backup JSON");
+    const readAgainButton = Array.from(reloadedStorageCard.querySelectorAll("button")).find((button) => button.textContent === "Read again") as HTMLButtonElement;
+    await act(async () => {
+      readAgainButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(reloadedStorageCard.textContent).toContain("Backup JSON");
+    expect(window.localStorage.getItem("windfall:prediction-journal:read-cards:v1")).toContain("storage");
+
+    await act(async () => reloadedRoot.unmount());
+    container.remove();
+  });
+
   it("imports a JSON backup by merging valid entries into the local journal", async () => {
     const history = [
       draw("6/22/26", [2, 4, 6, 8, 10, 12], [14, 16]),

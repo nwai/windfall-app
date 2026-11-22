@@ -243,6 +243,7 @@ export function useGenerateWorker() {
                 args.terminalRunRuleOptions,
                 undefined,
                 args.selectedTerminalRule,
+                args.terminalDigitBoost,
             );
             latestPartialRef.current = null;
             onResult(result);

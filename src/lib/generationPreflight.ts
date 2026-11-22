@@ -41,6 +41,7 @@ export interface GenerationPreflightOptions {
   selectedTerminalRule?: SelectedTerminalRule;
   selectedTerminalError?: string;
   monthlyOriginError?: string;
+  latestNeighbourExactCountError?: string | null;
 }
 export interface GenerationPreflight {
   mode: GenerationPreflightOptions["mode"];
@@ -65,6 +66,7 @@ export function analyzeGenerationPreflight(options: GenerationPreflightOptions):
   const blockers: GenerationPreflightIssue[] = [], notices: string[] = [];
   const add = (target: GenerationPreflightTarget, message: string) => blockers.push({ target, message });
   if (options.monthlyOriginError) add("monthlyOrigin", options.monthlyOriginError);
+  if (options.latestNeighbourExactCountError) add("latestNeighbour", options.latestNeighbourExactCountError);
   const excluded = new Set(validNumbers(options.excludedNumbers));
   const templateError = options.selectedTerminalError ?? selectedTerminalRuleError(options.selectedTerminalRule);
   if (templateError) add("selectedTerminal", templateError);

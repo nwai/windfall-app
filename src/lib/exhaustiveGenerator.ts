@@ -1,14 +1,17 @@
 import { CandidateSet } from "../types";
+import { isActiveTerminalDigitBoost, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 
 export interface ExhaustiveOptions {
   cap?: number;
   includeSupp?: boolean;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
 }
 
 export interface ExhaustiveOutput {
   total: number;
   combos: CandidateSet[];
   capped: boolean;
+  endingPriorityApplied?: boolean;
 }
 
 const defaultCap = Number.POSITIVE_INFINITY;
@@ -40,6 +43,26 @@ export function generateExhaustiveCombos(pool: number[], options: ExhaustiveOpti
     }
     return true;
   };
+
+  const boost = options.terminalDigitBoost;
+  if (total > capLimit && isActiveTerminalDigitBoost(boost)) {
+    const preferred = sortedPool.filter(number => boost.digits.includes(number % 10));
+    const other = sortedPool.filter(number => !boost.digits.includes(number % 10));
+    if (preferred.length && other.length && n > 8) {
+      // Visit complete eight-number sets by their number of preferred endings, without materializing the uncapped space.
+      for (let count = Math.min(8, preferred.length); count >= Math.max(0, 8 - other.length); count--) {
+        const more = visitCombinations(preferred, count, selected => visitCombinations(other, 8 - count, unselected => {
+          const all = [...selected, ...unselected].sort((a, b) => a - b);
+          return visitCombinations(all, 6, main => {
+            combos.push({ main, supp: all.filter(number => !main.includes(number)) });
+            return combos.length < capLimit;
+          });
+        }));
+        if (!more) break;
+      }
+      return { total, combos, capped: true, endingPriorityApplied: true };
+    }
+  }
 
   visitCombinations(sortedPool, 6, (main) => {
     const mainSet = new Set(main);

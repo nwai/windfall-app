@@ -1,4 +1,5 @@
 import type { Draw } from "../types";
+import { tCritical99 } from "./tCritical";
 import {
   buildEvidencePortfolioCandidatesForReplay, EVIDENCE_PORTFOLIO_MODEL, EVIDENCE_PORTFOLIO_POOL_SIZE,
   portfolioHistoryFingerprint, portfolioIsoDate, preparePortfolioHistory,
@@ -162,7 +163,7 @@ const monthDifferenceInterval = (rows: Array<{ date: string; difference: number 
   if (values.length < SUPPLEMENTARY_POLICY_REPLAY_PROTOCOL.minConfirmationMonths) return null;
   const average = mean(values);
   const variance = values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1);
-  const margin = SUPPLEMENTARY_POLICY_REPLAY_PROTOCOL.intervalMultiplier * Math.sqrt(variance / values.length);
+  const margin = tCritical99(values.length - 1) * Math.sqrt(variance / values.length);
   return [average - margin, average + margin];
 };
 

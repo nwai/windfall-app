@@ -22,9 +22,9 @@ describe("Evidence Portfolio surface", () => {
     expect(html).toContain("Progressive family audit");
     expect(html).toContain("No evidence portfolios saved yet");
   });
-  it("has one registered home between Validation and Generation", () => {
+  it("has one registered home in Validation", () => {
     const app = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
-    expect(app.indexOf('panelId="evidence-portfolio"')).toBeGreaterThan(app.indexOf('panelId="prediction-journal"'));
+    expect(app.indexOf('panelId="evidence-portfolio"')).toBeGreaterThan(app.indexOf('id="workflow-validation"'));
     expect(app.indexOf('panelId="evidence-portfolio"')).toBeLessThan(app.indexOf('id="workflow-generation"'));
     expect(getPanelOwnership("evidence-portfolio")).toMatchObject({ role: "aggregator", primaryFamily: "evidence-aggregation" });
   });
@@ -83,6 +83,57 @@ describe("Evidence Portfolio surface", () => {
     });
   }, 30_000);
 
+  it("marks only the active simulation row across records and resets when DGA replaces it", async () => {
+    const recorded = preparePortfolioHistory(parseCSVorJSON(readFileSync(resolve(process.cwd(), "src/windfall_history_lottolyzer.csv"), "utf8")) as Draw[]).draws;
+    const history = recorded.slice(0, 80);
+    const built = buildEvidencePortfolio({ history, activeHistory: history.slice(-26), targetDate: portfolioIsoDate(recorded[80].date),
+      seed: 17, now: `${portfolioIsoDate(history[history.length - 1].date)}T01:00:00Z`, windowLabel: "Recorded 26-draw window", settingsSnapshot: {} as AppPresetSnapshot });
+    // Identical numbers must not highlight another row, source, or frozen portfolio.
+    const snapshot = { ...built, candidates: [built.candidates[0], { ...built.candidates[0], role: built.candidates[1].role }], shadowBaseline: [built.candidates[0]] };
+    const otherSnapshot = { ...snapshot, id: `${snapshot.id}-other` };
+    const frozen = JSON.stringify(snapshot);
+    let activeSimulationKey: string | undefined;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const render = async () => act(async () => root.render(React.createElement(React.Fragment, null,
+      ...[snapshot, otherSnapshot].map(record => React.createElement(EvidencePortfolioRecord, {
+        key: record.id, snapshot: record, history, activeSimulationKey,
+        onSimulate: (_candidate, _source, key) => { activeSimulationKey = key; },
+      })),
+    )));
+    const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".ep-simulate"));
+    const activeButtons = () => buttons().filter(button => button.getAttribute("aria-pressed") === "true");
+    try {
+      await render();
+      expect(activeButtons()).toHaveLength(0);
+      await act(async () => buttons()[0].click());
+      await render();
+      expect(activeButtons()).toEqual([buttons()[0]]);
+      expect(buttons()[0].textContent).toBe("Simulated in DGA");
+      expect(buttons()[0].classList.contains("windfall-hig-button--primary")).toBe(true);
+      expect(buttons()[0].disabled).toBe(false);
+      expect(activeSimulationKey).toBe(`${snapshot.id}:portfolio:0`);
+
+      // Returning to the record does not discard the marker.
+      await act(async () => root.render(null));
+      await render();
+      expect(activeButtons()).toEqual([buttons()[0]]);
+      await act(async () => buttons()[2].click());
+      await render();
+      expect(activeButtons()).toEqual([buttons()[2]]);
+      expect(buttons()[0].textContent).toBe("Simulate in DGA");
+      expect(activeSimulationKey).toBe(`${snapshot.id}:shadow-baseline:0`);
+
+      activeSimulationKey = undefined;
+      await render();
+      expect(activeButtons()).toHaveLength(0);
+      expect(buttons().every(button => button.textContent === "Simulate in DGA")).toBe(true);
+      expect(JSON.stringify(snapshot)).toBe(frozen);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("wires DGA simulation into the live panel and journal without recalculating supplementary roles", () => {
     const app = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
     const handler = app.slice(app.indexOf("const handleSimulateEvidencePortfolioCandidate ="), app.indexOf("function recordPredictionCaptureOutput"));
@@ -92,8 +143,17 @@ describe("Evidence Portfolio surface", () => {
     expect(handler).toContain("syncUserSelectionForExternalSimulation(numbers)");
     expect(handler).toContain("scrollToDGA()");
     expect(handler).toContain("setDgaSectionOpen(true)");
+    expect(handler).toContain("evidencePortfolioSimulationKey: simulationKey");
     expect(handler).not.toContain("buildDgaSuppSuggestion");
     expect(app).toContain("onSimulate={handleSimulateEvidencePortfolioCandidate}");
     expect(app).toContain("onSimulateEvidencePortfolioCandidate={handleSimulateEvidencePortfolioCandidate}");
+    expect(app).toContain("activeSimulationKey={simulatedDraw?.evidencePortfolioSimulationKey}");
+    expect(app).toContain("activeEvidencePortfolioSimulationKey={simulatedDraw?.evidencePortfolioSimulationKey}");
+    const stripHandler = app.slice(app.indexOf("const handleDgaStripChange ="), app.indexOf("// Manual simulation is a prize-worthiness scratchpad"));
+    expect(stripHandler).toContain("setSimulatedDraw(buildDgaStripSimulationDraw(simulationNumbers))");
+    expect(stripHandler).toContain("setSimulatedDraw(null)");
+    expect(stripHandler).not.toContain("evidencePortfolioSimulationKey");
+    const journal = readFileSync(resolve(process.cwd(), "src/components/PredictionJournalPanel.tsx"), "utf8");
+    expect(journal).toContain("activeSimulationKey={activeEvidencePortfolioSimulationKey}");
   });
 });

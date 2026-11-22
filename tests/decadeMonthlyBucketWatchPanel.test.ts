@@ -43,10 +43,9 @@ describe("DecadeMonthlyBucketWatchPanel", () => {
     }
   });
 
-  it("is documented after the monthly lab and cannot contribute an independent portfolio vote", () => {
+  it("is documented and cannot contribute an independent portfolio vote", () => {
     const app = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
     const manual = readFileSync(resolve(process.cwd(), "public/user-manual.html"), "utf8");
-    expect(app.indexOf('panelId="monthly-bucket-transition-lab"')).toBeLessThan(app.indexOf('panelId="decade-monthly-bucket-watch"'));
     expect(app).toContain("<DecadeMonthlyBucketWatchPanel history={realHistory}");
     expect(getPanelOwnership("decade-monthly-bucket-watch")).toMatchObject({ primaryFamily: "monthly-stage", role: "consumer", allowedUse: "observe-only" });
     expect(panelCanProvideIndependentPortfolioEvidence("decade-monthly-bucket-watch")).toBe(false);

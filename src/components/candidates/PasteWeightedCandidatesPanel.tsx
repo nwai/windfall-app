@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Draw, KeptGeneratedCandidateRow } from "../../types";
 import { buildAdaptiveShapeEvidence } from "../../lib/adaptiveCandidateShapes";
+import { terminalDigitBoostTrace, type TerminalDigitSelectionBoost } from "../../lib/terminalDigitSelectionBoost";
 import {
   bucketLabelForTimes,
   MONTHLY_BUCKET_KEYS,
@@ -42,6 +43,8 @@ interface PasteWeightedCandidatesPanelProps {
   monthlyTransitionInfluenceProfile?: MonthlyBucketTransitionGovernorProfile | null;
   monthlyTransitionBypassed?: boolean;
   onEditMonthlyTransitionInfluence?: () => void;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
+  onTrace?: (line: string) => void;
 }
 
 const candidateCountOptions = Array.from({ length: 27 }, (_, index) => index + 4);
@@ -246,6 +249,8 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
   monthlyTransitionInfluenceProfile = null,
   monthlyTransitionBypassed = false,
   onEditMonthlyTransitionInfluence,
+  terminalDigitBoost,
+  onTrace,
 }) => {
   const consumedKeptRowIdsRef = useRef<Set<string>>(new Set());
   const [pasteText, setPasteText] = useState(initialPasteText);
@@ -356,6 +361,7 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
   const handleGenerate = () => {
     const nextResult = generatePasteWeightedCandidates(pasteText, {
       candidateCount,
+      terminalDigitBoost,
       constraints: {
         forcedNumbers: sharedForcedNumbers,
         excludedNumbers,
@@ -384,6 +390,8 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
       },
     });
     setResult(nextResult);
+    if (terminalDigitBoost) onTrace?.(terminalDigitBoostTrace("Paste-Weighted Candidate Generator", terminalDigitBoost,
+      "sampling weight for eligible mains present in the pasted pool", nextResult.candidates.length > 0));
     onGeneratedCandidatesChange?.(nextResult.candidates);
   };
 

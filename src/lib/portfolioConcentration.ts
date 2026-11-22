@@ -1,4 +1,5 @@
 import type { PastedCandidateRow } from "./pasteWeightedCandidates";
+import { isActiveTerminalDigitBoost, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 
 const MAIN_SIZE = 6;
 const MIN_LINE_COUNT = 2;
@@ -11,6 +12,7 @@ export interface PortfolioConcentrationOptions {
   lineCount?: number;
   coreRetention?: 4 | 5;
   alternatePoolSize?: number;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
 }
 
 export interface PortfolioConcentrationLine {
@@ -203,8 +205,12 @@ export function buildCoreAndHedgePortfolio(
     );
   }
 
+  const boost = isActiveTerminalDigitBoost(options.terminalDigitBoost) ? options.terminalDigitBoost : undefined;
+  const rankingWeight = (number: number) => (numberCounts.get(number) ?? 0) * terminalDigitSelectionFactor(number, boost);
+  const lineRankingWeight = (line: CandidateLine) => boost
+    ? line.numbers.reduce((sum, number) => sum + rankingWeight(number), 0) : line.rowCountSupport;
   const rankedNumbers = [...numberCounts.entries()]
-    .sort((left, right) => right[1] - left[1] || left[0] - right[0]);
+    .sort((left, right) => rankingWeight(right[0]) - rankingWeight(left[0]) || left[0] - right[0]);
   const primaryCore = sortedNumbers(rankedNumbers.slice(0, MAIN_SIZE).map(([number]) => number));
   const primarySet = new Set(primaryCore);
   const alternatePool = rankedNumbers
@@ -262,7 +268,7 @@ export function buildCoreAndHedgePortfolio(
       ));
       const eligible = withNewAlternate.length > 0 ? withNewAlternate : remaining;
       eligible.sort((left, right) => (
-        right.rowCountSupport - left.rowCountSupport
+        lineRankingWeight(right) - lineRankingWeight(left)
         || right.pairCooccurrenceSupport - left.pairCooccurrenceSupport
         || maximumOverlap(left, lines) - maximumOverlap(right, lines)
         || lexicalLineOrder(left, right)
@@ -302,9 +308,10 @@ export function buildCoreAndHedgePortfolio(
     warnings,
     methodology: [
       "Only valid 6-number and 8-number source rows are used.",
-      "The primary line contains the six numbers appearing in the most source rows; numeric order breaks exact ties.",
+      boost ? "The primary line ranks source-row counts with the manual ending multiplier; numeric order breaks exact ties."
+        : "The primary line contains the six numbers appearing in the most source rows; numeric order breaks exact ties.",
       `Each hedge retains exactly ${coreRetention} primary numbers and adds ${alternateCountPerHedge} numbers from the top ${alternatePool.length} available alternates.`,
-      "Each new hedge must add an uncovered alternate while one remains; eligible lines are then ordered by summed row-count support, summed pair co-occurrence, lower overlap with earlier hedges, and numeric order.",
+      `Each new hedge must add an uncovered alternate while one remains; eligible lines are then ordered by summed ${boost ? "boosted source-row weights" : "row-count support"}, summed pair co-occurrence, lower overlap with earlier hedges, and numeric order.`,
       "All displayed support values are observed integer counts from the supplied portfolio. They are not probabilities or calibrated predictions.",
     ],
   };

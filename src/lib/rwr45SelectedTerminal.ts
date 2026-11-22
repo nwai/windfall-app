@@ -4,6 +4,8 @@ import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConst
 import { monthlyDigitVectorFeasible } from "./terminalCompositionPlanner";
 import { buildOddEvenRatioQuotas, candidateOddEvenRatio, type OddEvenRatioOption } from "./oddEvenRatios";
 import { matchesSelectedTerminalRule, matchesSelectedTerminalVector, selectedTerminalRuleError, type SelectedTerminalRule } from "./selectedTerminalRule";
+import { isActiveTerminalDigitBoost, TERMINAL_DIGIT_SELECTION_FACTOR, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
+import { weightedSampleWithoutReplacement } from "./weightedSample";
 
 interface Options {
   rule: SelectedTerminalRule;
@@ -11,6 +13,7 @@ interface Options {
   forced: number[];
   ratios?: readonly string[];
   ratioOptions?: readonly OddEvenRatioOption[];
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   monthly?: { constraints: MonthlyFrequencyConstraints; buckets: MonthlyBucketSets };
 }
 
@@ -119,7 +122,11 @@ export function applyRwR45SelectedTerminal(initial: CandidateSet[], options: Opt
     const ratio = candidateOddEvenRatio(original);
     const vectors = prepared.vectors.filter((vector) => !Object.keys(prepared.quotas).length
       || `${vector.reduce((sum, count, digit) => sum + (digit % 2 ? count : 0), 0)}:${vector.reduce((sum, count, digit) => sum + (digit % 2 ? 0 : count), 0)}` === ratio);
-    const vector = shuffle(vectors, rng)[0];
+    const boost = options.terminalDigitBoost;
+    const vector = isActiveTerminalDigitBoost(boost)
+      ? vectors[weightedSampleWithoutReplacement(vectors.map((_, index) => index),
+        vectors.map(counts => TERMINAL_DIGIT_SELECTION_FACTOR ** boost.digits.reduce((sum, digit) => sum + counts[digit], 0)), 1, rng)[0]]
+      : shuffle(vectors, rng)[0];
     const row = vector ? constructRow(vector, options, mainUse, totalUse, rng) : null;
     if (!row) return { candidates: [], rebuiltRows, error: "Selected terminal construction failed its final check; no noncompliant rows were displayed" };
     candidates.push(row); track(row, 1); rebuiltRows++;

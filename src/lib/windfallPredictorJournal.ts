@@ -7,7 +7,7 @@ export function createWindfallPredictorEntry(snapshot: WindfallPredictorSnapshot
   return buildPredictionJournalEntry({ id: snapshot.id, now, latestDraw: snapshot.cutoffDraw, targetKind: "nextDraw",
     reviewStatus: reviewed ? "reviewedByUser" : "notReviewed", windfallPredictor: snapshot,
     inputs: { selectionReason: {version: 1, key: "windfallPredictor", label: "Created with Windfall Predictor"},
-      notes: `Created by the Windfall Predictor button (${snapshot.version}). ${snapshot.games.length} frozen experimental 6+2 suggestions for ${snapshot.targetDate}, D${snapshot.ordinal}/${snapshot.monthLength}. Current-month live context only; earlier completed months train the fixed recipe. Seed ${snapshot.seed}. ${snapshot.controls.length} unplayed controls are comparison suggestions, not historical results or purchased games. ${snapshot.composition ? "Composition constraints explicitly enabled; count, historical/manual shares, scope and targets frozen in the receipt. Other main-generator settings are not applied." : "Other main-generator settings are not applied."} Entertainment only.` },
+      notes: `Created by the Windfall Predictor button (${snapshot.version}). ${snapshot.games.length} frozen experimental 6+2 suggestions for ${snapshot.targetDate}, D${snapshot.ordinal}/${snapshot.monthLength}. Current-month live context only; earlier completed months train the fixed recipe. Seed ${snapshot.seed}. ${snapshot.controls.length} unplayed controls are comparison suggestions, not historical results or purchased games. ${snapshot.composition ? "Composition constraints explicitly enabled; count, shares, scope and targets frozen in the receipt. " : ""}${snapshot.terminalDigitBoost ? `Manual ending boost applied: ${snapshot.terminalDigitBoost.digits.join(", ")}. Descriptive scoring only. ` : ""}Other main-generator settings are not applied. Entertainment only.` },
   });
 }
 
@@ -15,7 +15,7 @@ export function auditSavedWindfallPredictors(entries: readonly PredictionJournal
   const eligible = entries.filter(entry => {
     const snapshot = entry.windfallPredictor;
     // Reassess legacy timing under the published policy without rewriting the frozen receipt.
-    return !!snapshot && assessPredictorTiming(snapshot.targetDate, snapshot.frozenAt, entry).eligible;
+    return !!snapshot && !snapshot.terminalDigitBoost && assessPredictorTiming(snapshot.targetDate, snapshot.frozenAt, entry).eligible;
   }).slice().sort((a, b) => predictorTimestamp(a.createdAt)! - predictorTimestamp(b.createdAt)! || a.id.localeCompare(b.id));
   const dates = new Set<string>();
   const rows = eligible.flatMap(entry => {

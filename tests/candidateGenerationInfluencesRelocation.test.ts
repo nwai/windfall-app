@@ -42,12 +42,12 @@ describe("Candidate Generation Influences control relocation", () => {
     const influencesBlock = blockBetween(
       app,
       'panelId="candidate-generation-influences"',
-      '{/* [ORDER-ANCHOR] 23.5 Paste-Weighted Candidate Generator */}',
+      'panelId="generated-candidates"',
     );
     const generatedBlock = blockBetween(
       app,
       'panelId="generated-candidates"',
-      '{/* [ORDER-ANCHOR] 24.5 Pick Six */}',
+      'panelId="pick-six"',
     );
 
     expect(influencesBlock).toContain('title="Engine & Ranking"');
@@ -89,7 +89,7 @@ describe("Candidate Generation Influences control relocation", () => {
     const influencesBlock = blockBetween(
       app,
       'panelId="candidate-generation-influences"',
-      '{/* [ORDER-ANCHOR] 23.5 Paste-Weighted Candidate Generator */}',
+      'panelId="generated-candidates"',
     );
 
     expect(influencesBlock).toContain("windfall-influence-provenance__grid");
@@ -111,7 +111,7 @@ describe("Candidate Generation Influences control relocation", () => {
     const influencesBlock = blockBetween(
       app,
       'panelId="candidate-generation-influences"',
-      '{/* [ORDER-ANCHOR] 23.5 Paste-Weighted Candidate Generator */}',
+      'panelId="generated-candidates"',
     );
 
     expect(influencesBlock).toContain("generationSetupSummaryItems.map");

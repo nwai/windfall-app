@@ -243,7 +243,7 @@ export const InfoHelp: React.FC<InfoHelpProps> = ({ label, children, className }
         aria-describedby={open ? panelId : fallbackId}
         onClick={toggleOpen}
       >
-        ?
+        <span className="windfall-help-mark" aria-hidden="true">?</span>
       </button>
       <span id={fallbackId} className="windfall-visually-hidden">
         {children}

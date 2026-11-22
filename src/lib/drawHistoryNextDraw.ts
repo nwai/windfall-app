@@ -5,8 +5,6 @@ import {
   parseDrawDateParts,
 } from "./planningDrawContext";
 
-const DAY_MS = 86_400_000;
-
 interface DateParts {
   year: number;
   month: number;
@@ -33,7 +31,7 @@ const datePartsFromTime = (time: number): DateParts => {
 };
 
 const addDays = (parts: DateParts, days: number): DateParts => (
-  datePartsFromTime(datePartsToTime(parts) + days * DAY_MS)
+  datePartsFromTime(datePartsToTime({ ...parts, day: parts.day + days }))
 );
 
 export function findNextHistoryDrawDate(

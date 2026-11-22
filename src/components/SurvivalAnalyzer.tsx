@@ -21,6 +21,7 @@ import {
 } from "../lib/monthlyBucketTransitions";
 import { useZPASettings } from "../context/ZPASettingsContext";
 import { useSavedZoneWeights } from "../hooks/useSavedZoneWeights";
+import { terminalDigitBoostTrace, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "../lib/terminalDigitSelectionBoost";
 
 export { clampProbability };
 
@@ -49,6 +50,8 @@ interface SurvivalAnalyzerProps {
   onSelectionChange?: (nums: number[]) => void;
   patternsSelected?: WindowPattern[];
   patternSumTolerance?: number;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
+  onTrace?: (line: string) => void;
 }
 
 type CalibratedSurvivalRow = SurvivalRow & {
@@ -268,6 +271,8 @@ export const SurvivalAnalyzer: React.FC<SurvivalAnalyzerProps> = ({
   onSelectionChange,
   patternsSelected = [],
   patternSumTolerance = 0,
+  terminalDigitBoost,
+  onTrace,
 }) => {
   const [windowSize, setWindowSize] = useState<number>(externalWindowSize ?? 20);
   const [useTrendBias, setUseTrendBias] = useState<boolean>(true);
@@ -458,11 +463,16 @@ export const SurvivalAnalyzer: React.FC<SurvivalAnalyzerProps> = ({
   };
 
   const runOptimizer = () => {
-    const result = selectTopSurvivalNumbers(optimizerRows, {
+    const ranked = optimizerRows.map(row => ({ ...row,
+      biasedProbability: row.biasedProbability * terminalDigitSelectionFactor(row.number, terminalDigitBoost),
+    }));
+    const result = selectTopSurvivalNumbers(ranked, {
       forcedNumbers: forced,
       excludedNumbers: excluded,
       limit: 8,
     });
+    if (terminalDigitBoost) onTrace?.(terminalDigitBoostTrace("Survival Analyzer Optimize 8", terminalDigitBoost,
+      "ranking preference for the eight-number selection only", result.numbers.length > 0));
     setSelectedNums(new Set(result.numbers));
     setOptimizerWarning(result.warning ?? "");
     onSelectionChange?.(result.numbers);

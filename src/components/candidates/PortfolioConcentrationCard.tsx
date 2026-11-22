@@ -1,11 +1,13 @@
 import React, { useState } from "react";
 
 import type { PortfolioConcentrationResult } from "../../lib/portfolioConcentration";
+import { isActiveTerminalDigitBoost, TERMINAL_DIGIT_SELECTION_FACTOR, type TerminalDigitSelectionBoost } from "../../lib/terminalDigitSelectionBoost";
 import { HigButton, HigField, InfoHelp } from "../shared/HigControls";
 import "./PortfolioConcentrationCard.css";
 
 interface PortfolioConcentrationCardProps {
   result: PortfolioConcentrationResult;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   lineCount: number;
   onLineCountChange: (value: number) => void;
   coreRetention: 4 | 5;
@@ -34,6 +36,7 @@ const lineKey = (numbers: readonly number[]): string => numbers.join(",");
 
 export const PortfolioConcentrationCard: React.FC<PortfolioConcentrationCardProps> = ({
   result,
+  terminalDigitBoost,
   lineCount,
   onLineCountChange,
   coreRetention,
@@ -59,7 +62,9 @@ export const PortfolioConcentrationCard: React.FC<PortfolioConcentrationCardProp
     <section className="windfall-portfolio-concentration" aria-labelledby="portfolio-concentration-heading">
       <div className="windfall-portfolio-concentration__heading">
         <div>
-          <div className="windfall-portfolio-concentration__eyebrow">Experimental | observed portfolio evidence only</div>
+          <div className="windfall-portfolio-concentration__eyebrow">{isActiveTerminalDigitBoost(terminalDigitBoost)
+            ? `Manual ending boost: ${terminalDigitBoost.digits.join(", ")} ×${TERMINAL_DIGIT_SELECTION_FACTOR}`
+            : "Experimental | observed portfolio evidence only"}</div>
           <h3 id="portfolio-concentration-heading">Core-and-Hedge Portfolio</h3>
           <p>
             Concentrates repeated support into one primary six, then creates controlled alternatives without changing the original rows or the main generator.

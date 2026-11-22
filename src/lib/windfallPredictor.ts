@@ -1,4 +1,5 @@
 import type { Draw } from "../types";
+import { tCritical99 } from "./tCritical";
 import { buildDgaSuppSuggestion } from "./dgaSuppSuggestion";
 import { portfolioCalendarDate, portfolioHistoryFingerprint, portfolioIsoDate, preparePortfolioHistory } from "./evidencePortfolio";
 import { buildPlanningDrawContext, countScheduledDrawsInMonth, isScheduledDrawDate, parseDrawDateParts } from "./planningDrawContext";
@@ -6,6 +7,7 @@ import { computeWeekdayWindfallPrizeDivision } from "./prizeDivisions";
 import { compositionRowsMatch, freezePredictorComposition, isPredictorCompositionReceipt, PREDICTOR_COMPOSITION_LIMITS, PREDICTOR_JOINT_ALLOCATION_POLICY, predictorCompositionSlots, previewPredictorComposition, samplePredictorCompositionSlot,
   type PredictorCompositionInput, type PredictorCompositionReceipt } from "./predictorComposition";
 import { assessPredictorTiming, predictorEntryClose, predictorTimestamp, PREDICTOR_TIMING_POLICY } from "./predictorAuditTiming";
+import { isActiveTerminalDigitBoost, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "./terminalDigitSelectionBoost";
 
 export const WINDFALL_PREDICTOR_VERSION = "WP-3";
 export const WINDFALL_PREDICTOR_FORMAT = "windfall-predictor";
@@ -47,12 +49,14 @@ export interface WindfallPredictorSnapshot {
   roleAudit: PredictorRoleAudit;
   numberEvidence: PredictorNumberEvidence[]; games: PredictorGame[]; controls: PredictorGame[];
   gameCount?: number; composition?: PredictorCompositionReceipt;
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   formalTimingEligible: boolean; warnings: string[];
   auditTiming?: { policy: typeof PREDICTOR_TIMING_POLICY; cutoffAt: string };
 }
 export interface BuildWindfallPredictorOptions {
   history: readonly Draw[]; targetDate: string; now: string; seed: number;
   forced?: readonly number[]; excluded?: readonly number[];
+  terminalDigitBoost?: TerminalDigitSelectionBoost;
   composition?: { input: PredictorCompositionInput; gameCount: number; countChoice: "four" | "suggested" };
 }
 interface Counter { trials: number; hits: number }
@@ -131,7 +135,7 @@ export function learnPredictorEvidence(complete: Array<{ month: string; draws: D
     const rows = records[family], byMonth = new Map<string, number[]>();
     rows.forEach(row => byMonth.set(row.month, [...(byMonth.get(row.month) ?? []), row.baseline - row.brier]));
     const values = [...byMonth.values()].map(mean), average = mean(values);
-    const margin = values.length > 1 ? PREDICTOR_PROTOCOL.intervalMultiplier * Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1) / values.length) : null;
+    const margin = values.length > 1 ? tCritical99(values.length - 1) * Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1) / values.length) : null;
     const interval: [number, number] | null = margin === null ? null : [average - margin, average + margin];
     const enough = rows.length >= PREDICTOR_PROTOCOL.gateTargets && byMonth.size >= PREDICTOR_PROTOCOL.gateMonths;
     const cleared = enough && interval !== null && interval[0] > 0;
@@ -145,7 +149,7 @@ export function learnPredictorEvidence(complete: Array<{ month: string; draws: D
   const roleMonths = new Map<string, number[]>();
   roleRecords.forEach(row => roleMonths.set(row.month, [...(roleMonths.get(row.month) ?? []), row.hits - 0.5]));
   const monthly = [...roleMonths.values()].map(mean), average = mean(monthly);
-  const margin = monthly.length > 1 ? PREDICTOR_PROTOCOL.intervalMultiplier * Math.sqrt(monthly.reduce((sum, value) => sum + (value - average) ** 2, 0) / (monthly.length - 1) / monthly.length) : null;
+  const margin = monthly.length > 1 ? tCritical99(monthly.length - 1) * Math.sqrt(monthly.reduce((sum, value) => sum + (value - average) ** 2, 0) / (monthly.length - 1) / monthly.length) : null;
   const interval: [number, number] | null = margin === null ? null : [average - margin, average + margin];
   const exactPairRate = roleRecords.length ? roleRecords.filter(row => row.hits === 2).length / roleRecords.length : null;
   const cleared = roleRecords.length >= 60 && roleMonths.size >= 6 && interval !== null && interval[0] > 0 && exactPairRate !== null && exactPairRate >= 1 / 28;
@@ -165,7 +169,7 @@ function cleanNumbers(input: readonly number[]) {
 }
 export const predictorConstraintKey = (forced: readonly number[], excluded: readonly number[]) => JSON.stringify({ forced: cleanNumbers(forced), excluded: cleanNumbers(excluded) });
 
-function constructGames(seed: number, evidence: PredictorNumberEvidence[], forced: number[], excluded: number[], live: Draw[], training: Draw[], rolesCleared: boolean, shadow = false): PredictorGame[] {
+function constructGames(seed: number, evidence: PredictorNumberEvidence[], forced: number[], excluded: number[], live: Draw[], training: Draw[], rolesCleared: boolean, shadow = false, boost?: TerminalDigitSelectionBoost): PredictorGame[] {
   const rng = random(seed), seen = new Set<string>(), mains = new Set<string>(), used = new Map<number, number>();
   const result: PredictorGame[] = [];
   for (const recipe of PREDICTOR_RECIPES) {
@@ -179,7 +183,7 @@ function constructGames(seed: number, evidence: PredictorNumberEvidence[], force
           const families: PredictorFamily[] = recipe === "Monthly state" ? ["monthly-stage"]
             : recipe === "Neighbour / terminal" ? ["previous-neighbour", "terminal-digit"] : [...PREDICTOR_FAMILIES];
           const factor = shadow ? 1 : Math.exp(mean(families.map(family => Math.log(row.factors[family]))));
-          return factor * (!shadow && recipe === "Coverage hedge" ? 1 / Math.sqrt(1 + (used.get(n) ?? 0)) : 1);
+          return factor * terminalDigitSelectionFactor(n, boost) * (!shadow && recipe === "Coverage hedge" ? 1 / Math.sqrt(1 + (used.get(n) ?? 0)) : 1);
         });
         let threshold = rng() * weights.reduce((sum, weight) => sum + weight, 0), pick = eligible.length - 1;
         for (let index = 0; index < weights.length; index++) { threshold -= weights[index]; if (threshold < 0) { pick = index; break; } }
@@ -207,7 +211,7 @@ function constructGames(seed: number, evidence: PredictorNumberEvidence[], force
 }
 
 function constructCompositionGames(seed: number, evidence: PredictorNumberEvidence[], forced: number[], excluded: number[], live: Draw[], training: Draw[],
-  rolesCleared: boolean, composition: PredictorCompositionReceipt, shadow = false): PredictorGame[] {
+  rolesCleared: boolean, composition: PredictorCompositionReceipt, shadow = false, boost?: TerminalDigitSelectionBoost): PredictorGame[] {
   const rng = random(seed), slots = predictorCompositionSlots(composition.settings, composition.gameCount, forced, excluded,
     composition.allocationPolicy === PREDICTOR_JOINT_ALLOCATION_POLICY ? (seed ^ 0xa110ca7e) >>> 0 : undefined).slots;
   for (let i = slots.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
@@ -216,6 +220,7 @@ function constructCompositionGames(seed: number, evidence: PredictorNumberEviden
     const recipe = PREDICTOR_RECIPES[index % PREDICTOR_RECIPES.length];
     const families: PredictorFamily[] = recipe === "Monthly state" ? ["monthly-stage"] : recipe === "Neighbour / terminal" ? ["previous-neighbour", "terminal-digit"] : [...PREDICTOR_FAMILIES];
     const weights = evidence.map(row => shadow ? 1 : Math.exp(mean(families.map(family => Math.log(row.factors[family]))))
+      * terminalDigitSelectionFactor(row.number, boost)
       * (recipe === "Coverage hedge" ? 1 / Math.sqrt(1 + (used.get(row.number) ?? 0)) : 1));
     let accepted = false;
     for (let attempt = 0; attempt < PREDICTOR_COMPOSITION_LIMITS.rowAttempts && !accepted; attempt++) {
@@ -278,20 +283,22 @@ export function buildWindfallPredictor(options: BuildWindfallPredictorOptions): 
   const training = scope.complete.flatMap(month => month.draws);
   const fingerprint = portfolioHistoryFingerprint(history), cutoffDate = portfolioIsoDate(latest.date);
   const compositionId = [...JSON.stringify(composition ?? null)].reduce((hash, char) => (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0, 0).toString(16);
-  const key = `${fingerprint}-${options.seed.toString(16)}-${options.now.replace(/\D/g, "")}-${forced.join(".")}-${excluded.join(".")}-${compositionId}`;
+  const boost = isActiveTerminalDigitBoost(options.terminalDigitBoost) ? options.terminalDigitBoost : undefined;
+  const key = `${fingerprint}-${options.seed.toString(16)}-${options.now.replace(/\D/g, "")}-${forced.join(".")}-${excluded.join(".")}-${compositionId}${boost ? `-endings-${boost.digits.join(".")}` : ""}`;
   return { format: WINDFALL_PREDICTOR_FORMAT, version: WINDFALL_PREDICTOR_VERSION, id: `wp-${key}`, frozenAt: options.now,
     targetDate: options.targetDate, month: options.targetDate.slice(0, 7), ordinal, monthLength, cutoffDate, cutoffDraw: clone(latest), historyFingerprint: fingerprint,
     seed: options.seed, liveDates: scope.live.map(draw => portfolioIsoDate(draw.date)), trainingMonths: scope.complete.map(month => month.month), trainingDraws: training.length,
     excludedMonths: scope.excludedMonths, constraints: {forced, excluded}, audits: learned.audits, roleAudit:learned.roleAudit, numberEvidence,
     gameCount: composition?.gameCount ?? 4, ...(composition ? { composition } : {}),
-    games: composition ? constructCompositionGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared, composition)
-      : constructGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared),
+    ...(boost ? { terminalDigitBoost: boost } : {}),
+    games: composition ? constructCompositionGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared, composition, false, boost)
+      : constructGames(options.seed, numberEvidence, forced, excluded, scope.live, training, learned.roleAudit.cleared, false, boost),
     controls: composition ? constructCompositionGames(options.seed ^ 0x9e3779b9, numberEvidence, forced, excluded, [], [], false, composition, true)
       : constructGames(options.seed ^ 0x9e3779b9, numberEvidence, forced, excluded, [], [], false, true),
     formalTimingEligible: assessPredictorTiming(options.targetDate, options.now).freezeEligible,
     auditTiming: { policy: PREDICTOR_TIMING_POLICY, cutoffAt: predictorEntryClose(options.targetDate)! },
     warnings: [...scope.prepared.warnings, ...(!scope.live.length ? ["No draws have been recorded in the target month. Live context is empty; no previous-month draw is silently substituted."] : []),
-      ...(!learned.audits.some(audit => audit.cleared) ? ["No evidence family cleared its retrospective gate. Suggestions use neutral sampling plus the explicitly labelled coverage hedge, not a demonstrated prediction advantage."] : []),
+      ...(!learned.audits.some(audit => audit.cleared) ? [`No evidence family cleared its retrospective gate. Evidence weights remain neutral; the coverage hedge${boost ? " and manual ending boost still apply" : " still applies"}. No prediction advantage is established.`] : []),
       ...(!assessPredictorTiming(options.targetDate, options.now).freezeEligible ? ["Frozen at/after the official entry-close cutoff. Descriptive scoring only; excluded from formal prospective review."] : [])],
   };
 }
@@ -299,6 +306,7 @@ export function buildWindfallPredictor(options: BuildWindfallPredictorOptions): 
 export function isWindfallPredictorSnapshot(value: unknown): value is WindfallPredictorSnapshot {
   if (!value || typeof value !== "object") return false;
   const item = value as WindfallPredictorSnapshot;
+  if (item.terminalDigitBoost !== undefined && !isActiveTerminalDigitBoost(item.terminalDigitBoost)) return false;
   const valid = (ns: unknown, size?: number): ns is number[] => Array.isArray(ns) && (size === undefined || ns.length === size) && ns.every(n => Number.isInteger(n) && n >= 1 && n <= 45) && new Set(ns).size === ns.length;
   const iso = (date: unknown): date is string => typeof date === "string" && portfolioIsoDate(date) === date && !!parseDrawDateParts(date) && isScheduledDrawDate(parseDrawDateParts(date)!);
   const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every(s => typeof s === "string");

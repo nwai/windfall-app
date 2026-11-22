@@ -46,6 +46,7 @@ import {
 import { DGAVisualizer } from "./components/DGAVisualizer";
 import { dgaActiveDrawIndices } from "./lib/dgaRowFrequency";
 import { DGAConstellationDiagnosticPanel } from "./components/DGAConstellationDiagnosticPanel";
+import { DgaBlankSpacePanel } from "./components/DgaBlankSpacePanel";
 import DgaAutoSuppLearningAuditPanel from "./components/DgaAutoSuppLearningAuditPanel";
 import {
   DGASimulateStrip,
@@ -56,6 +57,7 @@ import { computeOGA, getOGAPercentile } from "./utils/oga";
 import { ogaPercentileToSimilarity } from "./lib/ogaQuality";
 import { Draw, Knobs, CandidateSet, type KeptGeneratedCandidateRow } from "./types";
 import { GeneratedCandidatesPanel, ExportSettings } from "./components/candidates/GeneratedCandidatesPanel";
+import { UndrawnNumbersReminder } from "./components/candidates/UndrawnNumbersReminder";
 import { buildSelectedTerminalRule, selectedTerminalRuleSummary } from "./lib/selectedTerminalRule";
 import { PasteWeightedCandidatesPanel } from "./components/candidates/PasteWeightedCandidatesPanel";
 import { PortfolioCompressionPanel, type PortfolioHotColdEvidenceRow } from "./components/candidates/PortfolioCompressionPanel";
@@ -84,6 +86,7 @@ import {
   type StrictDroughtQuotaControlMode,
 } from "./lib/strictDroughtQuotaAdvice";
 import { BatesPanel } from "./components/BatesPanel";
+import { normalizeTerminalDigitSelectionBoost, terminalDigitBoostTrace, type TerminalDigitSelectionBoost } from "./lib/terminalDigitSelectionBoost";
 import { computeTemperatureSignal } from "./lib/temperatureSignal";
 import { buildConditionalProb } from "./lib/conditionalProbability";
 import { computeHistoricalTrendRatios } from "./lib/computeHistoricalTrendRatios";
@@ -358,7 +361,8 @@ import {
   togglePreviousNeighbourConstraintNumber as togglePreviousNeighbourConstraintTarget,
 } from "./lib/previousNeighbourTargets";
 import { buildLatestNeighbourStageMatchCompatibilityTrace } from "./lib/latestNeighbourStageMatchCompatibility";
-import type { LatestNeighbourSupportMode } from "./lib/latestNeighbourSupport";
+import { analyzeLatestNeighbourSupport, type LatestNeighbourSupportMode } from "./lib/latestNeighbourSupport";
+import { buildLatestNeighbourExactCountPlan, formatLatestNeighbourExactCounts, normalizeLatestNeighbourCountSettings } from "./lib/latestNeighbourExactCounts";
 import { analyzeHotColdRankingProfile, normalizeHotColdRankingSettings, formatHotColdWindowChoiceLabel, parseHotColdWindowChoice } from "./lib/hotColdRanking";
 import { buildPortfolioWindowShapeEvidence } from "./lib/portfolioWindowShape";
 import { summarizeDrawHistoryProvenance } from "./lib/drawHistoryProvenance";
@@ -1596,6 +1600,7 @@ function AppInner(): JSX.Element {
   const [drawBucketPatternInfluenceEnabled, setDrawBucketPatternInfluenceEnabled] = useState<boolean>(false);
   const [drawBucketPatternInfluenceRows, setDrawBucketPatternInfluenceRows] = useState<DrawBucketPatternGenerationInfluenceRow[]>([]);
   const [mainDecadeBiases, setMainDecadeBiases] = useState<Record<GenerationConstraintDecadeKey, number>>(defaultMainDecadeBiases);
+  const [terminalDigitBoost, setTerminalDigitBoost] = useState(() => normalizeTerminalDigitSelectionBoost());
   const [digitWidthConstraintEnabled, setDigitWidthConstraintEnabled] = useState<boolean>(false);
   const [digitWidthSingleDigitPercent, setDigitWidthSingleDigitPercent] = useState<number>(0);
   const [digitWidthConstraintScope, setDigitWidthConstraintScope] = useState<DigitWidthConstraintScope>("main");
@@ -1953,6 +1958,12 @@ function AppInner(): JSX.Element {
     // @ts-ignore
     setTrace(updater);
   }, [traceVerbose]);
+  const appendGenerationTrace = useCallback((line: string) => setTraceMaybe(lines => [...lines, line]), [setTraceMaybe]);
+  const changeTerminalDigitBoost = (value: TerminalDigitSelectionBoost) => {
+    const normalized = normalizeTerminalDigitSelectionBoost(value);
+    setTerminalDigitBoost(normalized);
+    appendGenerationTrace(terminalDigitBoostTrace("Terminal Digit Progress", normalized, "eligible number preference for future live runs"));
+  };
   useEffect(() => {
     let cancelled = false;
     void loadPredictionCaptureSession()
@@ -2279,6 +2290,9 @@ function AppInner(): JSX.Element {
   const [latestNeighbourBoostEnabled, setLatestNeighbourBoostEnabled] = useState(false);
   const [droughtQuotaBoostEnabled, setDroughtQuotaBoostEnabled] = useState(false);
   const [latestNeighbourSupportMode, setLatestNeighbourSupportMode] = useState<LatestNeighbourSupportMode>("pm1");
+  const [latestNeighbourCountSettings, setLatestNeighbourCountSettings] = useState(() => normalizeLatestNeighbourCountSettings());
+  const latestNeighbourExactCounts = latestNeighbourSupportEnabled && latestNeighbourCountSettings.enabled ? latestNeighbourCountSettings : undefined;
+  const latestNeighbourRuleLabel = latestNeighbourExactCounts ? `LD ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}` : latestNeighbourSupportTraceLabel(latestNeighbourSupportMode);
   const [strictDroughtQuotaMode, setStrictDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
   const [strictDroughtQuotaManualMin, setStrictDroughtQuotaManualMin] = useState<number>(1);
   const [empiricalDroughtQuotaMode, setEmpiricalDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
@@ -2430,7 +2444,10 @@ function AppInner(): JSX.Element {
 
   const restoredSettingsLedgerRef = useRef<EffectiveSettingsLedger | null>(null);
   const settingsPersistence = useSettingsPersistence<AppPresetSnapshot>(
-    "app:autosave:v1", () => buildSnapshot({ includeReceipt: false }), (snapshot) => applySnapshot(snapshot),
+    "app:autosave:v1", () => buildSnapshot({ includeReceipt: false }), (snapshot) => applySnapshot({
+      ...snapshot,
+      terminalDigitBoost: { ...normalizeTerminalDigitSelectionBoost(snapshot.terminalDigitBoost), enabled: false },
+    }),
   );
   useEffect(() => {
     if (settingsPersistence.error) showToast(settingsPersistence.error);
@@ -3098,6 +3115,9 @@ function AppInner(): JSX.Element {
     if (selectionUnavailableSet.has(number)) return;
     setUserSelectedNumbers((current) => toggleUserSelectedNumber(current, number));
   }, [selectionUnavailableSet]);
+  const addSharedUserSelectedNumbers = useCallback((numbers: number[]) => {
+    setUserSelectedNumbers(current => removeUserExcludedNumbers([...current, ...numbers], selectionUnavailableNumbers));
+  }, [selectionUnavailableNumbers]);
   const strictDroughtQuotaShortlist = useMemo(
     () => buildStrictDroughtQuotaShortlist(realFilteredHistory, realHistory, {
       threshold: STRICT_DROUGHT_DEFAULT_THRESHOLD,
@@ -3340,7 +3360,7 @@ function AppInner(): JSX.Element {
   );
 
   // Row simulation
-  const [simulatedDraw, setSimulatedDraw] = useState<Draw | null>(null);
+  const [simulatedDraw, setSimulatedDraw] = useState<(Draw & { evidencePortfolioSimulationKey?: string }) | null>(null);
   const [simSource, setSimSource] = useState<'none' | 'user' | 'candidate' | 'dga-strip'>('none');
   const [simCandidateIdx, setSimCandidateIdx] = useState<number | null>(null);
   const [predictionJournalOpen, setPredictionJournalOpen] = useState<boolean>(false);
@@ -3925,12 +3945,12 @@ function AppInner(): JSX.Element {
     scrollToDGA();
   };
 
-  const handleSimulateEvidencePortfolioCandidate = (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource) => {
+  const handleSimulateEvidencePortfolioCandidate = (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource, simulationKey: string) => {
     const numbers = [...candidate.main, ...candidate.supp];
     const unavailable = numbers.filter(number => selectionUnavailableNumbers.includes(number));
     if (unavailable.length === 0) syncUserSelectionForExternalSimulation(numbers);
     setSelectedCandidateIdx(-1);
-    setSimulatedDraw({ main: candidate.main.slice(), supp: candidate.supp.slice(), date: source === "shadow-baseline" ? "EvidencePortfolioShadow" : "EvidencePortfolio", isSimulated: true });
+    setSimulatedDraw({ main: candidate.main.slice(), supp: candidate.supp.slice(), date: source === "shadow-baseline" ? "EvidencePortfolioShadow" : "EvidencePortfolio", isSimulated: true, evidencePortfolioSimulationKey: simulationKey });
     setSimSource("candidate");
     setSimCandidateIdx(null);
     const label = source === "shadow-baseline" ? "Unplayed shadow baseline" : `Evidence Portfolio ${candidate.role}`;
@@ -4982,7 +5002,7 @@ function AppInner(): JSX.Element {
     busy={isGenerating || isBatching || isBatchSessionRunning} defaultExpanded={expanded} onCleared={handleNumberConstraintsCleared} />;
 
   function buildLatestNeighbourStageMatchCompatibilityLine(excludedForRun: readonly number[]): string | null {
-    if (!latestNeighbourSupportEnabled) return null;
+    if (!latestNeighbourSupportEnabled || latestNeighbourExactCounts) return null;
     const hasMonthlyDrawSummaryCounts = !!monthlyConstraintPayload;
     const hasMianCounts = acceptanceNeedsEnabled;
     if (!hasMonthlyDrawSummaryCounts && !hasMianCounts && !monthlyOriginEnabled) return null;
@@ -5060,6 +5080,29 @@ function AppInner(): JSX.Element {
     ? [...new Set(terminalPlanPreview.cells.filter(cell => !selectedRatios.length || selectedRatios.includes(cell.ratio)).map(cell => cell.shape))] : undefined,
   [terminalPlanPreview, selectedRatios]);
 
+  const latestNeighbourUsesConstructiveBuckets = bucketCoveragePlannerCountTotal > 0 && !!bucketCoveragePlannerBuckets;
+  const latestNeighbourAnalysisBuckets = latestNeighbourUsesConstructiveBuckets ? bucketCoveragePlannerBuckets : dgaEffectiveMonthlyBuckets;
+  const latestNeighbourPlanningLast = planningDrawContext.isPlanningLastDraw;
+  const latestNeighbourExactPreview = useMemo(() => {
+    if (!latestNeighbourExactCounts) return null;
+    const mianBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets;
+    const mianExclusions = acceptanceNeedsEnabled && acceptanceNeedsHardExclude && mianBuckets
+      ? MONTHLY_FREQUENCY_KEYS.flatMap(key => effectiveMianCounts[key] === 0 ? [...mianBuckets[key]] : []) : [];
+    const exclusions = [...allExclusions, ...mianExclusions];
+    const analysis = analyzeLatestNeighbourSupport(realFilteredHistory, latestNeighbourAnalysisBuckets, {
+      enabled: true, exactCounts: latestNeighbourExactCounts, excludedNumbers: exclusions, planningLastDrawOverride: latestNeighbourPlanningLast,
+    });
+    const unavailable = new Set([...exclusions, ...(latestNeighbourUsesConstructiveBuckets && monthlyConstructiveEnabled && monthlyConstraintPayload?.boostPenalize && latestNeighbourAnalysisBuckets
+      ? [...latestNeighbourAnalysisBuckets.undrawn] : [])]);
+    const available = Array.from({ length: 45 }, (_, i) => i + 1).filter(number => !unavailable.has(number));
+    const plan = buildLatestNeighbourExactCountPlan(analysis, latestNeighbourExactCounts, available);
+    return { availability: plan.availability, error: rwr45Enabled
+      ? "RwR45 does not apply separate neighbour counts. Turn off RwR45 or choose another Latest support mode."
+      : plan.errorFor(generationForcedNumbers) };
+  }, [latestNeighbourExactCounts, realFilteredHistory, latestNeighbourAnalysisBuckets, latestNeighbourPlanningLast,
+    latestNeighbourUsesConstructiveBuckets, monthlyConstructiveEnabled, monthlyConstraintPayload, monthlyBucketSetsAlways,
+    acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, allExclusions, generationForcedNumbers, rwr45Enabled]);
+
   const generationPreflight = useMemo(() => {
     const baseCounts = rwr45Enabled
       ? monthlyConstructiveEnabled && monthlyConstraintPayload ? monthlyConstraintPayload.constraints : zeroMonthlyFrequencyConstraints()
@@ -5074,7 +5117,7 @@ function AppInner(): JSX.Element {
       terminalRunRuleEnabled ? "Terminal run rules" : null,
       exactConstraintRows.some((row) => row.enabled) ? "Ending-digit count checks (derived hard exclusions still apply)" : null,
       lastDrawOverlapRuleMode !== "off" || repeatUnionEnabled ? "Latest-draw overlap / newest-draw pool" : null,
-      latestNeighbourSupportEnabled ? latestNeighbourSupportTraceLabel(latestNeighbourSupportMode) : null,
+      latestNeighbourSupportEnabled && !latestNeighbourExactCounts ? latestNeighbourSupportTraceLabel(latestNeighbourSupportMode) : null,
       strictDroughtQuotaEffectiveMin > 0 || empiricalDroughtQuotaEffectiveMin > 0 ? "Drought quotas" : null,
       enableOGAForecastBias ? "OGA acceptance bias" : null,
     ].filter((label): label is string => !!label);
@@ -5092,6 +5135,7 @@ function AppInner(): JSX.Element {
       selectedTerminalRule: selectedTerminalTemplate.rule,
       selectedTerminalError: selectedTerminalTemplate.error,
       monthlyOriginError,
+      latestNeighbourExactCountError: latestNeighbourExactPreview?.error,
       ogaForecast: ogaForecastBiasOptions,
       requirements: [
         ...(previousNeighbourLatestDraw && (minRecentMatches > 0 || maxLastDrawMatchesEnabled) ? [{ label: "Last-draw overlap", numbers: [...previousNeighbourLatestDraw.main, ...previousNeighbourLatestDraw.supp],
@@ -5106,7 +5150,7 @@ function AppInner(): JSX.Element {
     selectedRatios, ratioOptions, terminalShapeQuotaOptions, terminalRunRuleOptions, mainDigitGenerationOptions, repeatedTerminalFamiliesRule,
     minRecentMatches, maxLastDrawMatchesEnabled, maxLastDrawMatchesValue, previousNeighbourLatestDraw, repeatUnionEnabled, repeatUnionNumbers,
     minFromRecentUnionM, strictDroughtQuotaEffectiveMin, strictDroughtQuotaEligibleNumbers, empiricalDroughtQuotaEffectiveMin, empiricalDroughtQuotaEligibleNumbers,
-    terminalShapeQuotaEnabled, terminalRunRuleEnabled, exactConstraintRows, lastDrawOverlapRuleMode, latestNeighbourSupportEnabled, latestNeighbourSupportMode, enableOGAForecastBias, ogaForecastBiasOptions]);
+    terminalShapeQuotaEnabled, terminalRunRuleEnabled, exactConstraintRows, lastDrawOverlapRuleMode, latestNeighbourSupportEnabled, latestNeighbourSupportMode, latestNeighbourExactCounts, latestNeighbourExactPreview, enableOGAForecastBias, ogaForecastBiasOptions]);
 
   function buildGenerationCompatibilityAuditTraceLines(label: string, mode: "standard" | "rwr45" | "batch" = "standard"): string[] {
     if (mode === "rwr45") return [`[TRACE] ${label} compatibility audit · RwR45 selected-number terminal template, active odd/even quotas, hard inclusions/exclusions and enabled constructive Acceptance Needs checked jointly; standard evidence and separate terminal quotas bypassed; ${generationPreflight.blockers.length ? `blockers: ${generationPreflight.blockers.map((issue) => issue.message).join(" | ")}` : "no known conflict detected"}. Readiness/session post-filters can still reduce final rows.`];
@@ -5150,7 +5194,8 @@ function AppInner(): JSX.Element {
       }
     }
     if (latestNeighbourSupportEnabled) {
-      activeHardGates.push(`${latestNeighbourSupportTraceLabel(latestNeighbourSupportMode)} minimum 1`);
+      activeHardGates.push(latestNeighbourExactCounts ? latestNeighbourRuleLabel : `${latestNeighbourRuleLabel} minimum 1`);
+      if (latestNeighbourExactPreview?.error) blockers.push(latestNeighbourExactPreview.error);
     }
     if (strictDroughtQuotaEffectiveMin > 0) {
       activeHardGates.push(`strict drought minimum ${strictDroughtQuotaEffectiveMin}`);
@@ -5292,6 +5337,7 @@ function AppInner(): JSX.Element {
       d1TerminalMomentumSgiEnabled ? `D1 SGI ${formatD1TerminalMomentumStrength(d1TerminalMomentumGenerationProfile.internalStrength)}` : "D1 SGI off",
       drawBucketPatternInfluenceEnabled ? "Draw Bucket Patterns boost on" : "Draw Bucket Patterns boost off",
       activeMainDigitBoostSummary ? `ending boosts ${activeMainDigitBoostSummary}` : null,
+      `manual ending boost ${terminalDigitBoost.enabled ? "on" : "off"} [${terminalDigitBoost.digits.join(", ") || "none"}]`,
       activeMainDecadeBiasSummary ? `decade bias ${activeMainDecadeBiasSummary}` : null,
       digitWidthConstraintTargets.enabled ? `digit-width ${digitWidthConstraintTargets.singleDigitPercent}/${digitWidthConstraintTargets.twoDigitPercent}` : null,
       enableOGAForecastBias ? `OGA KDE ${ogaPreferredBand}@${ogaBaselineMode}` : null,
@@ -5319,7 +5365,7 @@ function AppInner(): JSX.Element {
       `[TRACE] ${options.label} selected-number terminal template: ${selectedTerminalTemplate.error ?? selectedTerminalRuleSummary(selectedTerminalTemplate.rule)}; requested shape ${useSelectedTerminalShape ? "ON" : "OFF"}, runs ${useSelectedTerminalRuns ? "ON" : "OFF"}.`,
       `[TRACE] Monthly Bucket Origin Profile ${monthlyOriginEnabled ? `ON experimental ${monthlyOriginProfile.version}; target mode ${monthlyOriginTargetMode}; profile target ${monthlyOriginRecord.target.targetDrawDate} D${monthlyOriginRecord.target.targetDrawOrdinal}/${monthlyOriginRecord.target.targetMonthExpectedDrawCount}; calendar target ${monthlyOriginPlanning.calendarTarget.targetDrawDate}; profile-only target choice, other panel targets unchanged; evidence ${monthlyOriginEvidenceLabel}, ${monthlyOriginRecord.trials} completed months; means [${monthlyOriginRecord.originMean?.map(value => value.toFixed(3)).join(", ") ?? "none"}]; exact whole mix ${monthlyOriginRecord.wholeMix ? formatOriginMix(monthlyOriginRecord.wholeMix) : "unavailable"}; observed ${monthlyOriginRecord.wholeMixOccurrences}/${monthlyOriginRecord.trials}; nearest observed joint mix, not independent rounding; ${monthlyOriginTargetMode === "afterHistory" ? "configuration experiment, known-result tuning is retrospective; " : ""}${monthlyOriginError ?? "no validated predictive advantage claimed"}` : "OFF; inspection only; no generation effect"}.`,
       `[TRACE] Terminal run / shape link ${terminalShapeLinkEvidence ? `ON · ${terminalShapeLinkEvidence.modelVersion} · ${terminalRunMode === "requireAll" ? "all" : "any"} selected exact runs · ${terminalShapeLinkEvidence.matchingDraws}/${terminalShapeLinkEvidence.sourceDraws} matching valid real WFMQYH draws · counted once per draw · ${terminalShapeLinkEvidence.error ?? terminalShapeOptions.filter((row) => row.count > 0).map((row) => `${row.shape}: ${row.count} draws/${row.percent.toFixed(1)}%`).join(", ")}${options.mode === "rwr45" ? " · bypassed by RwR45/PNUaRW45" : ""}` : terminalRunShapeLinkEnabled ? "paused; run rules off; independent shape settings active" : "OFF; independent shape settings"}`,
-      `[TRACE] ${options.label} active recency · ${latestNeighbourSupportTraceLabel(latestNeighbourSupportMode)} ${latestNeighbourSupportEnabled ? "ON" : "off"} · latest ±1/±2 forced ${previousNeighbourConstraintNumbers.length ? previousNeighbourConstraintNumbers.join(", ") : "off"} · drought quotas ${droughtQuotaSummary}`,
+      `[TRACE] ${options.label} active recency · ${latestNeighbourRuleLabel} ${latestNeighbourSupportEnabled ? "ON" : "off"} · latest ±1/±2 forced ${previousNeighbourConstraintNumbers.length ? previousNeighbourConstraintNumbers.join(", ") : "off"} · drought quotas ${droughtQuotaSummary}`,
       previousNeighbourAtlasEvidence
         ? `[TRACE] Neighbour Atlas reference (observe-only): ${previousNeighbourAtlasEvidence.historySourceLabel}; scope ${previousNeighbourAtlasEvidence.scope === "mains" ? "mains only" : "mains + supps"}; lookback ${previousNeighbourAtlasEvidence.lookbackDraws}; target D${previousNeighbourAtlasEvidence.targetDrawOrdinal ?? "?"}${previousNeighbourAtlasEvidence.targetMonthExpectedDrawCount ? `/${previousNeighbourAtlasEvidence.targetMonthExpectedDrawCount}` : ""}; cloud ${previousNeighbourAtlasEvidence.currentCloud?.targetCount ?? 0}; ${previousNeighbourAtlasEvidence.ordinalEvidence ? `${previousNeighbourAtlasEvidence.ordinalEvidence.sampleQuality.toLowerCase()} ${previousNeighbourAtlasEvidence.ordinalEvidence.trials} trials` : "no ordinal sample"}; no generation, filter, or rank effect. Please do not count this again as an independent signal.`
         : "[TRACE] Neighbour Atlas reference (observe-only): unavailable; no generation, filter, or rank effect.",
@@ -5510,6 +5556,7 @@ function AppInner(): JSX.Element {
         setTraceMaybe((t) => [...t, "[TRACE] Bucket Coverage Planner is ON but RwR45/PNUaRW45 uses its own random-coverage partition; bucket coverage planning was not applied."]);
       }
       const rwrOptions = {
+        terminalDigitBoost,
         forcedNumbers: generationForcedNumbers,
         excludedNumbers: rwr45ExcludedNumbers,
         oddEvenRatios: useTrickyRule ? [] : selectedRatios,
@@ -5757,7 +5804,8 @@ function AppInner(): JSX.Element {
       d1TerminalMomentumProfile: d1TerminalMomentumGenerationProfile,
       latestNeighbourSupportOptions: {
         enabled: latestNeighbourSupportEnabled,
-        supportBoostFactor: latestNeighbourBoostEnabled ? 3 : 1,
+        exactCounts: latestNeighbourExactCounts,
+        supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
         planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
         mode: latestNeighbourSupportMode,
       },
@@ -5776,6 +5824,7 @@ function AppInner(): JSX.Element {
       terminalShapeQuotaOptions,
       terminalRunRuleOptions,
       selectedTerminalRule: selectedTerminalTemplate.rule,
+      terminalDigitBoost,
     };
 
     workerArgs.randomSeed = crypto.getRandomValues(new Uint32Array(1))[0];
@@ -5983,10 +6032,10 @@ function AppInner(): JSX.Element {
   };
 
   const runBatch = (target: number, traceLabel: string, options: { emitPreflight?: boolean } = {}) => {
-    if (monthlyOriginEnabled && generationPreflight.blockers.length) {
+    if ((monthlyOriginEnabled || latestNeighbourExactCounts) && generationPreflight.blockers.length) {
       setTraceMaybe(lines => [...lines, ...generationPreflightTrace(generationPreflight)]);
       setQuotaWarning(generationPreflight.blockers.map(issue => issue.message).join(" "));
-      throw new Error("Monthly origin experiment blocked by the conflicts listed in Trace.");
+      throw new Error(latestNeighbourExactCounts ? "Generation blocked by the conflicts listed in Trace." : "Monthly origin experiment blocked by the conflicts listed in Trace.");
     }
     const emitPreflight = options.emitPreflight ?? true;
     const entropyThresholdEff = entropyEnabled ? entropyThreshold : 0;
@@ -6156,7 +6205,8 @@ function AppInner(): JSX.Element {
       undefined,
       {
         enabled: latestNeighbourSupportEnabled,
-        supportBoostFactor: latestNeighbourBoostEnabled ? 3 : 1,
+        exactCounts: latestNeighbourExactCounts,
+        supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
         planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
         mode: latestNeighbourSupportMode,
       },
@@ -6177,6 +6227,7 @@ function AppInner(): JSX.Element {
       { ...terminalRunRuleOptions, finalRequested: target },
       undefined,
       selectedTerminalTemplate.rule,
+      terminalDigitBoost,
     );
 
     const monthlyTrace = buildMonthlyTrace();
@@ -6616,7 +6667,7 @@ function AppInner(): JSX.Element {
       items: [
         { label: "Last draw", value: lastDrawOverlapRuleSummary },
         { label: "RecBias", value: recentMatchBias },
-        { label: latestNeighbourSupportTraceLabel(latestNeighbourSupportMode), value: latestNeighbourSupportEnabled ? "on" : "off" },
+        { label: latestNeighbourRuleLabel, value: latestNeighbourSupportEnabled ? "on" : "off" },
         { label: "Drought governor", value: droughtEvidenceGovernorProfile.summaryLabel },
         { label: "Drought quotas", value: droughtQuotaSummary },
         { label: "Prev ±1/±2", value: previousNeighbourConstraintNumbers.length ? previousNeighbourConstraintNumbers.join(", ") : "off" },
@@ -6653,6 +6704,7 @@ function AppInner(): JSX.Element {
         { label: "Repeated families", value: repeatedTerminalFamiliesSummary },
         { label: "Digit width", value: digitWidthConstraintTargets.enabled ? `${digitWidthConstraintTargets.singleDigitPercent}/${digitWidthConstraintTargets.twoDigitPercent} ${formatDigitWidthScopeLabel(digitWidthConstraintTargets.scope)} => ${digitWidthConstraintTargets.singleDigitCount}/${digitWidthConstraintTargets.twoDigitCount}` : "off" },
         { label: "End boosts", value: activeMainDigitBoostSummary || "none" },
+        { label: "Selected ending boost", value: `${terminalDigitBoost.enabled ? "On" : "Off"} · ${terminalDigitBoost.digits.join(", ") || "none selected"}` },
         { label: "Decade bias", value: activeMainDecadeBiasSummary || "none" },
       ],
     },
@@ -6689,7 +6741,7 @@ function AppInner(): JSX.Element {
     { key: "drought", text: `Drought governor ${droughtEvidenceGovernorProfile.summaryLabel}`, target: "droughtGovernor", targetLabel: "Go to Drought Evidence Governor" },
     { key: "monthly-transition", text: `Monthly transition ${monthlyTransitionDisplaySummary}`, target: "monthlyTransition", targetLabel: "Go to Monthly Bucket Transition Governor" },
     { key: "d1-sgi", text: `D1 SGI ${d1TerminalMomentumSgiEnabled ? formatD1TerminalMomentumStrength(d1TerminalMomentumGenerationProfile.internalStrength) : "off"}`, target: "d1Sgi", targetLabel: "Go to D1 terminal momentum SGI" },
-    { key: "latest-neighbour", text: `${latestNeighbourSupportTraceLabel(latestNeighbourSupportMode)} ${latestNeighbourSupportEnabled ? "on" : "off"}`, target: "latestNeighbour", targetLabel: "Go to Latest Draw neighbour support" },
+    { key: "latest-neighbour", text: `${latestNeighbourRuleLabel} ${latestNeighbourSupportEnabled ? "on" : "off"}`, target: "latestNeighbour", targetLabel: "Go to Latest Draw neighbour support" },
     { key: "readiness", text: `Rdy filters ${readinessHardFilterSummary}`, target: "readinessFilters", targetLabel: "Go to Readiness hard filters" },
     { key: "carry-over", text: `Carry-over ${monthEndCarryOverBiasEnabled ? monthEndCarryOverStrengthSettings.label : "off"}`, target: "carryOver", targetLabel: "Go to month-end carry-over controls" },
     { key: "stage-idm", text: `Stage IDM ${stageIdealDrawState ? `${stageIdealDrawState.comparableMonthCount} comps` : "unavailable"}`, target: "stageIdm", targetLabel: "Go to Stage IDM in Monthly Draws Summary" },
@@ -6714,7 +6766,7 @@ function AppInner(): JSX.Element {
       { id: "window", label: "WFMQYH", requested: windowMode === "Custom" ? `Custom ${customDrawCount}` : historyWindowName, applied: `${realFilteredHistory.length} real draws`, source: "Control", effect: "Evidence scope", scope: historyWindowName, reason: "Manual counts are retained when history changes; only available draws are used." },
       { id: "repeat", label: "Newest-draw pool", requested: `${repeatWindowSizeW} draws, minimum ${minFromRecentUnionM}`, applied: `${effectiveRepeatWindowSizeW} draws, ${repeatUnionUniqueCount} unique; ${minFromRecentUnionM > repeatUnionCandidateMax ? "BLOCKED" : `minimum ${minFromRecentUnionM}`}`, source: repeatWindowAuto ? "Automatic" : "Control", effect: "Hard minimum", scope: historyWindowName, reason: repeatWindowAuto ? "Current-month default is enabled." : "Manual window preserved; impossible minimums block generation." },
       { id: "recency", label: "Last-draw bias", requested: String(recentMatchBias), applied: `${lastDrawBiasMultiplier(recentMatchBias, minRecentMatches).toFixed(3)}x latest-draw numbers`, source: "Control", effect: "Sampling only", scope: "Latest active real draw", reason: "Positive minimum: boost 1+bias. Otherwise penalty 1/(1+bias). Never rejects by itself." },
-      { id: "neighbour", label: "Neighbour support", requested: latestNeighbourSupportEnabled ? `${latestNeighbourSupportMode}; boost ${latestNeighbourBoostEnabled ? "On" : "Off"}` : "Off", applied: latestNeighbourSupportEnabled ? `minimum 1; ${latestNeighbourBoostEnabled ? 3 : 1}x weight` : "Off", source: "Control", effect: "Quota; optional sampling", scope: "Latest active draw; current month", reason: "Fixed eligibility screens: streak >7/10 and drought >6 with undrawn terminal clustering." },
+      { id: "neighbour", label: "Neighbour support", requested: latestNeighbourSupportEnabled ? `${latestNeighbourRuleLabel}; boost ${latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? "On" : "Off"}` : "Off", applied: latestNeighbourExactCounts ? latestNeighbourExactPreview?.error ? "Blocked" : formatLatestNeighbourExactCounts(latestNeighbourExactCounts) : latestNeighbourSupportEnabled ? `minimum 1; ${latestNeighbourBoostEnabled ? 3 : 1}x weight` : "Off", source: "Control", effect: "Quota; optional sampling", scope: "Latest active draw; current month", reason: "Fixed eligibility screens: streak >7/10 and drought >6 with undrawn terminal clustering." },
       ...([ ["Strict", strictDroughtQuotaMode, strictDroughtQuotaManualMin, strictDroughtQuotaEffectiveMin, strictDroughtQuotaEligibleNumbers], ["Empirical", empiricalDroughtQuotaMode, empiricalDroughtQuotaManualMin, empiricalDroughtQuotaEffectiveMin, empiricalDroughtQuotaEligibleNumbers] ] as const).map(([name, mode, requested, minimum, numbers]) => ({ id: name, label: `${name} drought quota`, requested: mode === "manual" ? `Manual minimum ${requested}` : mode, applied: minimum > numbers.length ? `BLOCKED: ${numbers.length} eligible` : `minimum ${minimum}; ${numbers.length} eligible`, source: mode === "advised" ? "Automatic" as const : "Control" as const, effect: "Hard minimum", scope: "Current shortlist", reason: `Numbers: ${numbers.join(", ") || "none"}. Rank weighting ${droughtQuotaBoostEnabled && minimum > 0 ? "On: 2x first down to 1+1/list-size last" : "Off: neutral 1x"}.` })),
       { id: "carry", label: "Month-end carry-over", requested: monthEndCarryOverAutoEnabled ? "Early-month Auto" : monthEndCarryOverManualEnabled ? "Manual On" : "Off", applied: monthEndCarryOverBiasEnabled ? monthEndCarryOverStrength : "Off", source: monthEndCarryOverAutoEnabled ? "Automatic" : "Control", effect: "Sampling and survivor ranking", scope: monthEndCarryOverWeighting.targetMonthLabel, reason: monthEndCarryOverDefaultLabel },
       { id: "drought-governor", label: "Drought Evidence Governor", requested: droughtEvidenceGovernorMode, applied: droughtEvidenceGovernorProfile.summaryLabel, source: droughtEvidenceGovernorMode === "auto" ? "Automatic" : "Control", effect: "Sampling", scope: droughtEvidenceGovernorProfile.contextLabel, reason: droughtEvidenceGovernorProfile.traceLabel },
@@ -6866,7 +6918,7 @@ function AppInner(): JSX.Element {
     else if (monthlyConstraintPayload) fragments.push("Stage-Match playbook");
     if (acceptanceNeedsEnabled) fragments.push(`MiAN ${acceptanceNeedsHardExclude ? "hard" : "counts"}`);
     if (bucketCoveragePlannerEnabled) fragments.push(`bucket coverage ${bucketCoveragePlannerPreview.label}${bucketCoveragePlannerIgnoreUndrawn ? " (0x random)" : ""}`);
-    if (latestNeighbourSupportEnabled) fragments.push(latestNeighbourSupportTraceLabel(latestNeighbourSupportMode));
+    if (latestNeighbourSupportEnabled) fragments.push(latestNeighbourRuleLabel);
     if (previousNeighbourConstraintNumbers.length) fragments.push(`latest ±1/±2 ${previousNeighbourConstraintNumbers.length}`);
     if (signalConfluenceForcedNumbers.length) fragments.push(`Signal Confluence forced ${signalConfluenceForcedNumbers.length}`);
     if (strictDroughtQuotaMode !== "off") fragments.push(`strict drought ${strictDroughtQuotaEffectiveMin}`);
@@ -6913,7 +6965,7 @@ function AppInner(): JSX.Element {
     lambda,
     lambdaEnabled,
     latestNeighbourSupportEnabled,
-    latestNeighbourSupportMode,
+    latestNeighbourRuleLabel,
     lastDrawOverlapRuleMode,
     lastDrawOverlapRuleSummary,
     monthEndCarryOverBiasEnabled,
@@ -7198,7 +7250,6 @@ function AppInner(): JSX.Element {
         summary="Load, validate, and choose the active draw window before interpreting any downstream signal."
       />
 
-      {/* [ORDER-ANCHOR] 01 Draw History Manager */}
       <CollapsibleSection key="draw-history-manager" panelId="draw-history-manager" title={<b>Draw History Manager ({history.length} draws • latest {mostRecentDrawDateLabel}{isHistoryRefreshPending ? " • refreshing analyses" : ""})</b>} defaultOpen={false} deferContentWhileCollapsed>
         {/* In-app CSV updater */}
         <DrawHistoryManager
@@ -7247,6 +7298,7 @@ function AppInner(): JSX.Element {
                 setHighlights,
                 rng: getUniqueRandomNumbers,
                 strictValidateDraws,
+                currentHistory: history,
               })
             }
             style={{ marginRight: 8, marginBottom: 5 }}
@@ -7263,7 +7315,26 @@ function AppInner(): JSX.Element {
         </div>
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 02 Windowed Draw Filtering (WFMQYH) */}
+      <CollapsibleSection key="number-trends" panelId="number-trends" title={<b>Number Trends Table</b>} summaryHint="Click a number to mark for forced inclusion" defaultOpen={false} deferContentWhileCollapsed>
+        <NumberTrendsTable
+          history={realFilteredHistory}
+          allHistory={realHistory}
+          strictDroughtNumbers={realHistory.length ? strictDroughtQuotaShortlist.numbers : undefined}
+          empiricalDroughtNumbers={realFilteredHistory.length ? empiricalDroughtQuotaShortlist.numbers : undefined}
+          onToggle={(n) => {
+            if (selectionUnavailableSet.has(n)) return;
+            setTrendSelectedNumbers(prev => prev.includes(n) ? prev.filter(x => x !== n) : [...prev, n]);
+          }}
+          selected={trendSelectedNumbers}
+          externalSelectedNumbers={numberTrendExternalSelectedNumbers}
+          externalSelectedLabel="other forced selections"
+          excludedNumbers={selectionUnavailableNumbers}
+        />
+        <div style={{ fontSize: 12, color: "#888", marginBottom: 8 }}>
+          Colored rows indicate numbers you have selected for forced inclusion.
+        </div>
+      </CollapsibleSection>
+
       <CollapsibleSection
         key="windowed-draw-filtering"
         panelId="windowed-draw-filtering"
@@ -7662,34 +7733,12 @@ function AppInner(): JSX.Element {
         ))()}
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 03 Number Trends Table */}
-      <CollapsibleSection key="number-trends" panelId="number-trends" title={<b>Number Trends Table</b>} summaryHint="Click a number to mark for forced inclusion" defaultOpen={false} deferContentWhileCollapsed>
-        <NumberTrendsTable
-          history={realFilteredHistory}
-          allHistory={realHistory}
-          strictDroughtNumbers={realHistory.length ? strictDroughtQuotaShortlist.numbers : undefined}
-          empiricalDroughtNumbers={realFilteredHistory.length ? empiricalDroughtQuotaShortlist.numbers : undefined}
-          onToggle={(n) => {
-            if (selectionUnavailableSet.has(n)) return;
-            setTrendSelectedNumbers(prev => prev.includes(n) ? prev.filter(x => x !== n) : [...prev, n]);
-          }}
-          selected={trendSelectedNumbers}
-          externalSelectedNumbers={numberTrendExternalSelectedNumbers}
-          externalSelectedLabel="other forced selections"
-          excludedNumbers={selectionUnavailableNumbers}
-        />
-        <div style={{ fontSize: 12, color: "#888", marginBottom: 8 }}>
-          Colored rows indicate numbers you have selected for forced inclusion.
-        </div>
-      </CollapsibleSection>
-
       <WorkflowAnchor
         id="workflow-signals"
         title="Signals"
         summary="Review observed history, diagnostic rankings, and model evidence before using those signals in generation."
       />
 
-      {/* [ORDER-ANCHOR] 04 Draw Composition Quotas */}
       <CollapsibleSection panelId="odd-even-ratio-filters" title={<b>Draw Composition Quotas</b>} summaryHint="Odd/even ratios, repetition shapes and exact terminal runs · real WFMQYH" defaultOpen={false} deferContentWhileCollapsed>
         <div style={{ marginBottom: 8 }}>
           <label style={{ fontWeight: "bold", display: "inline-block", marginRight: 16 }}>
@@ -7848,91 +7897,6 @@ function AppInner(): JSX.Element {
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection panelId="odd-even-ratio-cadence" title={<b>Odd/Even Ratio Cadence</b>} summaryHint="Observed ratio timeline and intervals" defaultOpen={false} deferContentWhileCollapsed>
-        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Odd/Even Ratio Cadence">
-          {({ draws, sourceLabel }) => <OddEvenRatioCadencePanel draws={draws} historyScopeLabel={sourceLabel} />}
-        </PanelHistoryScope>
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="supplementary-appearance-rankings" title={<b>Supplementary Appearance Rankings</b>}
-        summaryHint="Supp counts and ranks · All History, WFMQYH and selected month · observe-only" defaultOpen={false} deferContentWhileCollapsed>
-        <SupplementaryAppearancePanel history={history} windowHistory={realFilteredHistory} windowLabel={historyWindowName} auditReviewRequest={supplementaryRoleAuditRequest} />
-      </CollapsibleSection>
-
-      <CollapsibleSection
-        panelId="scoring-system-diagnostics"
-        title={<b>Scoring System Diagnostics</b>}
-        summaryHint={scoringGenerationInfluence === "off"
-          ? "observe-only base, full-history, and WFMQYH scores"
-          : `generation influence: ${formatScoringInfluenceLabel(scoringGenerationInfluence)}`}
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <ScoringSystemDiagnosticsPanel
-          realHistory={realHistory}
-          realFilteredHistory={realFilteredHistory}
-          generationInfluence={scoringGenerationInfluence}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 05 Survival Analyzer */}
-      <CollapsibleSection panelId="survival-analyzer" title={<b>Survival Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <SurvivalAnalyzer
-          history={baselineHistory}
-          excludedNumbers={allExclusions}
-          probabilityHeading="Empirical appearance diagnostics by number:"
-          externalWindowSize={baselineHistory.length}
-          historyScopeLabel={baselineHistoryScopeLabel}
-          enableSDE1Global={knobs.enableSDE1}
-          enableHC3Global={knobs.enableHC3}
-          hideBiasToggles={true}
-          forcedNumbers={generationForcedNumbers}
-          selectedCheckNumbers={selectedNumbers}
-          focusNumber={focusNumber}
-          highlightColor="#3BD759"
-          onSelectionChange={setSelectedNumbers}
-          patternsSelected={selectedWindowPatterns}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 06 Temperature Transition */}
-      <CollapsibleSection panelId="temperature-transition" title={<b>Temperature Transition</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <TemperatureTransitionPanel
-          history={baselineHistory}
-          historyScopeLabel={baselineHistoryScopeLabel}
-          activeWindowHistory={realFilteredHistory}
-          activeWindowScopeLabel={`Current WFMQYH window (${realFilteredHistory.length} real draws)`}
-          selectedNumbers={userSelectedNumbers}
-          alpha={0.25}
-          metric={tempMetric}
-          buckets={10}
-          bucketStops={[0.05, 0.12, 0.20, 0.30, 0.42, 0.55, 0.68, 0.82, 0.92]}
-          hybridWeight={0.6}
-          emaNormalize="per-number"
-          enforcePeaks={true}
-          trendLookback={4}
-          trendDelta={0.02}
-          trendReversal={true}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07 Monte Carlo Analyzer */}
-      <CollapsibleSection panelId="monte-carlo-analyzer" title={<b>Monte Carlo Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <MonteCarloPanel
-          history={realFilteredHistory}
-          historyScopeLabel={`Current WFMQYH window (${realFilteredHistory.length} real draws)`}
-          enableSDE1={knobs.enableSDE1}
-          excludedNumbers={allExclusions}
-          trendWeights={trendWeights}
-          defaultWindow={activeWindowSize}
-          showSimulation={true}
-          forcedNumbers={generationForcedNumbers}
-          externalFocusNumber={focusNumber}
-          onFocusChange={setFocusNumber}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07.05 Drought-break shortlist */}
       <CollapsibleSection
         panelId="drought-break-shortlist"
         title={<b>Drought-break shortlist (mains + supps)</b>}
@@ -7961,9 +7925,91 @@ function AppInner(): JSX.Element {
         />
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 07.1 Most Likely NOT Drawn */}
+      <CollapsibleSection panelId="monte-carlo-analyzer" title={<b>Monte Carlo Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <MonteCarloPanel
+          history={realFilteredHistory}
+          historyScopeLabel={`Current WFMQYH window (${realFilteredHistory.length} real draws)`}
+          enableSDE1={knobs.enableSDE1}
+          excludedNumbers={allExclusions}
+          trendWeights={trendWeights}
+          defaultWindow={activeWindowSize}
+          showSimulation={true}
+          forcedNumbers={generationForcedNumbers}
+          externalFocusNumber={focusNumber}
+          onFocusChange={setFocusNumber}
+        />
+      </CollapsibleSection>
+
       <CollapsibleSection panelId="most-likely-not-drawn" title={<b>Most Likely NOT Drawn</b>} defaultOpen={false} deferContentWhileCollapsed>
         <MostLikelyNotDrawnPanel history={realFilteredHistory} allHistory={realHistory} title="Most Likely NOT Drawn" />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="odd-even-ratio-cadence" title={<b>Odd/Even Ratio Cadence</b>} summaryHint="Observed ratio timeline and intervals" defaultOpen={false} deferContentWhileCollapsed>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Odd/Even Ratio Cadence">
+          {({ draws, sourceLabel }) => <OddEvenRatioCadencePanel draws={draws} historyScopeLabel={sourceLabel} />}
+        </PanelHistoryScope>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="scoring-system-diagnostics"
+        title={<b>Scoring System Diagnostics</b>}
+        summaryHint={scoringGenerationInfluence === "off"
+          ? "observe-only base, full-history, and WFMQYH scores"
+          : `generation influence: ${formatScoringInfluenceLabel(scoringGenerationInfluence)}`}
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <ScoringSystemDiagnosticsPanel
+          realHistory={realHistory}
+          realFilteredHistory={realFilteredHistory}
+          generationInfluence={scoringGenerationInfluence}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="supplementary-appearance-rankings" title={<b>Supplementary Appearance Rankings</b>}
+        summaryHint="Supp counts and ranks · All History, WFMQYH and selected month · observe-only" defaultOpen={false} deferContentWhileCollapsed>
+        <SupplementaryAppearancePanel history={history} windowHistory={realFilteredHistory} windowLabel={historyWindowName} auditReviewRequest={supplementaryRoleAuditRequest} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="survival-analyzer" title={<b>Survival Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <SurvivalAnalyzer
+          history={baselineHistory}
+          excludedNumbers={allExclusions}
+          probabilityHeading="Empirical appearance diagnostics by number:"
+          externalWindowSize={baselineHistory.length}
+          historyScopeLabel={baselineHistoryScopeLabel}
+          enableSDE1Global={knobs.enableSDE1}
+          enableHC3Global={knobs.enableHC3}
+          hideBiasToggles={true}
+          forcedNumbers={generationForcedNumbers}
+          selectedCheckNumbers={selectedNumbers}
+          focusNumber={focusNumber}
+          highlightColor="#3BD759"
+          onSelectionChange={setSelectedNumbers}
+          patternsSelected={selectedWindowPatterns}
+          terminalDigitBoost={terminalDigitBoost}
+          onTrace={appendGenerationTrace}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="temperature-transition" title={<b>Temperature Transition</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <TemperatureTransitionPanel
+          history={baselineHistory}
+          historyScopeLabel={baselineHistoryScopeLabel}
+          activeWindowHistory={realFilteredHistory}
+          activeWindowScopeLabel={`Current WFMQYH window (${realFilteredHistory.length} real draws)`}
+          selectedNumbers={userSelectedNumbers}
+          alpha={0.25}
+          metric={tempMetric}
+          buckets={10}
+          bucketStops={[0.05, 0.12, 0.20, 0.30, 0.42, 0.55, 0.68, 0.82, 0.92]}
+          hybridWeight={0.6}
+          emaNormalize="per-number"
+          enforcePeaks={true}
+          trendLookback={4}
+          trendDelta={0.02}
+          trendReversal={true}
+        />
       </CollapsibleSection>
 
       <WorkflowAnchor
@@ -7972,200 +8018,10 @@ function AppInner(): JSX.Element {
         summary="Use backtests and diagnostics to separate promising evidence from pattern noise before trusting a workflow."
       />
 
-      {/* [ORDER-ANCHOR] 07.16 Research Diary & Draw Reminders */}
-      <CollapsibleSection panelId="research-diary" title={<b>Research Diary & Draw Reminders</b>} summaryHint="observe-only recurring draw-context reminders" defaultOpen={false} deferContentWhileCollapsed>
-        <ResearchDiaryPanel
-          history={realHistory}
-          getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true })}
-          sde1Hc3Backtest={sde1Hc3ContextBacktest}
-          showTitle={false}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07.2 Backtest Validation Dashboard */}
-      <CollapsibleSection panelId="backtest-validation" title={<b>Backtest Validation</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <BacktestPanel history={baselineHistory} historyScopeLabel={baselineHistoryScopeLabel} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07.21 Strict Drought Shortlist Replay */}
-      <CollapsibleSection
-        panelId="strict-drought-shortlist-replay"
-        title={<b>Strict Drought Shortlist Replay</b>}
-        summaryHint="no-lookahead drought-break validation"
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <DroughtBacktestPanel history={baselineHistory} historyScopeLabel={baselineHistoryScopeLabel} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07.22 Settings Sensitivity Replay */}
-      <CollapsibleSection
-        panelId="settings-sensitivity-replay"
-        title={<b>Settings Sensitivity Replay</b>}
-        summaryHint="Retrospective target-draw scoring without changing generation"
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <SettingsSensitivityReplayPanel
-          history={realHistory}
-          activeHistory={realFilteredHistory}
-          generatedCandidates={candidates}
-          pasteWeightedCandidates={pasteWeightedPortfolioCandidates}
-          historyScopeLabel={`Current WFMQYH window (${realFilteredHistory.length} real draw${realFilteredHistory.length === 1 ? "" : "s"})`}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07.25 Previous ±1/±2 Neighbour Diagnostics */}
-      <CollapsibleSection panelId="previous-neighbour-backtest" title={<b>Previous ±1/±2 Neighbour Diagnostics</b>} summaryHint="observe-only adjacent-neighbour diagnostics" defaultOpen={false} deferContentWhileCollapsed>
-        <PreviousNeighbourBacktestPanel
-          draws={realFilteredHistory}
-          auditDraws={baselineHistory}
-          auditHistoryScopeLabel={baselineHistoryScopeLabel}
-          atlasAnalysis={previousNeighbourAtlasAnalysis}
-          scope={previousNeighbourAtlasScope}
-          onScopeChange={setPreviousNeighbourAtlasScope}
-          directionalLookback={previousNeighbourAtlasLookback}
-          onDirectionalLookbackChange={setPreviousNeighbourAtlasLookback}
-          atlasHistorySource={previousNeighbourAtlasHistorySource}
-          onAtlasHistorySourceChange={setPreviousNeighbourAtlasHistorySource}
-          planningTargetDate={planningDrawContext.targetDrawDate}
-          planningTargetDrawOrdinal={planningDrawContext.targetDrawOrdinal}
-          planningTargetMonthExpectedDrawCount={planningDrawContext.targetMonthExpectedDrawCount}
-          liveNeighbourMode={latestNeighbourSupportMode}
-          liveNeighbourEnabled={latestNeighbourSupportEnabled}
-          userSelectedNumbers={userSelectedNumbers}
-          excludedNumbers={selectionUnavailableNumbers}
-          onToggleUserSelectedNumber={toggleSharedUserSelectedNumber}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 07.26 Consecutive Run Monthly Watch */}
-      <CollapsibleSection
-        panelId="consecutive-run-monthly-watch"
-        title={<b>Consecutive Run Monthly Watch</b>}
-        summaryHint="observe-only mains + supps first-occurrence evidence"
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <ConsecutiveRunMonthlyWatchPanel analysis={consecutiveRunMonthlyWatch} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 08 Trend Ratio Diagnostics */}
-      <CollapsibleSection panelId="trend-ratio-history" title={<b>Trend Ratio Diagnostics (Up / Down / Flat, mains + supps)</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <TrendRatioHistoryPanel
-          stats={historicalTrendRatioStats}
-          allowedTrendRatios={allowedTrendRatios}
-          toggleTrendRatio={toggleTrendRatio}
-          lookback={trendLookback}
-          threshold={trendThreshold}
-          drawsConsidered={trendRatioEligibleDraws}
-          windowDraws={realFilteredHistory.length}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 09 Group Pattern Analyzer */}
-      <CollapsibleSection panelId="group-pattern-analyzer" title={<b>Group Pattern Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <GroupPatternPanel key={zpaReloadKey} history={realFilteredHistory} groups={custom} />
-        <GlobalZoneWeighting />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 10 Historical Draw Composition */}
-      <CollapsibleSection panelId="pattern-stats" title={<b>Historical Draw Composition</b>} summaryHint="Observe-only local history comparison" defaultOpen={false} deferContentWhileCollapsed>
-        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Historical Draw Composition">
-          {({ draws, sourceLabel }) => <PatternStatsPanel draws={draws} historyScopeLabel={sourceLabel} selectedNumbers={userSelectedNumbers} />}
-        </PanelHistoryScope>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 10.1 Number-Group Frequency Audit */}
-      <CollapsibleSection panelId="number-group-frequency-audit" title={<b>Number-Group Frequency Audit</b>} summaryHint="observe-only group-frequency replay, mains + supps" defaultOpen={false} deferContentWhileCollapsed>
-        <NumberGroupFrequencyAuditPanel history={history} today={planningDrawContext.todayIso} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 11 Number Frequency */}
-      <CollapsibleSection panelId="number-frequency" title={<b>Number Frequency</b>} summaryHint="compact, collapsed" defaultOpen={false} deferContentWhileCollapsed>
-        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Number Frequency">
-          {({ draws, allDraws, sourceLabel }) => <div style={{ overflowX: "auto", fontSize: 12, marginTop: 8 }}>
-            <NumberFrequencyPanel draws={draws} allDraws={allDraws} historyScopeLabel={sourceLabel} />
-          </div>}
-        </PanelHistoryScope>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 11.25 Draw Bucket Patterns */}
-      <CollapsibleSection panelId="draw-bucket-patterns" title={<b>Draw Bucket Patterns</b>} summaryHint="terminal digits, main+supp" defaultOpen={false}>
-        <div style={{ marginTop: 8 }}>
-          <DrawBucketPatternPanel
-            draws={realFilteredHistory}
-            allDraws={realHistory}
-            planningMonthLabel={planningDrawContext.targetMonthLabel}
-            planningMonthExpectedDrawCount={planningDrawContext.targetMonthExpectedDrawCount}
-            planningMonthIsReset={planningDrawContext.isPlanningReset}
-            generationInfluenceEnabled={drawBucketPatternInfluenceEnabled}
-            onGenerationInfluenceEnabledChange={setDrawBucketPatternInfluenceEnabled}
-            onGenerationInfluenceRowsChange={setDrawBucketPatternInfluenceRows}
-          />
-        </div>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 11.35 Ending Digit Sequences */}
-      <CollapsibleSection panelId="ending-digit-sequences" title={<b>Ending Digit Sequences</b>} summaryHint="within-draw motifs and cross-draw terminal transitions" defaultOpen={false} deferContentWhileCollapsed>
-        <div style={{ marginTop: 8 }}>
-          <EndingDigitSequencePanel
-            draws={realFilteredHistory}
-            allDraws={realHistory}
-            stageIdealDrawState={stageIdealDrawState}
-          />
-        </div>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 11.5 Adjacent Combos (Pairs/Triples) */}
       <CollapsibleSection panelId="adjacent-combos" title={<b>Adjacent Combos (Pairs / Triples)</b>} summaryHint="Runs, gaps, recent streaks" defaultOpen={false} deferContentWhileCollapsed>
         <AdjacentCombosPanel history={realFilteredHistory} allHistory={realHistory} />
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 12 Window Stats (Low/Mid/High, Odd/Even, Sum) */}
-      <CollapsibleSection panelId="window-stats" title={<b>Window Stats (Low/Mid/High, Odd/Even, Sum)</b>} summaryHint="Local history · shared sum and pattern controls" defaultOpen={false} deferContentWhileCollapsed>
-        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Window Stats">
-          {({ draws }) => <div style={{ marginTop: 8 }}>
-          <WindowStatsPanel
-            draws={draws}
-            sumMin={sumFilter.min}
-            sumMax={sumFilter.max}
-            includeSupp={sumFilter.includeSupp}
-            sumFilterEnabled={sumFilter.enabled}
-            onSumFilterEnabledChange={(enabled) => setSumFilter((current) => ({ ...current, enabled }))}
-            onSumFilterChange={(range) => setSumFilter({ ...range, enabled: true })}
-            patternsSelected={selectedWindowPatterns}
-            constraintMode={patternConstraintMode}
-            patternBoostFactor={patternBoostFactor}
-            onConstraintModeChange={setPatternConstraintModeode}
-            onPatternBoostFactorChange={setPatternBoostFactor}
-            onSumToleranceChange={setPatternSumTolerance}
-            sumTolerance={patternSumTolerance}
-            onTogglePattern={(p) => {
-              setSelectedWindowPatterns(prev => {
-                const exists = prev.some(x => (
-                  x.low === p.low && x.high === p.high &&
-                  x.odd === p.odd && x.even === p.even && x.sum === p.sum
-                ));
-                return exists
-                  ? prev.filter(x => !(
-                    x.low === p.low && x.high === p.high &&
-                    x.odd === p.odd && x.even === p.even && x.sum === p.sum
-                  ))
-                  : [...prev, p];
-              });
-            }}
-          />
-          </div>}
-        </PanelHistoryScope>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 13 Target Set Quick Stats */}
-      <CollapsibleSection panelId="target-set-quick-stats" title={<b>Target Set Quick Stats</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <TargetSetQuickStatsPanel forcedNumbers={generationForcedNumbers} selectedNumbers={userSelectedNumbers} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 14 Advanced Survival & State Diagnostics */}
       <CollapsibleSection panelId="survival-churn-diagnostic-models" title={<b>Advanced Survival &amp; State Diagnostics</b>} summaryHint="descriptive state and recurrent-gap evidence" defaultOpen={false} deferContentWhileCollapsed>
         <div style={{ marginTop: 12 }}>
           <div style={{ borderLeft: "3px solid #73777f", background: "#f5f5f7", padding: "10px 12px", color: "#3a3a3c", fontSize: 12, lineHeight: 1.5 }}>
@@ -8191,7 +8047,347 @@ function AppInner(): JSX.Element {
         </div>
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 16 State Presets */}
+      <CollapsibleSection panelId="backtest-validation" title={<b>Backtest Validation</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <BacktestPanel history={baselineHistory} historyScopeLabel={baselineHistoryScopeLabel} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="bates-weighting" title={<b>Bates Weighting Panel</b>} defaultOpen={false}>
+        <BatesPanel
+          excludedNumbers={allExclusions}
+          forcedNumbers={generationForcedNumbers}
+          recentSignal={temperatureSignal}
+          conditionalProb={conditionalProb}
+          controlledParams={batesParams}
+          onParamsChange={p => setBatesParams(p)}
+          probabilityOverlay={probOverlay}
+          onDiagnostics={() => {}}
+          terminalDigitBoost={terminalDigitBoost}
+          onTrace={appendGenerationTrace}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="consecutive-run-monthly-watch"
+        title={<b>Consecutive Run Monthly Watch</b>}
+        summaryHint="observe-only mains + supps first-occurrence evidence"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <ConsecutiveRunMonthlyWatchPanel analysis={consecutiveRunMonthlyWatch} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="decade-monthly-bucket-watch" title={<b>Decade × Monthly Bucket Watch</b>} defaultOpen={false} summaryHint="observe-only group counts with no generation influence" deferContentWhileCollapsed>
+        <DecadeMonthlyBucketWatchPanel history={realHistory} today={planningDrawContext.todayIso} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="draw-bucket-patterns" title={<b>Draw Bucket Patterns</b>} summaryHint="terminal digits, main+supp" defaultOpen={false}>
+        <div style={{ marginTop: 8 }}>
+          <DrawBucketPatternPanel
+            draws={realFilteredHistory}
+            allDraws={realHistory}
+            planningMonthLabel={planningDrawContext.targetMonthLabel}
+            planningMonthExpectedDrawCount={planningDrawContext.targetMonthExpectedDrawCount}
+            planningMonthIsReset={planningDrawContext.isPlanningReset}
+            generationInfluenceEnabled={drawBucketPatternInfluenceEnabled}
+            onGenerationInfluenceEnabledChange={setDrawBucketPatternInfluenceEnabled}
+            onGenerationInfluenceRowsChange={setDrawBucketPatternInfluenceRows}
+          />
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="ending-digit-sequences" title={<b>Ending Digit Sequences</b>} summaryHint="within-draw motifs and cross-draw terminal transitions" defaultOpen={false} deferContentWhileCollapsed>
+        <div style={{ marginTop: 8 }}>
+          <EndingDigitSequencePanel
+            draws={realFilteredHistory}
+            allDraws={realHistory}
+            currentMonthKey={planningDrawContext.todayMonthLabel}
+            stageIdealDrawState={stageIdealDrawState}
+            terminalDigitBoost={{ value: terminalDigitBoost, onChange: changeTerminalDigitBoost }}
+          />
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="evidence-portfolio"
+        title={<b>Evidence Portfolio</b>}
+        summaryHint="four frozen candidate roles and forward family audit"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <EvidencePortfolioPanel
+          history={realHistory}
+          activeHistory={realFilteredHistory}
+          targetDate={planningDrawContext.targetDrawDate}
+          windowLabel={historyWindowName}
+          forcedNumbers={generationForcedNumbers}
+          excludedNumbers={allExclusions}
+          getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true })}
+          onSave={handleSaveEvidencePortfolio}
+          onViewJournal={handleViewPredictionEntries}
+          onSimulate={handleSimulateEvidencePortfolioCandidate}
+          activeSimulationKey={simulatedDraw?.evidencePortfolioSimulationKey}
+          terminalDigitBoost={terminalDigitBoost}
+          onTrace={appendGenerationTrace}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="group-pattern-analyzer" title={<b>Group Pattern Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <GroupPatternPanel key={zpaReloadKey} history={realFilteredHistory} groups={custom} />
+        <GlobalZoneWeighting />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="pattern-stats" title={<b>Historical Draw Composition</b>} summaryHint="Observe-only local history comparison" defaultOpen={false} deferContentWhileCollapsed>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Historical Draw Composition">
+          {({ draws, sourceLabel }) => <PatternStatsPanel draws={draws} historyScopeLabel={sourceLabel} selectedNumbers={userSelectedNumbers} />}
+        </PanelHistoryScope>
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="hot-cold-ranking" title={<b>Hot vs Cold Ranking</b>} defaultOpen={false} summaryHint="Historical vs recent vs weighted number heat" deferContentWhileCollapsed>
+        <HotColdRankingPanel
+          settings={hotColdRankingSettings}
+          onSettingsChange={setHotColdRankingSettings}
+          history={realHistory}
+          wfmqyhWindowSize={activeWindowSize}
+          forcedNumbers={hotColdForcedNumbers}
+          excludedNumbers={hotColdExcludedNumbers}
+          lockedExcludedNumbers={selectionUnavailableNumbers}
+          onToggleForcedNumber={toggleHotColdForcedNumber}
+          onToggleExcludedNumber={toggleHotColdExcludedNumber}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="modulation-diagnostics" title={<b>Modulation Diagnostics</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <ModulationDiagnosticsPanel diagnostics={null} currentBatesParams={batesParams as any} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="month-end-carry-over-buckets" title={<b>Month-End Carry-Over Buckets</b>} defaultOpen={false} summaryHint="Last draw → first draw by monthly frequency bucket" deferContentWhileCollapsed>
+        <MonthEndCarryOverBucketsPanel
+          history={realHistory}
+          selectedBoostNumbers={selectedCarryOverBoostNumbers}
+          excludedNumbers={selectionUnavailableNumbers}
+          onToggleBoostNumber={toggleSelectedCarryOverBoostNumber}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="monthly-digit-occurrences" title={<b>Monthly 1-Digit vs 2-Digit Occurrences</b>} defaultOpen={false} summaryHint="Monthly counts for numbers 1–9 versus 10–45" deferContentWhileCollapsed>
+        <MonthlyDigitOccurrencePanel history={realHistory} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="monthly-bucket-transition-lab" title={<b>Monthly Bucket Transition Lab</b>} defaultOpen={false} summaryHint="Observe bucket movement, survival, and month-length differences" deferContentWhileCollapsed>
+        <MonthlyBucketTransitionLabPanel
+          history={realHistory}
+          monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
+          monthlyTransitionBypassed={rwr45Enabled}
+          onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
+          originProfile={{ profile: monthlyOriginProfile, enabled: monthlyOriginEnabled, onEnabledChange: setMonthlyOriginEnabled, busy: isGenerating || isBatching || isBatchSessionRunning,
+            planning: monthlyOriginPlanning, onTargetModeChange: setMonthlyOriginTargetMode,
+            onScopeChange: setMonthlyOriginScope, generationError: monthlyOriginError ?? (monthlyOriginEnabled ? generationPreflight.blockers.map(issue => issue.message).join(" ") : undefined) }}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="monthly-draws-summary" title={<b>Monthly Draws Summary</b>} defaultOpen={false} summaryHint="All drawn numbers per month with counts">
+        <MonthlyDrawsSummaryPanel
+          rwR45Composition={rwR45Composition}
+          history={realHistory}
+          today={planningDrawContext.today}
+          sde1Hc3Advice={sde1Hc3ContextBacktest.advice}
+          neighbourAtlasEvidence={previousNeighbourAtlasEvidence}
+          monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
+          monthlyTransitionBypassed={rwr45Enabled}
+          onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
+          onConstraintsChange={handleMonthlyConstraintsChange}
+          onUseSelectedNumbers={(nums) => setUserSelectedNumbers(removeUserExcludedNumbers(nums, selectionUnavailableNumbers))}
+          excludedNumbers={selectionUnavailableNumbers}
+          constructiveFillEnabled={monthlyConstructiveEnabled}
+          onConstructiveFillChange={setMonthlyConstructiveEnabled}
+          onBucketInfoChange={handleMonthlyBucketInfoChange}
+          onBucketSetsChange={handleMonthlyBucketSetsChange}
+          onAvgBucketsChange={handleMonthlyAvgBucketsChange}
+          onIdealDrawStateChange={handleMonthlyIdealDrawStateChange}
+          onStageIdealDrawStateChange={handleStageIdealDrawStateChange}
+          onAppliedBucketMixTargetChange={handleAppliedBucketMixTargetChange}
+          onSimulateNumbers={handleSimulateAcceptanceNeeds}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="monthly-first-last-hits" title={<b>Monthly First ↔ Last Draw Hits</b>} defaultOpen={false} summaryHint="Hits between first & last draw within / across months" deferContentWhileCollapsed>
+        <MonthlyFirstLastPanel history={realHistory} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="monthly-overlap" title={<b>Monthly Numbers Overlap</b>} defaultOpen={false} summaryHint="Selected draw vs earlier draws each month" deferContentWhileCollapsed>
+        <MonthlyOverlapPanel history={realHistory} today={planningDrawContext.today} />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="next-draw-evidence-ensemble"
+        title={<b>Next-Draw Evidence Ensemble (6+2)</b>}
+        summaryHint="observe-only fixed model and no-lookahead replay"
+        defaultOpen={false}
+      >
+        <NextDrawEvidenceEnsemblePanel
+          history={realHistory}
+          unavailableNumbers={selectionUnavailableNumbers}
+          onUseNumbers={handleUseNextDrawEvidenceNumbers}
+          onDraftPrediction={handleNextDrawEvidenceJournalDraft}
+          onResultChange={setNextDrawEvidenceResultForConfluence}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="number-frequency" title={<b>Number Frequency</b>} summaryHint="compact, collapsed" defaultOpen={false} deferContentWhileCollapsed>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Number Frequency">
+          {({ draws, allDraws, sourceLabel }) => <div style={{ overflowX: "auto", fontSize: 12, marginTop: 8 }}>
+            <NumberFrequencyPanel draws={draws} allDraws={allDraws} historyScopeLabel={sourceLabel} />
+          </div>}
+        </PanelHistoryScope>
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="number-group-frequency-audit" title={<b>Number-Group Frequency Audit</b>} summaryHint="observe-only group-frequency replay, mains + supps" defaultOpen={false} deferContentWhileCollapsed>
+        <NumberGroupFrequencyAuditPanel history={history} today={planningDrawContext.todayIso} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="parameter-search" title={<b>Parameter Search</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <ParameterSearchPanel
+          userSelectedNumbers={userSelectedNumbers}
+          weightedTargets={weightedTargets}
+          forcedNumbers={generationForcedNumbers}
+          excludedNumbers={allExclusions}
+          recentSignal={temperatureSignal}
+          conditionalProb={ conditionalProb}
+          onAdoptParameters={p => setBatesParams(p)}
+          onProbabilityUpdate={p => setProbOverlay(p)}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="prediction-journal"
+        title={<b>Prediction Journal & Scorecard</b>}
+        summaryHint="observe-only saved hypotheses and post-draw scorecard"
+        defaultOpen={false}
+        open={predictionJournalOpen}
+        onOpenChange={setPredictionJournalOpen}
+        deferContentWhileCollapsed
+        headerActions={
+          <>
+            <HigButton
+              size="compact"
+              variant="secondary"
+              onClick={handleViewPredictionEntries}
+              title="Open saved prediction journal entries without opening the draft form"
+            >
+              View Entries
+            </HigButton>
+            <HigButton
+              size="compact"
+              variant="primary"
+              onClick={() => handleNewPredictionDraft()}
+              title="Open the journal and prefill a new prediction from the current app setup"
+            >
+              New Prediction
+            </HigButton>
+            <HigButton size="compact" variant="secondary" onClick={() => handleNewPredictionDraft("playedGames")}>
+              Paste Games
+            </HigButton>
+          </>
+        }
+      >
+        <PredictionJournalPanel
+          history={realHistory}
+          onSimulatePredictorGame={handleSimulatePredictorGame}
+          onSimulateEvidencePortfolioCandidate={handleSimulateEvidencePortfolioCandidate}
+          activeEvidencePortfolioSimulationKey={simulatedDraw?.evidencePortfolioSimulationKey}
+          getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true })}
+          newPredictionDraft={predictionJournalDraftRequest}
+          viewEntriesRequestId={predictionJournalEntriesRequestId || undefined}
+          captureSession={journalCaptureSession}
+          onSimulateGame={handleSimulateJournalGame}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="previous-neighbour-backtest" title={<b>Previous ±1/±2 Neighbour Diagnostics</b>} summaryHint="observe-only adjacent-neighbour diagnostics" defaultOpen={false} deferContentWhileCollapsed>
+        <PreviousNeighbourBacktestPanel
+          draws={realFilteredHistory}
+          fullHistory={history}
+          auditDraws={baselineHistory}
+          auditHistoryScopeLabel={baselineHistoryScopeLabel}
+          atlasAnalysis={previousNeighbourAtlasAnalysis}
+          scope={previousNeighbourAtlasScope}
+          onScopeChange={setPreviousNeighbourAtlasScope}
+          directionalLookback={previousNeighbourAtlasLookback}
+          onDirectionalLookbackChange={setPreviousNeighbourAtlasLookback}
+          atlasHistorySource={previousNeighbourAtlasHistorySource}
+          onAtlasHistorySourceChange={setPreviousNeighbourAtlasHistorySource}
+          planningTargetDate={planningDrawContext.targetDrawDate}
+          planningTargetDrawOrdinal={planningDrawContext.targetDrawOrdinal}
+          planningTargetMonthExpectedDrawCount={planningDrawContext.targetMonthExpectedDrawCount}
+          liveNeighbourMode={latestNeighbourSupportMode}
+          liveNeighbourEnabled={latestNeighbourSupportEnabled}
+          liveExactCountsLabel={latestNeighbourExactCounts && formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}
+          userSelectedNumbers={userSelectedNumbers}
+          excludedNumbers={selectionUnavailableNumbers}
+          onToggleUserSelectedNumber={toggleSharedUserSelectedNumber}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="research-diary" title={<b>Research Diary & Draw Reminders</b>} summaryHint="observe-only recurring draw-context reminders" defaultOpen={false} deferContentWhileCollapsed>
+        <ResearchDiaryPanel
+          history={realHistory}
+          getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true })}
+          sde1Hc3Backtest={sde1Hc3ContextBacktest}
+          showTitle={false}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="settings-sensitivity-replay"
+        title={<b>Settings Sensitivity Replay</b>}
+        summaryHint="Retrospective target-draw scoring without changing generation"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <SettingsSensitivityReplayPanel
+          history={realHistory}
+          activeHistory={realFilteredHistory}
+          generatedCandidates={candidates}
+          pasteWeightedCandidates={pasteWeightedPortfolioCandidates}
+          historyScopeLabel={`Current WFMQYH window (${realFilteredHistory.length} real draw${realFilteredHistory.length === 1 ? "" : "s"})`}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="signal-confluence-ledger"
+        title={<b>Signal Confluence / Number Consensus Ledger</b>}
+        summaryHint="observe-only cross-panel number support"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <SignalConfluencePanel
+          activeHistory={realFilteredHistory}
+          allHistoryDrawCount={realHistory.length}
+          latestDrawDate={previousNeighbourLatestDraw?.date}
+          targetDrawDate={planningDrawContext.targetDrawDate}
+          latestNeighbourMode={latestNeighbourSupportMode}
+          latestNeighbourRows={previousNeighbourConstraintRows}
+          strictDroughtNumbers={strictDroughtQuotaEligibleNumbers}
+          empiricalDroughtNumbers={empiricalDroughtQuotaEligibleNumbers}
+          sharedAnalysisSelectionNumbers={selectedNumbers}
+          hotColdRows={portfolioHotColdRows}
+          hotColdScopeLabel={hotColdScopeLabel}
+          onEditHotColdSettings={navigateToHotColdSettings}
+          drawBucketPatternRows={signalConfluenceDrawBucketPatternRows}
+          scoringNumberRows={signalConfluenceScoringNumberRows}
+          selectionInsightRows={selectionInsightsPredictedCompanionRows}
+          nextDrawEvidenceResult={nextDrawEvidenceResultForConfluence}
+          neighbourAtlasEvidence={previousNeighbourAtlasEvidence}
+          monthlyBuckets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
+          userSelectedNumbers={userSelectedNumbers}
+          forcedNumbers={generationForcedNumbers}
+          excludedNumbers={allExclusions}
+          signalConfluenceForcedNumbers={signalConfluenceForcedNumbers}
+          onToggleForcedNumber={toggleSignalConfluenceForcedNumber}
+          maxForcedNumbers={8}
+        />
+      </CollapsibleSection>
+
       <CollapsibleSection panelId="state-presets" title={<b>State Presets</b>} summaryHint="Save and recall all current options" defaultOpen={false} deferContentWhileCollapsed>
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", background: "#f7fafe", border: "1px solid #e3f2fd", padding: 10, borderRadius: 6, marginTop: 8 }}>
           <label>
@@ -8229,244 +8425,77 @@ function AppInner(): JSX.Element {
         </div>
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 17 Trend Ratio Filter (UP / DOWN / FLAT) */}
+      <CollapsibleSection
+        panelId="strict-drought-shortlist-replay"
+        title={<b>Strict Drought Shortlist Replay</b>}
+        summaryHint="no-lookahead drought-break validation"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <DroughtBacktestPanel history={baselineHistory} historyScopeLabel={baselineHistoryScopeLabel} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="target-set-quick-stats" title={<b>Target Set Quick Stats</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <TargetSetQuickStatsPanel forcedNumbers={generationForcedNumbers} selectedNumbers={userSelectedNumbers} />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="trend-ratio-history" title={<b>Trend Ratio Diagnostics (Up / Down / Flat, mains + supps)</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <TrendRatioHistoryPanel
+          stats={historicalTrendRatioStats}
+          allowedTrendRatios={allowedTrendRatios}
+          toggleTrendRatio={toggleTrendRatio}
+          lookback={trendLookback}
+          threshold={trendThreshold}
+          drawsConsidered={trendRatioEligibleDraws}
+          windowDraws={realFilteredHistory.length}
+        />
+      </CollapsibleSection>
+
       <CollapsibleSection panelId="trend-ratio-filter" title={<b>Trend Ratio Filter (UP / DOWN / FLAT)</b>} defaultOpen={false} deferContentWhileCollapsed>
         <div style={{ marginTop: 6, fontSize: 11, color: "#555" }}>
           Use the Add/On controls in Trend Ratio Diagnostics to toggle active U/D/F ratio filtering. Default state is off; selected ratios are passed into generation and shown in Trace.
         </div>
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 18 Parameter Search */}
-      <CollapsibleSection panelId="parameter-search" title={<b>Parameter Search</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <ParameterSearchPanel
-          userSelectedNumbers={userSelectedNumbers}
-          weightedTargets={weightedTargets}
-          forcedNumbers={generationForcedNumbers}
-          excludedNumbers={allExclusions}
-          recentSignal={temperatureSignal}
-          conditionalProb={ conditionalProb}
-          onAdoptParameters={p => setBatesParams(p)}
-          onProbabilityUpdate={p => setProbOverlay(p)}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 19 Bates Weighting Panel */}
-      <CollapsibleSection panelId="bates-weighting" title={<b>Bates Weighting Panel</b>} defaultOpen={false}>
-        <BatesPanel
-          excludedNumbers={allExclusions}
-          forcedNumbers={generationForcedNumbers}
-          recentSignal={temperatureSignal}
-          conditionalProb={conditionalProb}
-          controlledParams={batesParams}
-          onParamsChange={p => setBatesParams(p)}
-          probabilityOverlay={probOverlay}
-          onDiagnostics={() => {}}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 20 Weighted Target List */}
       <CollapsibleSection panelId="weighted-target-list" title={<b>Weighted Target List</b>} defaultOpen={false} deferContentWhileCollapsed>
         <WeightedTargetListPanel userSelectedNumbers={userSelectedNumbers} weightedTargets={weightedTargets} setWeightedTargets={setWeightedTargets} />
       </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 21 Modulation Diagnostics */}
-      <CollapsibleSection panelId="modulation-diagnostics" title={<b>Modulation Diagnostics</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <ModulationDiagnosticsPanel diagnostics={null} currentBatesParams={batesParams as any} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 21.5 Monthly Panels (relocated) */}
-      <CollapsibleSection panelId="monthly-overlap" title={<b>Monthly Numbers Overlap</b>} defaultOpen={false} summaryHint="Selected draw vs earlier draws each month" deferContentWhileCollapsed>
-        <MonthlyOverlapPanel history={realHistory} today={planningDrawContext.today} />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="monthly-first-last-hits" title={<b>Monthly First ↔ Last Draw Hits</b>} defaultOpen={false} summaryHint="Hits between first & last draw within / across months" deferContentWhileCollapsed>
-        <MonthlyFirstLastPanel history={realHistory} />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="monthly-draws-summary" title={<b>Monthly Draws Summary</b>} defaultOpen={false} summaryHint="All drawn numbers per month with counts">
-        <MonthlyDrawsSummaryPanel
-          rwR45Composition={rwR45Composition}
-          history={realHistory}
-          today={planningDrawContext.today}
-          sde1Hc3Advice={sde1Hc3ContextBacktest.advice}
-          neighbourAtlasEvidence={previousNeighbourAtlasEvidence}
-          monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
-          monthlyTransitionBypassed={rwr45Enabled}
-          onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
-          onConstraintsChange={handleMonthlyConstraintsChange}
-          onUseSelectedNumbers={(nums) => setUserSelectedNumbers(removeUserExcludedNumbers(nums, selectionUnavailableNumbers))}
-          excludedNumbers={selectionUnavailableNumbers}
-          constructiveFillEnabled={monthlyConstructiveEnabled}
-          onConstructiveFillChange={setMonthlyConstructiveEnabled}
-          onBucketInfoChange={handleMonthlyBucketInfoChange}
-          onBucketSetsChange={handleMonthlyBucketSetsChange}
-          onAvgBucketsChange={handleMonthlyAvgBucketsChange}
-          onIdealDrawStateChange={handleMonthlyIdealDrawStateChange}
-          onStageIdealDrawStateChange={handleStageIdealDrawStateChange}
-          onAppliedBucketMixTargetChange={handleAppliedBucketMixTargetChange}
-          onSimulateNumbers={handleSimulateAcceptanceNeeds}
-        />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="monthly-bucket-transition-lab" title={<b>Monthly Bucket Transition Lab</b>} defaultOpen={false} summaryHint="Observe bucket movement, survival, and month-length differences" deferContentWhileCollapsed>
-        <MonthlyBucketTransitionLabPanel
-          history={realHistory}
-          monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
-          monthlyTransitionBypassed={rwr45Enabled}
-          onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
-          originProfile={{ profile: monthlyOriginProfile, enabled: monthlyOriginEnabled, onEnabledChange: setMonthlyOriginEnabled, busy: isGenerating || isBatching || isBatchSessionRunning,
-            planning: monthlyOriginPlanning, onTargetModeChange: setMonthlyOriginTargetMode,
-            onScopeChange: setMonthlyOriginScope, generationError: monthlyOriginError ?? (monthlyOriginEnabled ? generationPreflight.blockers.map(issue => issue.message).join(" ") : undefined) }}
-        />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="decade-monthly-bucket-watch" title={<b>Decade × Monthly Bucket Watch</b>} defaultOpen={false} summaryHint="observe-only group counts with no generation influence" deferContentWhileCollapsed>
-        <DecadeMonthlyBucketWatchPanel history={realHistory} today={planningDrawContext.todayIso} />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="month-end-carry-over-buckets" title={<b>Month-End Carry-Over Buckets</b>} defaultOpen={false} summaryHint="Last draw → first draw by monthly frequency bucket" deferContentWhileCollapsed>
-        <MonthEndCarryOverBucketsPanel
-          history={realHistory}
-          selectedBoostNumbers={selectedCarryOverBoostNumbers}
-          excludedNumbers={selectionUnavailableNumbers}
-          onToggleBoostNumber={toggleSelectedCarryOverBoostNumber}
-        />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="monthly-digit-occurrences" title={<b>Monthly 1-Digit vs 2-Digit Occurrences</b>} defaultOpen={false} summaryHint="Monthly counts for numbers 1–9 versus 10–45" deferContentWhileCollapsed>
-        <MonthlyDigitOccurrencePanel history={realHistory} />
-      </CollapsibleSection>
-
-      <CollapsibleSection panelId="hot-cold-ranking" title={<b>Hot vs Cold Ranking</b>} defaultOpen={false} summaryHint="Historical vs recent vs weighted number heat" deferContentWhileCollapsed>
-        <HotColdRankingPanel
-          settings={hotColdRankingSettings}
-          onSettingsChange={setHotColdRankingSettings}
-          history={realHistory}
-          wfmqyhWindowSize={activeWindowSize}
-          forcedNumbers={hotColdForcedNumbers}
-          excludedNumbers={hotColdExcludedNumbers}
-          lockedExcludedNumbers={selectionUnavailableNumbers}
-          onToggleForcedNumber={toggleHotColdForcedNumber}
-          onToggleExcludedNumber={toggleHotColdExcludedNumber}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 21.9 Next-Draw Evidence Ensemble */}
-      <CollapsibleSection
-        panelId="next-draw-evidence-ensemble"
-        title={<b>Next-Draw Evidence Ensemble (6+2)</b>}
-        summaryHint="observe-only fixed model and no-lookahead replay"
-        defaultOpen={false}
-      >
-        <NextDrawEvidenceEnsemblePanel
-          history={realHistory}
-          unavailableNumbers={selectionUnavailableNumbers}
-          onUseNumbers={handleUseNextDrawEvidenceNumbers}
-          onDraftPrediction={handleNextDrawEvidenceJournalDraft}
-          onResultChange={setNextDrawEvidenceResultForConfluence}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 21.92 Signal Confluence */}
-      <CollapsibleSection
-        panelId="signal-confluence-ledger"
-        title={<b>Signal Confluence / Number Consensus Ledger</b>}
-        summaryHint="observe-only cross-panel number support"
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <SignalConfluencePanel
-          activeHistory={realFilteredHistory}
-          allHistoryDrawCount={realHistory.length}
-          latestDrawDate={previousNeighbourLatestDraw?.date}
-          targetDrawDate={planningDrawContext.targetDrawDate}
-          latestNeighbourMode={latestNeighbourSupportMode}
-          latestNeighbourRows={previousNeighbourConstraintRows}
-          strictDroughtNumbers={strictDroughtQuotaEligibleNumbers}
-          empiricalDroughtNumbers={empiricalDroughtQuotaEligibleNumbers}
-          sharedAnalysisSelectionNumbers={selectedNumbers}
-          hotColdRows={portfolioHotColdRows}
-          hotColdScopeLabel={hotColdScopeLabel}
-          onEditHotColdSettings={navigateToHotColdSettings}
-          drawBucketPatternRows={signalConfluenceDrawBucketPatternRows}
-          scoringNumberRows={signalConfluenceScoringNumberRows}
-          selectionInsightRows={selectionInsightsPredictedCompanionRows}
-          nextDrawEvidenceResult={nextDrawEvidenceResultForConfluence}
-          neighbourAtlasEvidence={previousNeighbourAtlasEvidence}
-          monthlyBuckets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
-          userSelectedNumbers={userSelectedNumbers}
-          forcedNumbers={generationForcedNumbers}
-          excludedNumbers={allExclusions}
-          signalConfluenceForcedNumbers={signalConfluenceForcedNumbers}
-          onToggleForcedNumber={toggleSignalConfluenceForcedNumber}
-          maxForcedNumbers={8}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 21.95 Prediction Journal & Scorecard */}
-      <CollapsibleSection
-        panelId="prediction-journal"
-        title={<b>Prediction Journal & Scorecard</b>}
-        summaryHint="observe-only saved hypotheses and post-draw scorecard"
-        defaultOpen={false}
-        open={predictionJournalOpen}
-        onOpenChange={setPredictionJournalOpen}
-        deferContentWhileCollapsed
-        headerActions={
-          <>
-            <HigButton
-              size="compact"
-              variant="secondary"
-              onClick={handleViewPredictionEntries}
-              title="Open saved prediction journal entries without opening the draft form"
-            >
-              View Entries
-            </HigButton>
-            <HigButton
-              size="compact"
-              variant="primary"
-              onClick={() => handleNewPredictionDraft()}
-              title="Open the journal and prefill a new prediction from the current app setup"
-            >
-              New Prediction
-            </HigButton>
-            <HigButton size="compact" variant="secondary" onClick={() => handleNewPredictionDraft("playedGames")}>
-              Paste Games
-            </HigButton>
-          </>
-        }
-      >
-        <PredictionJournalPanel
-          history={realHistory}
-          onSimulatePredictorGame={handleSimulatePredictorGame}
-          onSimulateEvidencePortfolioCandidate={handleSimulateEvidencePortfolioCandidate}
-          getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true })}
-          newPredictionDraft={predictionJournalDraftRequest}
-          viewEntriesRequestId={predictionJournalEntriesRequestId || undefined}
-          captureSession={journalCaptureSession}
-          onSimulateGame={handleSimulateJournalGame}
-        />
-      </CollapsibleSection>
-
-      <CollapsibleSection
-        panelId="evidence-portfolio"
-        title={<b>Evidence Portfolio</b>}
-        summaryHint="four frozen candidate roles and forward family audit"
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <EvidencePortfolioPanel
-          history={realHistory}
-          activeHistory={realFilteredHistory}
-          targetDate={planningDrawContext.targetDrawDate}
-          windowLabel={historyWindowName}
-          forcedNumbers={generationForcedNumbers}
-          excludedNumbers={allExclusions}
-          getSetupSnapshot={() => buildSnapshot({ includePanelFavorites: true, includeDerivedPredictionEvidence: true })}
-          onSave={handleSaveEvidencePortfolio}
-          onViewJournal={handleViewPredictionEntries}
-          onSimulate={handleSimulateEvidencePortfolioCandidate}
-        />
+      <CollapsibleSection panelId="window-stats" title={<b>Window Stats (Low/Mid/High, Odd/Even, Sum)</b>} summaryHint="Local history · shared sum and pattern controls" defaultOpen={false} deferContentWhileCollapsed>
+        <PanelHistoryScope history={realFilteredHistory} allHistory={realHistory} panelLabel="Window Stats">
+          {({ draws }) => <div style={{ marginTop: 8 }}>
+          <WindowStatsPanel
+            draws={draws}
+            sumMin={sumFilter.min}
+            sumMax={sumFilter.max}
+            includeSupp={sumFilter.includeSupp}
+            sumFilterEnabled={sumFilter.enabled}
+            onSumFilterEnabledChange={(enabled) => setSumFilter((current) => ({ ...current, enabled }))}
+            onSumFilterChange={(range) => setSumFilter({ ...range, enabled: true })}
+            patternsSelected={selectedWindowPatterns}
+            constraintMode={patternConstraintMode}
+            patternBoostFactor={patternBoostFactor}
+            onConstraintModeChange={setPatternConstraintModeode}
+            onPatternBoostFactorChange={setPatternBoostFactor}
+            onSumToleranceChange={setPatternSumTolerance}
+            sumTolerance={patternSumTolerance}
+            onTogglePattern={(p) => {
+              setSelectedWindowPatterns(prev => {
+                const exists = prev.some(x => (
+                  x.low === p.low && x.high === p.high &&
+                  x.odd === p.odd && x.even === p.even && x.sum === p.sum
+                ));
+                return exists
+                  ? prev.filter(x => !(
+                    x.low === p.low && x.high === p.high &&
+                    x.odd === p.odd && x.even === p.even && x.sum === p.sum
+                  ))
+                  : [...prev, p];
+              });
+            }}
+          />
+          </div>}
+        </PanelHistoryScope>
       </CollapsibleSection>
 
       <WorkflowAnchor
@@ -8474,129 +8503,6 @@ function AppInner(): JSX.Element {
         title="Generation"
         summary="Create, compare, compress, and simulate candidate sets while keeping generation rules visible."
       />
-
-      <CollapsibleSection panelId="windfall-predictor" title="Windfall Predictor" summaryHint="entertainment-only experimental suggestions and real-outcome review" defaultOpen={false} deferContentWhileCollapsed>
-        <WindfallPredictorPanel history={realHistory} targetDate={planningDrawContext.targetDrawDate}
-          compositionInput={predictorCompositionInput}
-          forced={generationForcedNumbers} excluded={allExclusions} onSave={handleSaveWindfallPredictor}
-          onViewJournal={handleViewPredictionEntries} onSimulate={handleSimulatePredictorGame} />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 22 User Selected Numbers */}
-      <CollapsibleSection panelId="user-selected-numbers" title={<b>User Selected Numbers</b>} defaultOpen={false}>
-        <UserSelectedNumbersPanel
-          userSelectedNumbers={userSelectedNumbers}
-          setUserSelectedNumbers={setUserSelectedNumbers}
-          excludedNumbers={selectionUnavailableNumbers}
-          externalSelectedNumbers={generationForcedNumbers}
-          externalSelectedLabel="shared forced-inclusion controls"
-          forcedInclusionSources={forcedInclusionSources}
-          numberConstraintSummary={renderNumberConstraintSummary()}
-          onReviewForcedInclusions={() => navigateToGenerationSetupSummaryTarget("forcedExcluded")}
-          autoExcludeUnselected={autoExcludeUnselected}
-          onToggleAutoExclude={setAutoExcludeUnselected}
-          monthlyBuckets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
-          onSimulate={(nums) => {
-            if (!nums || nums.length < 6) {
-              setSimulatedDraw(null);
-              setSimSource('none');
-              setSimCandidateIdx(null);
-              return;
-            }
-            const main = nums.slice(0, 6).sort((a, b) => a - b);
-            const supp = nums.slice(6, 8).sort((a, b) => a - b);
-            setSimulatedDraw({ main, supp, date: "UserSim", isSimulated: true } as any);
-            setSimSource('user');
-            setSimCandidateIdx(null);
-            scrollToDGA();
-          }}
-          onClear={() => {
-            setSimulatedDraw(null);
-            setSimSource('none');
-            setSimCandidateIdx(null);
-          }}
-          isSimulatingUser={simSource === 'user'}
-        />
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 23 Selection Insights */}
-      <CollapsibleSection panelId="selection-insights" title={<b>Selection Insights</b>} defaultOpen={false} deferContentWhileCollapsed>
-        <div style={{ marginTop: 8 }}>
-          <label style={{ fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={insightsEnabled}
-              onChange={(e) => setInsightsEnabled(e.target.checked)}
-              style={{ marginRight: 6 }}
-            />
-            Show Selection Insights
-          </label>
-        </div>
-
-        {insightsEnabled && (
-          <div className="windfall-selection-insights-grid">
-            <SelectionInsightsNeighbourAtlasCard
-              evidence={previousNeighbourAtlasEvidence}
-              selected={selectionInsightsAnchorNumbers}
-            />
-            {/* Windowed (WFMQYH) version */}
-            <div className="windfall-selection-insights-card">
-              <div className="windfall-selection-insights-card__title">Windowed (WFMQYH)</div>
-              <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.4, margin: "0 0 8px" }}>
-                Anchors: {selectionInsightsAnchorNumbers.length
-                  ? `${selectionInsightsAnchorNumbers.join(", ")} (manual selections plus active forced inclusions)`
-                  : "none yet"}
-              </div>
-              <SelectionInsightsPanel
-                history={realFilteredHistory}
-                selected={selectionInsightsAnchorNumbers}
-                topKTriplets={10}
-                historyWindowName={`${historyWindowName} (WFMQYH)`}
-                ogaHistory={realFilteredHistory}
-                autoComputeOGARaw={false}
-                lazyThreshold={400}
-                useIdleCallback={true}
-              />
-            </div>
-
-            {/* All History version */}
-            <div className="windfall-selection-insights-card">
-              <div className="windfall-selection-insights-card__title">All History</div>
-              <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.4, margin: "0 0 8px" }}>
-                Anchors: {selectionInsightsAnchorNumbers.length
-                  ? `${selectionInsightsAnchorNumbers.join(", ")} (manual selections plus active forced inclusions)`
-                  : "none yet"}
-              </div>
-              <SelectionInsightsPanel
-                history={realHistory}
-                selected={selectionInsightsAnchorNumbers}
-                topKTriplets={10}
-                historyWindowName={`All History`}
-                ogaHistory={realHistory}
-                autoComputeOGARaw={false}
-                lazyThreshold={400}
-                useIdleCallback={true}
-              />
-            </div>
-
-            <div className="windfall-selection-insights-card">
-              <div className="windfall-selection-insights-card__title">Predicted</div>
-              <SelectionInsightsPredictionPanel
-                windowAnalytics={selectionInsightsWindowAnalytics}
-                allHistoryAnalytics={selectionInsightsAllHistoryAnalytics}
-                title="Predicted"
-              />
-            </div>
-            <SelectionInsightsSuppPairs
-              selected={selectionInsightsAnchorNumbers}
-              activeHistory={realFilteredHistory}
-              fullHistory={realHistory}
-              historyWindowName={historyWindowName}
-            />
-            <SupplementaryPolicyReplayCard fullHistory={realHistory} activeDrawCount={realFilteredHistory.length} />
-          </div>
-        )}
-      </CollapsibleSection>
 
           <CollapsibleSection
             panelId="candidate-generation-influences"
@@ -10010,7 +9916,7 @@ function AppInner(): JSX.Element {
                 id={ACTIVE_SETUP_PROVENANCE_TARGET_IDS.recencyLatestDraw}
                 title="Recency & Latest Draw Rules"
                 subtitle="Odd/even, selected/recent survivor weights, last-draw overlap, latest ±1/±2 targets, and repeat-window rules."
-                collapsedSummary={`Last draw ${lastDrawOverlapRuleSummary} · SelHits ${rankingWeights.selHitsEnabled ? "on" : "off"} · RecentHits ${rankingWeights.recentHitsEnabled ? "on" : "off"} · ${latestNeighbourSupportTraceLabel(latestNeighbourSupportMode)} ${latestNeighbourSupportEnabled ? "on" : "off"} · drought quotas ${droughtQuotaSummary} · latest ±1/±2 ${previousNeighbourConstraintNumbers.length || "off"} · repeat ${repeatUnionEnabled ? `last ${effectiveRepeatWindowSizeW}/M ${minFromRecentUnionM}` : "off"}`}
+                collapsedSummary={`Last draw ${lastDrawOverlapRuleSummary} · SelHits ${rankingWeights.selHitsEnabled ? "on" : "off"} · RecentHits ${rankingWeights.recentHitsEnabled ? "on" : "off"} · ${latestNeighbourRuleLabel} ${latestNeighbourSupportEnabled ? "on" : "off"} · drought quotas ${droughtQuotaSummary} · latest ±1/±2 ${previousNeighbourConstraintNumbers.length || "off"} · repeat ${repeatUnionEnabled ? `last ${effectiveRepeatWindowSizeW}/M ${minFromRecentUnionM}` : "off"}`}
                 defaultExpanded={false}
                 expanded={recencyLatestDrawExpanded}
                 onExpandedChange={setRecencyLatestDrawExpanded}
@@ -10284,16 +10190,20 @@ function AppInner(): JSX.Element {
                           checked={latestNeighbourSupportEnabled}
                           onChange={(event) => setLatestNeighbourSupportEnabled(event.target.checked)}
                         />
-                        Latest support ({latestNeighbourSupportTraceLabel(latestNeighbourSupportMode)})
+                        Latest support ({latestNeighbourRuleLabel})
                         <InfoHelp label="Latest draw support help">
-                          Experimental default-off rule. When enabled, Windfall builds the selected neighbour cloud from the latest real draw, removes targets that fail recent-streak, exclusion, and monthly terminal-family drought screens, then requires every generated candidate to contain at least one remaining eligible target. Trace records the mode, eligible targets, and rejections.
+                          Default off. Windfall screens the latest real draw's neighbours for exclusions, recent streaks and monthly terminal-family drought. The first two modes require at least one eligible neighbour; Separate counts requires exactly the specified counts. Trace records the mode, eligible targets and rejections.
                         </InfoHelp>
                       </label>
                       <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 800, color: "#334155" }}>
                         Mode
                         <select
-                          value={latestNeighbourSupportMode}
-                          onChange={(event) => setLatestNeighbourSupportMode(normalizeLatestNeighbourSupportMode(event.target.value))}
+                          value={latestNeighbourCountSettings.enabled ? "exact" : latestNeighbourSupportMode}
+                          onChange={(event) => {
+                            const exact = event.target.value === "exact";
+                            setLatestNeighbourCountSettings(current => ({ ...current, enabled: exact }));
+                            setLatestNeighbourSupportMode(exact ? "pm1pm2" : normalizeLatestNeighbourSupportMode(event.target.value));
+                          }}
                           disabled={!latestNeighbourSupportEnabled}
                           style={{
                             minHeight: 30,
@@ -10307,10 +10217,28 @@ function AppInner(): JSX.Element {
                         >
                           <option value="pm1">±1 only</option>
                           <option value="pm1pm2">±1 and ±2</option>
+                          <option value="exact">Separate counts</option>
                         </select>
                       </label>
                     </div>
-                    <label><input type="checkbox" checked={latestNeighbourBoostEnabled} disabled={!latestNeighbourSupportEnabled} onChange={(e) => setLatestNeighbourBoostEnabled(e.target.checked)} /> Add 3x sampling boost to eligible neighbour targets</label>
+                    {latestNeighbourCountSettings.enabled ? <>
+                      <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                        {(["pm1", "pm2"] as const).map((key, index) => <HigField key={key} label={`Exact ±${index + 1} count`}>
+                          <select value={latestNeighbourCountSettings[key]} disabled={!latestNeighbourSupportEnabled}
+                            onChange={event => {
+                              const count = Number(event.currentTarget.value);
+                              setLatestNeighbourCountSettings(current => ({ ...current, [key]: count }));
+                            }}>
+                            {Array.from({ length: 9 }, (_, n) => <option key={n} value={n}>{n}</option>)}
+                          </select>
+                        </HigField>)}
+                      </div>
+                      <div>Counts cover all eight numbers. A shared neighbour counts toward both totals and takes one slot. The 3x neighbour boost is not used in this mode.</div>
+                      {latestNeighbourExactPreview && <div role="status">
+                        Eligible: ±1 {latestNeighbourExactPreview.availability.pm1} · ±2 {latestNeighbourExactPreview.availability.pm2} · both {latestNeighbourExactPreview.availability.both} · neither {latestNeighbourExactPreview.availability.neither}
+                      </div>}
+                      {latestNeighbourExactPreview?.error && <div role="alert">{latestNeighbourExactPreview.error}</div>}
+                    </> : <label><input type="checkbox" checked={latestNeighbourBoostEnabled} disabled={!latestNeighbourSupportEnabled} onChange={(e) => setLatestNeighbourBoostEnabled(e.target.checked)} /> Add 3x sampling boost to eligible neighbour targets</label>}
                     <InfoHelp label="Neighbour eligibility and weighting">Uses {latestNeighbourSupportModeLabel(latestNeighbourSupportMode)} from the latest active draw. Fixed screens: streak above 7 in the latest 10 draws; drought above 6 with clustered undrawn terminal companions, except at month end. Quota alone is neutral weighting (1x). The optional 3x boost compounds with other weights; it is not a probability.</InfoHelp>
                   </div>
                   {userExclusionReminder && (
@@ -10805,82 +10733,6 @@ function AppInner(): JSX.Element {
             </div>
           </CollapsibleSection>
 
-      {/* [ORDER-ANCHOR] 23.5 Paste-Weighted Candidate Generator */}
-      <CollapsibleSection
-        panelId="paste-weighted-candidate-generator"
-        title={<b>Paste-Weighted Candidate Generator</b>}
-        summaryHint="Paste rows, weight numbers, generate six-number candidates"
-        defaultOpen={false}
-      >
-        <div style={{ marginTop: 8 }}>
-          <PasteWeightedCandidatesPanel
-            generationForcedNumbers={generationForcedNumbers}
-            onSimulateCandidate={handleSimulatePasteWeightedCandidate}
-            onGeneratedCandidatesChange={setPasteWeightedPortfolioCandidates}
-            keptGeneratedRows={keptGeneratedCandidateRows}
-            forcedNumbers={pasteWeightedForcedNumbers}
-            excludedNumbers={allExclusions}
-            onToggleForcedNumber={togglePasteWeightedForcedNumber}
-            activeSimulatedKey={activeSimulatedMainKey}
-            initialCandidateCount={Math.max(4, Math.min(30, numCandidates || 12))}
-            fullHistory={realHistory}
-            activeHistory={realFilteredHistory}
-            activeWindowLabel={historyWindowName}
-            stageIdealDrawState={stageIdealDrawState}
-            monthlyBucketSets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
-            monthlyAcceptanceNeeds={monthlyConstraintPayload?.constraints ?? null}
-            monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
-            monthlyTransitionBypassed={rwr45Enabled}
-            onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
-          />
-        </div>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 23.75 Portfolio Compression / 12-Game Distiller */}
-      <CollapsibleSection
-        panelId="portfolio-compression"
-        title={<b>Portfolio Compression / 12-Game Distiller</b>}
-        summaryHint="Paste portfolio rows, count unique numbers, distil a top-six core"
-        defaultOpen={false}
-      >
-        <div style={{ marginTop: 8 }}>
-          <PortfolioCompressionPanel
-            userSelectedNumbers={userSelectedNumbers}
-            keptGeneratedRows={keptGeneratedCandidateRows}
-            monthEndCarryOverBiasEnabled={monthEndCarryOverBiasEnabled}
-            monthEndCarryOverWeights={monthEndCarryOverWeightsForGeneration}
-            hotColdRows={portfolioHotColdRows}
-            hotColdScopeLabel={hotColdScopeLabel}
-            onEditHotColdSettings={navigateToHotColdSettings}
-            windowShapeRows={portfolioWindowShapeRows}
-            adjacentComboHistory={realFilteredHistory}
-            monthlyBuckets={dgaEffectiveMonthlyBuckets}
-            backtestHistory={realHistory}
-            onSimulateCore={handleSimulatePortfolioCore}
-            activeSimulatedKey={activeSimulatedMainKey}
-            candidateSources={[
-              {
-                id: "generated-candidates",
-                label: "Generated Candidates",
-                candidates: candidates.map((candidate) => ([
-                  ...candidate.main,
-                  ...candidate.supp,
-                ])),
-              },
-              {
-                id: "paste-weighted-candidates",
-                label: "Paste-Weighted Candidates",
-                candidates: pasteWeightedPortfolioCandidates.map((candidate) => ([
-                  ...candidate.main,
-                  ...candidate.supp,
-                ])),
-              },
-            ]}
-          />
-        </div>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 24 Generated Candidates */}
       <CollapsibleSection panelId="generated-candidates" title={<b>Generated Candidates</b>} defaultOpen={false}>
         <div style={{ padding: 32, fontFamily: "sans-serif" }}>
           {latestOutputCapture ? <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12, fontSize: 12, color: "#31506b" }}>
@@ -10893,6 +10745,16 @@ function AppInner(): JSX.Element {
             }}>Clear latest receipt</HigButton>
           </div> : null}
           <GeneratedCandidatesPanel
+            terminalDigitBoost={terminalDigitBoost}
+            onTrace={appendGenerationTrace}
+            undrawnNumbersReminder={<UndrawnNumbersReminder
+              history={realHistory}
+              targetDrawDate={planningDrawContext.targetDrawDate}
+              drawOrdinal={planningDrawContext.targetDrawOrdinal}
+              selectedNumbers={userSelectedNumbers}
+              excludedNumbers={selectionUnavailableNumbers}
+              onAddNumbers={addSharedUserSelectedNumbers}
+            />}
             monthlyOriginPlanningControls={monthlyOriginEnabled ? <MonthlyOriginTargetControls planning={monthlyOriginPlanning} onChange={setMonthlyOriginTargetMode} busy={isGenerating || isBatching || isBatchSessionRunning} /> : undefined}
             generationPreflight={generationPreflight}
             forcedRemovalNotice={forcedRemovalNotice}
@@ -11017,6 +10879,7 @@ function AppInner(): JSX.Element {
               previousNeighbourConstraintNumbers: [...previousNeighbourConstraintNumbers],
               latestNeighbourSupportEnabled,
               latestNeighbourSupportMode,
+              latestNeighbourExactCounts,
               entropyEnabled,
               entropyThreshold,
               hammingEnabled,
@@ -11036,7 +10899,6 @@ function AppInner(): JSX.Element {
           </div>
 
           <div style={{ marginTop: 12 }}>
-            {/* [ORDER-ANCHOR] 24.5 Pick Six */}
             <CollapsibleSection panelId="pick-six" title={<b>Pick Six</b>} defaultOpen={false} summaryHint="28 combos of 6 from 8" deferContentWhileCollapsed>
               <PickSixPanel
                 source={pickSixSource}
@@ -11054,6 +10916,205 @@ function AppInner(): JSX.Element {
         
       </CollapsibleSection>
 
+      <CollapsibleSection
+        panelId="paste-weighted-candidate-generator"
+        title={<b>Paste-Weighted Candidate Generator</b>}
+        summaryHint="Paste rows, weight numbers, generate six-number candidates"
+        defaultOpen={false}
+      >
+        <div style={{ marginTop: 8 }}>
+          <PasteWeightedCandidatesPanel
+            generationForcedNumbers={generationForcedNumbers}
+            onSimulateCandidate={handleSimulatePasteWeightedCandidate}
+            onGeneratedCandidatesChange={setPasteWeightedPortfolioCandidates}
+            keptGeneratedRows={keptGeneratedCandidateRows}
+            forcedNumbers={pasteWeightedForcedNumbers}
+            excludedNumbers={allExclusions}
+            onToggleForcedNumber={togglePasteWeightedForcedNumber}
+            activeSimulatedKey={activeSimulatedMainKey}
+            initialCandidateCount={Math.max(4, Math.min(30, numCandidates || 12))}
+            fullHistory={realHistory}
+            activeHistory={realFilteredHistory}
+            activeWindowLabel={historyWindowName}
+            stageIdealDrawState={stageIdealDrawState}
+            monthlyBucketSets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
+            monthlyAcceptanceNeeds={monthlyConstraintPayload?.constraints ?? null}
+            monthlyTransitionInfluenceProfile={monthlyBucketTransitionGovernorProfile}
+            monthlyTransitionBypassed={rwr45Enabled}
+            onEditMonthlyTransitionInfluence={navigateToMonthlyTransitionEvidence}
+            terminalDigitBoost={terminalDigitBoost}
+            onTrace={appendGenerationTrace}
+          />
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="portfolio-compression"
+        title={<b>Portfolio Compression / 12-Game Distiller</b>}
+        summaryHint="Paste portfolio rows, count unique numbers, distil a top-six core"
+        defaultOpen={false}
+      >
+        <div style={{ marginTop: 8 }}>
+          <PortfolioCompressionPanel
+            userSelectedNumbers={userSelectedNumbers}
+            keptGeneratedRows={keptGeneratedCandidateRows}
+            monthEndCarryOverBiasEnabled={monthEndCarryOverBiasEnabled}
+            monthEndCarryOverWeights={monthEndCarryOverWeightsForGeneration}
+            terminalDigitBoost={terminalDigitBoost}
+            hotColdRows={portfolioHotColdRows}
+            onTrace={appendGenerationTrace}
+            hotColdScopeLabel={hotColdScopeLabel}
+            onEditHotColdSettings={navigateToHotColdSettings}
+            windowShapeRows={portfolioWindowShapeRows}
+            adjacentComboHistory={realFilteredHistory}
+            monthlyBuckets={dgaEffectiveMonthlyBuckets}
+            backtestHistory={realHistory}
+            onSimulateCore={handleSimulatePortfolioCore}
+            activeSimulatedKey={activeSimulatedMainKey}
+            candidateSources={[
+              {
+                id: "generated-candidates",
+                label: "Generated Candidates",
+                candidates: candidates.map((candidate) => ([
+                  ...candidate.main,
+                  ...candidate.supp,
+                ])),
+              },
+              {
+                id: "paste-weighted-candidates",
+                label: "Paste-Weighted Candidates",
+                candidates: pasteWeightedPortfolioCandidates.map((candidate) => ([
+                  ...candidate.main,
+                  ...candidate.supp,
+                ])),
+              },
+            ]}
+          />
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="selection-insights" title={<b>Selection Insights</b>} defaultOpen={false} deferContentWhileCollapsed>
+        <div style={{ marginTop: 8 }}>
+          <label style={{ fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={insightsEnabled}
+              onChange={(e) => setInsightsEnabled(e.target.checked)}
+              style={{ marginRight: 6 }}
+            />
+            Show Selection Insights
+          </label>
+        </div>
+
+        {insightsEnabled && (
+          <div className="windfall-selection-insights-grid">
+            <SelectionInsightsNeighbourAtlasCard
+              evidence={previousNeighbourAtlasEvidence}
+              selected={selectionInsightsAnchorNumbers}
+            />
+            {/* Windowed (WFMQYH) version */}
+            <div className="windfall-selection-insights-card">
+              <div className="windfall-selection-insights-card__title">Windowed (WFMQYH)</div>
+              <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.4, margin: "0 0 8px" }}>
+                Anchors: {selectionInsightsAnchorNumbers.length
+                  ? `${selectionInsightsAnchorNumbers.join(", ")} (manual selections plus active forced inclusions)`
+                  : "none yet"}
+              </div>
+              <SelectionInsightsPanel
+                history={realFilteredHistory}
+                selected={selectionInsightsAnchorNumbers}
+                topKTriplets={10}
+                historyWindowName={`${historyWindowName} (WFMQYH)`}
+                ogaHistory={realFilteredHistory}
+                autoComputeOGARaw={false}
+                lazyThreshold={400}
+                useIdleCallback={true}
+              />
+            </div>
+
+            {/* All History version */}
+            <div className="windfall-selection-insights-card">
+              <div className="windfall-selection-insights-card__title">All History</div>
+              <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.4, margin: "0 0 8px" }}>
+                Anchors: {selectionInsightsAnchorNumbers.length
+                  ? `${selectionInsightsAnchorNumbers.join(", ")} (manual selections plus active forced inclusions)`
+                  : "none yet"}
+              </div>
+              <SelectionInsightsPanel
+                history={realHistory}
+                selected={selectionInsightsAnchorNumbers}
+                topKTriplets={10}
+                historyWindowName={`All History`}
+                ogaHistory={realHistory}
+                autoComputeOGARaw={false}
+                lazyThreshold={400}
+                useIdleCallback={true}
+              />
+            </div>
+
+            <div className="windfall-selection-insights-card">
+              <div className="windfall-selection-insights-card__title">Predicted</div>
+              <SelectionInsightsPredictionPanel
+                windowAnalytics={selectionInsightsWindowAnalytics}
+                allHistoryAnalytics={selectionInsightsAllHistoryAnalytics}
+                title="Predicted"
+              />
+            </div>
+            <SelectionInsightsSuppPairs
+              selected={selectionInsightsAnchorNumbers}
+              activeHistory={realFilteredHistory}
+              fullHistory={realHistory}
+              historyWindowName={historyWindowName}
+            />
+            <SupplementaryPolicyReplayCard fullHistory={realHistory} activeDrawCount={realFilteredHistory.length} />
+          </div>
+        )}
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="user-selected-numbers" title={<b>User Selected Numbers</b>} defaultOpen={false}>
+        <UserSelectedNumbersPanel
+          userSelectedNumbers={userSelectedNumbers}
+          setUserSelectedNumbers={setUserSelectedNumbers}
+          excludedNumbers={selectionUnavailableNumbers}
+          externalSelectedNumbers={generationForcedNumbers}
+          externalSelectedLabel="shared forced-inclusion controls"
+          forcedInclusionSources={forcedInclusionSources}
+          numberConstraintSummary={renderNumberConstraintSummary()}
+          onReviewForcedInclusions={() => navigateToGenerationSetupSummaryTarget("forcedExcluded")}
+          autoExcludeUnselected={autoExcludeUnselected}
+          onToggleAutoExclude={setAutoExcludeUnselected}
+          monthlyBuckets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
+          onSimulate={(nums) => {
+            if (!nums || nums.length < 6) {
+              setSimulatedDraw(null);
+              setSimSource('none');
+              setSimCandidateIdx(null);
+              return;
+            }
+            const main = nums.slice(0, 6).sort((a, b) => a - b);
+            const supp = nums.slice(6, 8).sort((a, b) => a - b);
+            setSimulatedDraw({ main, supp, date: "UserSim", isSimulated: true } as any);
+            setSimSource('user');
+            setSimCandidateIdx(null);
+            scrollToDGA();
+          }}
+          onClear={() => {
+            setSimulatedDraw(null);
+            setSimSource('none');
+            setSimCandidateIdx(null);
+          }}
+          isSimulatingUser={simSource === 'user'}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection panelId="windfall-predictor" title="Windfall Predictor" summaryHint="entertainment-only experimental suggestions and real-outcome review" defaultOpen={false} deferContentWhileCollapsed>
+        <WindfallPredictorPanel history={realHistory} targetDate={planningDrawContext.targetDrawDate}
+          compositionInput={predictorCompositionInput}
+          forced={generationForcedNumbers} excluded={allExclusions} onSave={handleSaveWindfallPredictor}
+          onViewJournal={handleViewPredictionEntries} onSimulate={handleSimulatePredictorGame}
+          terminalDigitBoost={terminalDigitBoost} onTrace={appendGenerationTrace} />
+      </CollapsibleSection>
+
       <WorkflowAnchor
         id="workflow-dga"
         title="Diamond Grid Analysis"
@@ -11065,56 +11126,6 @@ function AppInner(): JSX.Element {
         onExpandedChange={setDgaSectionOpen}
       />
 
-      <CollapsibleSection
-        panelId="next-hot-blocks"
-        title={<b>Next Hot Blocks</b>}
-        summaryHint="Observed block heat/drift and block exclusions"
-        defaultOpen={false}
-      >
-        <div style={{ width: "100%", marginTop: 8, marginBottom: 10 }}>
-          <NextHotBlocksPanel
-            history={realFilteredHistory}
-            excludedNumbers={effectiveExcludedNumbers}
-            setExcludedNumbers={setExcludedNumbers}
-            numberConflictLedger={numberConflictLedger}
-            onClearAutoExclusions={() => setAutoExcludeUnselected(false)}
-          />
-        </div>
-      </CollapsibleSection>
-
-      <CollapsibleSection
-        panelId="tattslotto-ticket-grid-replay"
-        title={<b>Tattslotto Ticket Grid Replay</b>}
-        summaryHint="Observed 9x5 ticket-grid replay with pattern overlays"
-        defaultOpen={false}
-        deferContentWhileCollapsed
-      >
-        <div style={{ width: "100%", marginTop: 8, marginBottom: 10 }}>
-          <TattslottoTicketGridReplayPanel
-            history={realFilteredHistory}
-            candidateSources={[
-              {
-                id: "generated-candidates",
-                label: "Generated Candidates",
-                candidates: candidates.map((candidate) => ({
-                  main: candidate.main,
-                  supp: candidate.supp,
-                })),
-              },
-              {
-                id: "paste-weighted-candidates",
-                label: "Paste-Weighted Candidates",
-                candidates: pasteWeightedPortfolioCandidates.map((candidate) => ({
-                  main: candidate.main,
-                  supp: candidate.supp,
-                })),
-              },
-            ]}
-          />
-        </div>
-      </CollapsibleSection>
-
-      {/* [ORDER-ANCHOR] 25 Diamond Grid Analysis (DGA) */}
       <CollapsibleSection
         title="Diamond Grid Analysis"
         defaultOpen={false}
@@ -11444,6 +11455,10 @@ function AppInner(): JSX.Element {
             </InlineCollapsibleCard>
           </div>
 
+          <div style={{ marginTop: 12, marginBottom: 12 }}>
+            <DgaBlankSpacePanel history={realHistory} activeHistory={realFilteredHistory} asOfDate={planningDrawContext.todayIso} />
+          </div>
+
           <DGAMonthlyBucketStateGrid
             timeline={dgaMonthlyBucketTimeline}
             currentMonthLabel={dgaEffectiveMonthLabel}
@@ -11457,13 +11472,63 @@ function AppInner(): JSX.Element {
         </div>
       </CollapsibleSection>
 
+      <CollapsibleSection
+        panelId="next-hot-blocks"
+        title={<b>Next Hot Blocks</b>}
+        summaryHint="Observed block heat/drift and block exclusions"
+        defaultOpen={false}
+      >
+        <div style={{ width: "100%", marginTop: 8, marginBottom: 10 }}>
+          <NextHotBlocksPanel
+            history={realFilteredHistory}
+            excludedNumbers={effectiveExcludedNumbers}
+            setExcludedNumbers={setExcludedNumbers}
+            numberConflictLedger={numberConflictLedger}
+            onClearAutoExclusions={() => setAutoExcludeUnselected(false)}
+          />
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="tattslotto-ticket-grid-replay"
+        title={<b>Tattslotto Ticket Grid Replay</b>}
+        summaryHint="Observed 9x5 ticket-grid replay with pattern overlays"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <div style={{ width: "100%", marginTop: 8, marginBottom: 10 }}>
+          <TattslottoTicketGridReplayPanel
+            history={realFilteredHistory}
+            candidateSources={[
+              {
+                id: "generated-candidates",
+                label: "Generated Candidates",
+                candidates: candidates.map((candidate) => ({
+                  main: candidate.main,
+                  supp: candidate.supp,
+                })),
+              },
+              {
+                id: "paste-weighted-candidates",
+                label: "Paste-Weighted Candidates",
+                candidates: pasteWeightedPortfolioCandidates.map((candidate) => ({
+                  main: candidate.main,
+                  supp: candidate.supp,
+                })),
+              },
+            ]}
+          />
+        </div>
+      </CollapsibleSection>
+
       <WorkflowAnchor
         id="workflow-patterns"
         title="Patterns"
         summary="Explore empirical undrawn and carry-over behavior with explicit window and mains/supplementary context."
       />
 
-      {/* [ORDER-ANCHOR] 26 Undrawn Patterns (Empirical) */}
+      <TracePanel lines={trace} onClear={() => setTrace([])} />
+
       <CollapsibleSection panelId="undrawn-patterns" title={<b>Undrawn Patterns (Empirical)</b>} defaultOpen={false} summaryHint="Mains vs mains+supps toggle" deferContentWhileCollapsed>
         <UndrawnPatternsPanel
           history={realFilteredHistory}
@@ -11471,8 +11536,6 @@ function AppInner(): JSX.Element {
           loadedDrawCount={realHistory.length}
         />
       </CollapsibleSection>
-
-      <TracePanel lines={trace} onClear={() => setTrace([])} />
     </div>
     </PanelFavoritesProvider>
   );
@@ -11624,6 +11687,7 @@ function AppInner(): JSX.Element {
       mainNineSetMode,
       mainBucketBoosts: { ...mainBucketBoosts },
       mainDecadeBiases: { ...mainDecadeBiases },
+      terminalDigitBoost,
       digitWidthConstraintEnabled,
       digitWidthSingleDigitPercent,
       digitWidthScope: digitWidthConstraintScope,
@@ -11665,6 +11729,7 @@ function AppInner(): JSX.Element {
       previousNeighbourConstraintNumbers: [...previousNeighbourConstraintNumbers],
       latestNeighbourSupportEnabled,
       latestNeighbourSupportMode,
+      latestNeighbourCountSettings,
       strictDroughtQuotaMode,
       strictDroughtQuotaManualMin,
       empiricalDroughtQuotaMode,
@@ -12000,6 +12065,7 @@ function AppInner(): JSX.Element {
         : "off",
     );
     setDroughtEvidenceGovernorMode(normalizeDroughtEvidenceGovernorMode(s.droughtEvidenceGovernorMode));
+    setTerminalDigitBoost(normalizeTerminalDigitSelectionBoost(s.terminalDigitBoost));
     setDroughtEvidenceGovernorSettings(normalizeDroughtEvidenceGovernorSettings(s.droughtEvidenceGovernorSettings));
     setMonthlyBucketTransitionGovernorMode(normalizeMonthlyBucketTransitionGovernorMode(s.monthlyBucketTransitionGovernorMode));
     setDrawBucketPatternInfluenceEnabled(!!s.drawBucketPatternInfluenceEnabled);
@@ -12028,7 +12094,9 @@ function AppInner(): JSX.Element {
     setAllowedTrendRatios(Array.from(new Set((s.allowedTrendRatios ?? []).filter((tag) => /^\d+-\d+-\d+$/.test(tag)))));
     setPreviousNeighbourConstraintNumbers(normalizePreviousNeighbourConstraintNumbers(s.previousNeighbourConstraintNumbers ?? []));
     setLatestNeighbourSupportEnabled(!!s.latestNeighbourSupportEnabled);
-    setLatestNeighbourSupportMode(normalizeLatestNeighbourSupportMode(s.latestNeighbourSupportMode));
+    const neighbourCounts = normalizeLatestNeighbourCountSettings(s.latestNeighbourCountSettings);
+    setLatestNeighbourCountSettings(neighbourCounts);
+    setLatestNeighbourSupportMode(neighbourCounts.enabled ? "pm1pm2" : normalizeLatestNeighbourSupportMode(s.latestNeighbourSupportMode));
     setStrictDroughtQuotaMode(
       s.strictDroughtQuotaMode === "manual" || s.strictDroughtQuotaMode === "advised"
         ? s.strictDroughtQuotaMode

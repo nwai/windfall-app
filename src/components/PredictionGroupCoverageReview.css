@@ -1,0 +1,12 @@
+.prediction-group-coverage { margin-top: 10px; padding: 10px 0 0; border-top: 1px solid #e2e8f0; color: #26313d; font-size: 13px; }
+.prediction-group-coverage__heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.prediction-group-coverage__heading span { padding: 2px 7px; border-radius: 6px; background: #eef6ff; color: #15559a; font-size: 12px; font-weight: 700; }
+.prediction-group-coverage dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 8px; margin: 8px 0 2px; }
+.prediction-group-coverage dt { color: #51606f; font-size: 12px; }
+.prediction-group-coverage dd { margin: 2px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.prediction-group-coverage > details > summary { align-content: center; min-height: 44px; cursor: pointer; font-weight: 700; }
+.prediction-group-coverage__table { max-height: 280px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 6px; }
+.prediction-group-coverage table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
+.prediction-group-coverage thead { position: sticky; top: 0; background: #f1f5f9; z-index: 1; }
+.prediction-group-coverage th, .prediction-group-coverage td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+.prediction-group-coverage p { color: #51606f; margin: 8px 0 0; }
