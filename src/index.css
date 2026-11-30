@@ -4,6 +4,18 @@
   --wf-charcoal: #1f232b;
   --wf-text: #18202b;
   --wf-muted: #6f7a89;
+  /*
+   * Drawn numbers across Windfall: mains red, supplementaries green. These are the shades already
+   * used by the official draw check and the candidate prize dots, lifted into tokens so the rest
+   * of the app can converge on one pair instead of near-duplicates. Colour is always reinforcement
+   * here, never the only signal: a main and a supplementary are labelled in words wherever they
+   * are coloured, because this pair is the common colour-blind confusion.
+   */
+  --wf-main-number: #c62828;
+  --wf-supp-number: #2e7d32;
+  /* Soft fills of the same pair, for when a cell is tinted and the text stays dark ink. */
+  --wf-main-number-soft: #fae7e6;
+  --wf-supp-number-soft: #e3f0e6;
   --wf-section-title: #263445;
   --wf-workflow-history: #235a70;
   --wf-workflow-signals: #69418a;
@@ -2762,6 +2774,34 @@ tbody tr:hover {
 
 .windfall-number-trend-row[aria-pressed="true"] .windfall-number-trend-row__status {
   color: var(--wf-primary);
+}
+
+.windfall-number-trend-row__neighbour {
+  justify-self: start;
+  padding: 0 5px;
+  border: 1px solid #c7d2df;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.windfall-number-trend-row__neighbour[data-neighbour="both"] {
+  border-color: #b6c6d8;
+  background: #e6edf5;
+  color: #3d4e63;
+}
+
+@media (forced-colors: active) {
+  .windfall-number-trend-row__neighbour {
+    border-color: ButtonText;
+    color: ButtonText;
+  }
 }
 
 .windfall-number-trend-row__metrics {

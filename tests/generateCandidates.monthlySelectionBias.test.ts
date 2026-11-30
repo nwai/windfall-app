@@ -127,23 +127,28 @@ function runMonthlyConstructiveCandidate(forcedNumbers: number[], times1Count: n
 }
 
 describe("generateCandidates monthly constructive selection bias", () => {
+  // The bucket fill now works on the six played numbers and never spills into the supplementary
+  // slots, so these cases force fewer numbers to leave main slots for the fill to use.
   it("favours clicked bucket numbers when the bias toggle is enabled", () => {
-    const withoutBias = withFixedRandom(0.75, () => runMonthlyConstructiveCandidate([11, 12, 13, 14, 15, 16, 17], 1, [3], false));
-    const withBias = withFixedRandom(0.75, () => runMonthlyConstructiveCandidate([11, 12, 13, 14, 15, 16, 17], 1, [3], true));
+    const withoutBias = withFixedRandom(0.75, () => runMonthlyConstructiveCandidate([11, 12, 13, 14, 15], 1, [3], false));
+    const withBias = withFixedRandom(0.75, () => runMonthlyConstructiveCandidate([11, 12, 13, 14, 15], 1, [3], true));
 
     expect(withoutBias.result.candidates).toHaveLength(1);
     expect(withBias.result.candidates).toHaveLength(1);
-    expect(withoutBias.result.candidates[0].supp).toEqual([1, 17]);
-    expect(withBias.result.candidates[0].supp).toEqual([3, 17]);
+    const bucketPick = (candidate: { main: number[] }) => candidate.main.filter((n) => [1, 2, 3, 4].includes(n));
+    // The clicked number is 3; without the bias the fill takes some other bucket member.
+    expect(bucketPick(withBias.result.candidates[0])).toEqual([3]);
+    expect(bucketPick(withoutBias.result.candidates[0])).not.toEqual([3]);
+    expect(bucketPick(withoutBias.result.candidates[0])).toHaveLength(1);
     expect(withoutBias.trace.some((msg) => msg.includes("selected-number bias enabled"))).toBe(false);
     expect(withBias.trace.some((msg) => msg.includes("selected-number bias enabled"))).toBe(true);
   });
 
   it("keeps randomness by still allowing unclicked bucket numbers to fill remaining bucket slots", () => {
-    const run = withFixedRandom(0.75, () => runMonthlyConstructiveCandidate([11, 12, 13, 14, 15, 16], 2, [3], true));
+    const run = withFixedRandom(0.75, () => runMonthlyConstructiveCandidate([11, 12, 13, 14], 2, [3], true));
 
     expect(run.result.candidates).toHaveLength(1);
-    const picks = run.result.candidates[0].supp;
+    const picks = run.result.candidates[0].main.filter((n) => [1, 2, 3, 4].includes(n));
     expect(picks).toContain(3);
     expect(picks.some((number) => [1, 2, 4].includes(number))).toBe(true);
     expect(new Set(picks).size).toBe(2);
@@ -163,7 +168,7 @@ describe("generateCandidates monthly constructive selection bias", () => {
       false,
       0,
       [],
-      [21, 22, 23, 24, 25, 26],
+      [21, 22],
       [],
       undefined,
       0,
@@ -200,7 +205,11 @@ describe("generateCandidates monthly constructive selection bias", () => {
     ));
 
     expect(result.candidates).toHaveLength(28);
-    const pairSignatures = new Set(result.candidates.map((candidate) => candidate.supp.join(",")));
+    // The planner cycles every pair from the 1x bucket, and those pairs now land in the mains
+    // rather than being parked in the supplementary slots.
+    const pairSignatures = new Set(result.candidates.map((candidate) => (
+      candidate.main.filter((n) => [1, 2, 3, 4, 5, 6, 7, 8].includes(n)).join(",")
+    )));
     expect(pairSignatures.size).toBe(28);
     expect(trace.join("\n")).toContain("Bucket Coverage Planner Full coverage");
     expect(trace.join("\n")).toContain("accepted coverage signature");
@@ -222,7 +231,7 @@ describe("generateCandidates monthly constructive selection bias", () => {
       false,
       0,
       [],
-      [31, 32],
+      [9, 10],
       [],
       undefined,
       0,
@@ -259,9 +268,14 @@ describe("generateCandidates monthly constructive selection bias", () => {
     ));
 
     expect(result.candidates).toHaveLength(28);
-    const pairSignatures = new Set(result.candidates.map((candidate) => candidate.supp.join(",")));
+    // The planner cycles every pair from the 1x bucket, and those pairs now land in the mains
+    // rather than being parked in the supplementary slots.
+    const pairSignatures = new Set(result.candidates.map((candidate) => (
+      candidate.main.filter((n) => [1, 2, 3, 4, 5, 6, 7, 8].includes(n)).join(",")
+    )));
     expect(pairSignatures.size).toBe(28);
-    expect(trace.join("\n")).toContain("0x req 4, random fill");
+    // The forced pair sits inside the 0x bucket now, so the planner reports it as forced.
+    expect(trace.join("\n")).toContain("0x req 4, forced 2, random fill");
     expect(trace.join("\n")).toContain("Bucket Coverage Planner Full coverage");
   });
 });

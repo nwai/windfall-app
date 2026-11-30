@@ -782,8 +782,8 @@ describe("GeneratedCandidatesPanel", () => {
     expect(document.querySelector('[aria-label="Terminal Run Quotas metric explanation"]')).not.toBeNull();
     expect(headers).toHaveLength(23);
     expect(headers).toEqual(expect.arrayContaining([
-      "Main (6)", "Supp (2)", "Manual (M/S)", "Prize", "Odd/Even",
-      "Terminal shape", "Terminal runs", "RecentHits", "Prev±2", "Dup±2", "Dir±2",
+      "Main (6)", "Supp (2)", "Manual (M/S)", "Prize", "Odd/Even (8)",
+      "Terminal shape", "Terminal runs", "RecentHits", "Prev±2 of 6", "Dup±2", "Dir±2",
       "0x", "1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x+",
       "Conv", "Stage IDM", "Actions",
     ]));
@@ -947,7 +947,7 @@ describe("GeneratedCandidatesPanel", () => {
     expect(html).toContain("Session active · 5 stored · $3.35");
   });
 
-  it("uses the full 8-number candidate row for both Prize labels and Manual M/S dots", () => {
+  it("scores Prize labels and Manual M/S dots from the six played numbers, not the supp slots", () => {
     const html = renderToStaticMarkup(
       React.createElement(GeneratedCandidatesPanel, buildProps({
         candidates: [
@@ -960,11 +960,16 @@ describe("GeneratedCandidatesPanel", () => {
     );
     const document = new DOMParser().parseFromString(html, "text/html");
 
+    // Row 1: 5 mains + supp 20 from its six numbers -> Div2.
+    // Row 2: 4 mains from its six numbers -> Div4. The 14 sitting in its supp slot is not
+    // played, so it cannot lift this to Div3.
+    // Row 3: 2 mains + both supps from its six numbers -> Div6.
     expect(document.body.textContent).toContain("Div2");
-    expect(document.body.textContent).toContain("Div3");
+    expect(document.body.textContent).toContain("Div4");
     expect(document.body.textContent).toContain("Div6");
-    expect(html).toContain("Manual main hits from candidate row");
-    expect(html).toContain("Manual supp hits from candidate row");
+    expect(document.body.textContent).not.toContain("Div3");
+    expect(html).toContain("Manual main hits from the six played numbers");
+    expect(html).toContain("Manual supp hits from the six played numbers");
   });
 
   it("keeps generated-candidate column headers sticky inside the scrolling table", () => {
@@ -1108,11 +1113,16 @@ describe("GeneratedCandidatesPanel", () => {
       })),
     );
 
-    expect(html).toContain("Prev±2");
     expect(html).toContain("Dup±2");
     expect(html).toContain("Dir±2");
-    expect(html).toContain("title=\"Total unique candidate numbers that are ±1 or ±2 from the latest draw");
-    expect(html).toContain("title=\"Directional fingerprint: -2:2 -1:2 +1:2 +2:2");
+    // The neighbour diagnostics are counted over the six numbers an entry plays, so the header
+    // and every tooltip must name that basis rather than leaving an eight-number reading open.
+    expect(html).toContain("Prev±2 of 6");
+    expect(html).toContain("title=\"How many of the six numbers this entry plays are ±1 or ±2");
+    expect(html).toContain("cloud is built from all eight drawn numbers");
+    expect(html).toContain("title=\"Played numbers that are ±1 or ±2 from one of the latest draw");
+    expect(html).toContain("title=\"Played numbers that are ±1/±2 neighbour targets from more than one");
+    expect(html).toContain("title=\"Directional fingerprint of the played six: -2:2 -1:2 +1:2 +2:2");
     expect(html).toContain(">6</td>");
     expect(html).toContain(">2</td>");
     expect(html).toContain(">2/2/2/2</td>");

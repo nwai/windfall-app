@@ -33,6 +33,7 @@ import type { OgaForecastBiasOptions } from "../lib/ogaDecileAcceptance";
 
 /** Monthly bucket options with arrays instead of Sets (for structured clone) */
 interface SerializedMonthlyBucketOptions {
+  fillScope?: "entry" | "draw";
   constraints: {
     undrawn: number; times1: number; times2: number; times3: number;
     times4: number; times5: number; times6: number; times7: number; times8: number;
@@ -152,6 +153,7 @@ function deserializeMonthlyBuckets(
 ) {
   if (!opts) return undefined;
   return {
+    fillScope: opts.fillScope,
     constraints: opts.constraints,
     buckets: {
       undrawn: new Set(opts.buckets.undrawn),

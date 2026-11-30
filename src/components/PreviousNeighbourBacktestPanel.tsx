@@ -27,6 +27,8 @@ import {
   type PreviousNeighbourAtlasHistorySource,
 } from "../lib/previousNeighbourAtlasEvidence";
 import type { Draw } from "../types";
+import NeighbourCloudMap from "./NeighbourCloudMap";
+import { latestRealDrawNumbers } from "../lib/latestNeighbourProfileQuotas";
 import type { LatestNeighbourSupportMode } from "../lib/latestNeighbourSupport";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 import LatestNeighbourLearningAuditCard from "./LatestNeighbourLearningAuditCard";
@@ -1544,8 +1546,35 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
     [draws, scope],
   );
 
+  // The map orients against the latest real draw in this history slice, chosen the same way the
+  // generator's neighbour rules choose theirs so the two never disagree about which draw is latest.
+  const mapDraw = useMemo(() => {
+    const numbers = latestRealDrawNumbers(draws);
+    if (numbers.length < 8) return null;
+    const match = draws.find((row) => {
+      const all = [...row.main, ...(row.supp ?? [])];
+      return all.length === numbers.length && numbers.every((value) => all.includes(value));
+    });
+    return match ?? null;
+  }, [draws]);
+
   return (
     <section aria-label="Previous ±1/±2 Neighbour Diagnostics" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
+      {/*
+        * Its own card, like every other item in this panel. Neither the Scope selector nor the
+        * ±1/±2 lookback reaches it: the map is built from the latest real draw and the table from
+        * the current month's draws, so both are independent of those two controls. They do follow
+        * the history window, which is what decides which draw is latest.
+        */}
+      <div style={{ ...cardStyle, display: "grid", gap: 10 }}>
+        <NeighbourCloudMap
+          latestDraw={mapDraw}
+          history={draws}
+          selectedNumbers={userSelectedNumbers}
+          excludedNumbers={excludedNumbers}
+          onToggleNumber={onToggleUserSelectedNumber}
+        />
+      </div>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
         <div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

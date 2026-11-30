@@ -452,7 +452,7 @@ export const scorePortfolioRows = (rows: PortfolioCandidate[], draw: Draw): Port
   const drawnMain = new Set(draw.main);
   const drawnSupp = new Set(draw.supp);
   const hits = computeWeekdayWindfallPrizeHits(row.main, drawnMain, drawnSupp);
-  return { role: row.role, uniqueHits: [...row.main, ...row.supp].filter(number => values(draw).includes(number)).length, mainHits: hits.mainHits, ticketSuppHits: hits.suppHits, supplementaryRoleHits: row.supp.filter(number => draw.supp.includes(number)).length, division: computeWeekdayWindfallPrizeDivision(row.main, [], drawnMain, drawnSupp) };
+  return { role: row.role, uniqueHits: [...row.main, ...row.supp].filter(number => values(draw).includes(number)).length, mainHits: hits.mainHits, ticketSuppHits: hits.suppHits, supplementaryRoleHits: row.supp.filter(number => draw.supp.includes(number)).length, division: computeWeekdayWindfallPrizeDivision(row.main, drawnMain, drawnSupp) };
 });
 const mean = (numbers: number[]): number => numbers.length ? numbers.reduce((sum, number) => sum + number, 0) / numbers.length : 0;
 export interface EvidencePortfolioScore {

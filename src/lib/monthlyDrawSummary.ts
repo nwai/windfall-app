@@ -231,6 +231,11 @@ interface ParsedDraw {
 const DEFAULT_MAX_NUMBER = 45;
 const DEFAULT_MAX_BUCKET = 8;
 const DEFAULT_DRAW_SIZE = 8;
+/**
+ * The most numbers a monthly bucket selection can hold. A draw supplies exactly this many
+ * (6 main + 2 supplementary), so a selection describes at most one draw's worth of numbers.
+ */
+export const MONTHLY_SELECTION_CEILING = DEFAULT_DRAW_SIZE;
 const MAX_STAGE_MATCH_VARIANTS_PER_UNDRAWN = 3;
 const ISO_DATE_RE = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})/;
 const SLASH_DATE_RE = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s*$/;

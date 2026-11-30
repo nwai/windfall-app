@@ -59,7 +59,7 @@ export function analyzePredictionGameHistory(history: readonly Draw[], games: re
     const mains = new Set(draw.main), supps = new Set(draw.supp);
     let individualMatch = false;
     for (const game of validGames) {
-      const division = computeWeekdayWindfallPrizeDivision(game.numbers, [], mains, supps);
+      const division = computeWeekdayWindfallPrizeDivision(game.numbers, mains, supps);
       if (division !== "Div1" && division !== "Div2") continue;
       individualMatch = true;
       matchesByGame[game.mainKey].push({ date: draw.date, division, drawnMain: draw.main, drawnSupp: draw.supp,

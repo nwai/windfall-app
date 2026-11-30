@@ -510,11 +510,11 @@ export const scorePredictionCaptureBatch = (
       quantity: game.quantity,
       mainHits: hits.mainHits,
       suppHits: hits.suppHits,
-      division: computeWeekdayWindfallPrizeDivision(game.numbers, [], drawnMain, drawnSupp),
+      division: computeWeekdayWindfallPrizeDivision(game.numbers, drawnMain, drawnSupp),
     };
   });
   const forecastScores = batch.analyticalForecasts.map((forecast): PredictionCaptureForecastScore => {
-    const hits = computeWeekdayWindfallPrizeHits(forecast.main, drawnMain, drawnSupp, forecast.supp);
+    const hits = computeWeekdayWindfallPrizeHits(forecast.main, drawnMain, drawnSupp);
     return {
       forecastId: forecast.id,
       main: forecast.main.slice(),
@@ -523,7 +523,7 @@ export const scorePredictionCaptureBatch = (
       selectedSuppHits: forecast.supp.filter((number) => drawnSupp.has(number)).length,
       drawMainHits: hits.mainHits,
       drawSuppHits: hits.suppHits,
-      division: computeWeekdayWindfallPrizeDivision(forecast.main, forecast.supp, drawnMain, drawnSupp),
+      division: computeWeekdayWindfallPrizeDivision(forecast.main, drawnMain, drawnSupp),
     };
   });
   const uniquePlayedNumbers = uniqueNumbers(batch.games.flatMap((game) => game.numbers)).sort((left, right) => left - right);

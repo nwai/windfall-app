@@ -61,6 +61,7 @@ import {
   computeWeekdayWindfallPrizeHits,
   rankWeekdayWindfallPrizeDivision,
   type WeekdayWindfallPrizeDivision,
+  splitWeekdayWindfallRow,
 } from "../lib/prizeDivisions";
 import {
   buildPredictionJournalFindingsReport,
@@ -422,8 +423,7 @@ const renderCollapsedPickedNumbers = (
     <JournalNumberGroup numbers={numbers} role="extra" targetDraw={match?.draw} /> · no main/supp roles
     {match ? <span style={{ display: "block", marginTop: 4, color: "#1d4ed8", fontWeight: 800 }}>Drawn from shortlist: {match.hits.length} · {match.draw.date} · not a game or prize</span> : null}
   </span>;
-  const mainNumbers = numbers.slice(0, 6);
-  const suppNumbers = numbers.slice(6, 8);
+  const { played: mainNumbers, suppSlots: suppNumbers } = splitWeekdayWindfallRow(numbers);
   const extraNumbers = numbers.slice(8);
   return (
     <span
@@ -1544,14 +1544,13 @@ const scoreLatestDrawReplayPrize = (
 ): LatestDrawReplayPrize | null => {
   if (predicted.length < 6) return null;
 
-  const checkedMain = predicted.slice(0, 6);
-  const checkedSupp = predicted.slice(6, 8);
+  const { played: checkedMain, suppSlots: checkedSupp } = splitWeekdayWindfallRow(predicted);
   const drawnMainSet = new Set(draw.main.filter((number) => Number.isFinite(number)));
   const drawnSuppSet = new Set(draw.supp.filter((number) => Number.isFinite(number)));
-  const division = computeWeekdayWindfallPrizeDivision(checkedMain, checkedSupp, drawnMainSet, drawnSuppSet);
+  const division = computeWeekdayWindfallPrizeDivision(checkedMain, drawnMainSet, drawnSuppSet);
   if (division === "—") return null;
 
-  const { mainHits, suppHits } = computeWeekdayWindfallPrizeHits(checkedMain, drawnMainSet, drawnSuppSet, checkedSupp);
+  const { mainHits, suppHits } = computeWeekdayWindfallPrizeHits(checkedMain, drawnMainSet, drawnSuppSet);
   return {
     checkedMain,
     checkedSupp,

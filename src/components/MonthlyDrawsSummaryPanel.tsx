@@ -35,6 +35,12 @@ import {
   formatUserExclusionReminder,
   normalizeUserExclusionLocks,
 } from "../lib/userExclusionLocks";
+import { MONTHLY_SELECTION_CEILING } from "../lib/monthlyDrawSummary";
+import {
+  selectStageMatchedMixes,
+  type BucketMixBatchMix,
+  type BucketMixBatchRequest,
+} from "../lib/bucketMixBatchGeneration";
 import {
   analyzeMonthlyBucketMixCombinatorics,
   formatBigInt,
@@ -75,6 +81,12 @@ interface MonthlyDrawsSummaryPanelProps {
   onUseSelectedNumbers?: (numbers: number[]) => void;
   constructiveFillEnabled?: boolean;
   onConstructiveFillChange?: (enabled: boolean) => void;
+  /** Runs every Stage-path matching bucket mix and appends the candidates downstream. */
+  onBatchGenerateBucketMixes?: (request: BucketMixBatchRequest) => void;
+  bucketMixBatchRunning?: boolean;
+  bucketMixBatchMessage?: string;
+  /** Mixes finished so far while a batch is running. */
+  bucketMixBatchProgress?: { completed: number; total: number } | null;
   onBucketInfoChange?: (info: { labels: Record<number, string> }) => void;
   onBucketSetsChange?: (buckets: MonthlyBucketSets) => void;
   onAvgBucketsChange?: (avgBuckets: AvgBucketEntry[]) => void;
@@ -667,6 +679,10 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
   onUseSelectedNumbers,
   constructiveFillEnabled = false,
   onConstructiveFillChange,
+  onBatchGenerateBucketMixes,
+  bucketMixBatchRunning = false,
+  bucketMixBatchMessage = "",
+  bucketMixBatchProgress = null,
   onBucketInfoChange,
   onBucketSetsChange,
   onAvgBucketsChange,
@@ -689,6 +705,8 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
   const [simulateResult, setSimulateResult] = useState<number[] | null>(null);
   const [selectedNumberBiasEnabled, setSelectedNumberBiasEnabled] = useState<boolean>(false);
   const [bucketMixApplyMessage, setBucketMixApplyMessage] = useState<string>("");
+  const [bucketMixBatchPerMix, setBucketMixBatchPerMix] = useState<number>(4);
+  const [selectionCeilingNotice, setSelectionCeilingNotice] = useState<string>("");
   const [bucketMixAppliedSignature, setBucketMixAppliedSignature] = useState<string>("");
   const [appliedBucketMixTarget, setAppliedBucketMixTarget] = useState<AppliedBucketMixTarget | null>(null);
   const [bucketMixSort, setBucketMixSort] = useState<{
@@ -773,6 +791,13 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
     () => numbersFromMonthlySelections(selectedByBucket),
     [selectedByBucket],
   );
+  /**
+   * A draw supplies eight numbers (6 main + 2 supplementary), so a selection describes at most
+   * one draw's worth. Clicking a ninth would describe something no draw can produce, so the
+   * ceiling is enforced at the click rather than rejected further downstream.
+   */
+  const selectedTotal = allSelected.length;
+  const selectionAtCeiling = selectedTotal >= MONTHLY_SELECTION_CEILING;
   const activeBucketSets = summary.effectiveBucketSets;
   const activeBucketLabels = summary.effectiveBucketLabels;
   const activeBucketSetsSignature = useMemo(() => bucketSetsSignature(activeBucketSets), [activeBucketSets]);
@@ -788,6 +813,24 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
   const sortedBucketMixRows = useMemo(() => (
     sortMonthlyBucketMixRows(bucketMixCombinatorics.rows, bucketMixSort.key, bucketMixSort.direction)
   ), [bucketMixCombinatorics.rows, bucketMixSort]);
+  /** Explorer rows with at least one matching Stage-Match path, in the order shown. */
+  const stageMatchedBucketMixRows = useMemo(
+    () => selectStageMatchedMixes(sortedBucketMixRows),
+    [sortedBucketMixRows],
+  );
+  const stageMatchedBucketMixes = useMemo<BucketMixBatchMix[]>(
+    () => stageMatchedBucketMixRows.map((row) => ({
+      counts: monthlyFrequencyConstraintsFromBucketMixCounts(row.counts),
+      label: formatBucketMixCounts(row.counts, bucketMixCombinatorics.visibleBucketKeys),
+      stageMatchSupportCount: row.stageMatchSupportCount,
+      stageMatchLabels: row.stageMatchLabels,
+    })),
+    [bucketMixCombinatorics.visibleBucketKeys, stageMatchedBucketMixRows],
+  );
+  const bucketMixBatchDisabled = !onBatchGenerateBucketMixes
+    || bucketMixBatchRunning
+    || stageMatchedBucketMixes.length === 0;
+
   const toggleBucketMixSort = (key: MonthlyBucketMixSortKey) => {
     setBucketMixSort((current) => ({
       key,
@@ -1031,6 +1074,14 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
 
   const toggleBucketNumber = (bucketKey: MonthlyBucketKey, n: number) => {
     if (userExcludedSet.has(n)) return;
+    const isRemoval = selectedByBucket[bucketKey].includes(n);
+    if (!isRemoval && selectionAtCeiling) {
+      setSelectionCeilingNotice(
+        `A draw has only ${MONTHLY_SELECTION_CEILING} numbers, so ${MONTHLY_SELECTION_CEILING} is the most you can select. Unclick one first.`,
+      );
+      return;
+    }
+    setSelectionCeilingNotice("");
     setSelectedByBucket((previous) => {
       const nextSet = new Set(previous[bucketKey]);
       if (nextSet.has(n)) nextSet.delete(n);
@@ -1045,6 +1096,10 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
     setAppliedBucketMixTarget(null);
     setBucketMixReplaySelectionKey("");
   };
+
+  useEffect(() => {
+    if (!selectionAtCeiling && selectionCeilingNotice) setSelectionCeilingNotice("");
+  }, [selectionAtCeiling, selectionCeilingNotice]);
 
   const handleUseSelected = () => {
     onUseSelectedNumbers?.(allSelected);
@@ -1368,8 +1423,26 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
                 <strong style={{ color: "#0f172a" }}>Acceptance Needs</strong>
                 <div style={{ color: "#64748b", fontSize: 12 }}>
                   Select numbers from the active monthly buckets; stale selections are removed automatically.
+                  A draw has {MONTHLY_SELECTION_CEILING} numbers, so that is the most you can select.
                   {summary.effectiveMonthIsSynthetic ? " The planning month starts with all numbers in Undrawn." : ""}
                 </div>
+                <div
+                  data-testid="acceptance-needs-total"
+                  style={{
+                    marginTop: 4,
+                    fontSize: 12,
+                    fontWeight: 800,
+                    color: selectionAtCeiling ? "#166534" : "#475569",
+                  }}
+                >
+                  Selected {selectedTotal}/{MONTHLY_SELECTION_CEILING} numbers
+                  {selectionAtCeiling ? " — a full draw's worth." : ""}
+                </div>
+                {selectionCeilingNotice && (
+                  <div role="status" style={{ marginTop: 4, color: "#92400e", fontSize: 12, fontWeight: 700 }}>
+                    {selectionCeilingNotice}
+                  </div>
+                )}
                 {userExclusionReminder && (
                   <div role="status" style={{ color: "#475569", fontSize: 12, marginTop: 4 }}>
                     {userExclusionReminder}. Clear the manual exclusion or turn off the rule that excludes them before selecting them here.
@@ -1681,6 +1754,63 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
                   <option value="actualCombinations:asc">Actual combinations ↑</option>
                 </select>
               </HigField>
+            </div>
+
+            <div
+              data-testid="bucket-mix-batch-controls"
+              style={{ marginTop: 10, padding: 10, border: "1px solid #e2e8f0", borderRadius: 8, background: "#f8fafc" }}
+            >
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <HigField label="Candidates per mix">
+                  <select
+                    value={bucketMixBatchPerMix}
+                    onChange={(event) => setBucketMixBatchPerMix(Number(event.currentTarget.value))}
+                    disabled={bucketMixBatchRunning}
+                    style={{ ...selectStyle, minHeight: 32 }}
+                  >
+                    {Array.from({ length: 12 }, (_, index) => index + 1).map((option) => (
+                      <option key={option} value={option}>{option}</option>
+                    ))}
+                  </select>
+                </HigField>
+                <HigButton
+                  variant="primary"
+                  disabled={bucketMixBatchDisabled}
+                  onClick={() => onBatchGenerateBucketMixes?.({
+                    mixes: stageMatchedBucketMixes,
+                    buckets: activeBucketSets,
+                    monthLabel: summary.effectiveMonthLabel,
+                    perMixTarget: bucketMixBatchPerMix,
+                  })}
+                  title="Generates candidates for every Stage-path matching mix and appends them to Portfolio Compression and the Paste-Weighted Candidate Generator"
+                  aria-label="Generate candidates for every Stage-path matching bucket mix"
+                >
+                  {bucketMixBatchRunning
+                    ? bucketMixBatchProgress
+                      ? `Generating ${bucketMixBatchProgress.completed + 1} of ${bucketMixBatchProgress.total}...`
+                      : "Generating..."
+                    : `Generate ${bucketMixBatchPerMix} per Stage-path mix (${stageMatchedBucketMixes.length} row${stageMatchedBucketMixes.length === 1 ? "" : "s"})`}
+                </HigButton>
+                <InfoHelp label="Stage-path batch help">
+                  Runs only the rows whose Stage path column shows a match, so the row count follows the
+                  current month state and changes as draws are added. Each mix is generated with the same
+                  settings and filters as the manual Apply then Generate loop, with the mix passed straight
+                  to the generator; your Acceptance Needs selections are left untouched. Main-number sets are
+                  unique within each mix but may repeat across mixes. A mix that cannot fill its target after
+                  filters keeps what survived and is named in the report. Results are appended to Portfolio
+                  Compression and the Paste-Weighted Candidate Generator; Trace holds the per-mix detail.
+                </InfoHelp>
+              </div>
+              {stageMatchedBucketMixes.length === 0 && (
+                <div style={{ marginTop: 6, color: "#92400e", fontSize: 12, lineHeight: 1.45 }}>
+                  No row currently has a Stage path match, so there is nothing to batch.
+                </div>
+              )}
+              {bucketMixBatchMessage && (
+                <div role="status" style={{ marginTop: 6, color: "#334155", fontSize: 12, lineHeight: 1.45 }}>
+                  {bucketMixBatchMessage}
+                </div>
+              )}
             </div>
 
             <div style={{ marginTop: 10, overflowX: "auto", maxHeight: 360, border: "1px solid #e2e8f0", borderRadius: 8 }}>

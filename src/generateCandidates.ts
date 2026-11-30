@@ -1,4 +1,5 @@
 import { CandidateSet, Draw, Knobs } from "./types";
+import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
 import {
   CompositionQuotaCollector, buildTerminalShapeQuotas, compositionFeasibleCount,
   terminalRepetitionShape, terminalShapeSelectionError, applyCompositionQuotas,
@@ -22,7 +23,7 @@ import {
   type DigitWidthConstraintConfig,
 } from "./lib/digitWidthConstraint";
 import { scoreMonthEndCarryOverCandidate } from "./lib/monthEndCarryOver";
-import { MONTHLY_BUCKET_KEYS, type MonthlyBucketKey } from "./lib/monthlyDrawSummary";
+import { MONTHLY_BUCKET_KEYS, type MonthlyBucketKey, type MonthlyBucketSets } from "./lib/monthlyDrawSummary";
 import { weightedSampleWithoutReplacement } from "./lib/weightedSample";
 import { terminalDigitBoostTrace, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "./lib/terminalDigitSelectionBoost";
 import {
@@ -61,6 +62,19 @@ import {
   type LatestNeighbourSupportOptions,
 } from "./lib/latestNeighbourSupport";
 import { buildLatestNeighbourExactCountPlan, formatLatestNeighbourExactCounts } from "./lib/latestNeighbourExactCounts";
+import {
+  buildNeighbourProfileCloud,
+  buildNeighbourProfileQuotaPlan,
+  neighbourProfileCloudTargets,
+  nextNeighbourProfileTarget,
+  NEIGHBOUR_PROFILE_ENTRY_SIZE,
+  neighbourProfileForNumbers,
+  neighbourProfileKey,
+  neighbourProfileNumbersForScope,
+  neighbourProfileScopeLabel,
+  summarizeNeighbourProfileQuotas,
+  type NeighbourProfileCountScope,
+} from "./lib/latestNeighbourProfileQuotas";
 import {
   formatRepeatedTerminalDigitFamilyRule,
   normalizeRepeatedTerminalDigitFamilyRule,
@@ -109,6 +123,7 @@ export interface GenerateCandidatesResult {
     recentBias: number;
     repeatUnion: number;
     latestNeighbourSupport: number;
+    latestNeighbourProfile: number;
     strictDroughtQuota: number;
     empiricalDroughtQuota: number;
     trendRatio: number;
@@ -127,6 +142,8 @@ export interface GenerateCandidatesResult {
     mainEightSet: number;
     mainNineSet: number;
     digitWidth: number;
+    /** Rejected because the played six exceeded the Acceptance Needs caps. */
+    monthlyCaps: number;
     repeatedTerminalFamilies: number;
     terminalShapes?: number;
     terminalRuns?: number;
@@ -205,6 +222,12 @@ export function generateCandidates(
   digitWidthConstraint?: DigitWidthConstraintConfig,
   // NEW: constructive monthly bucket fill (from latest month buckets)
   monthlyBucketOptions?: {
+    /**
+     * "entry" (default): the counts are caps on the six numbers played, and the fill never
+     * touches the supplementary slots. "draw": the counts describe a whole eight-number draw and
+     * are filled across all eight slots, which is what the Monthly Origin replay needs.
+     */
+    fillScope?: "entry" | "draw";
     constraints: { undrawn: number; times1: number; times2: number; times3: number; times4: number; times5: number; times6: number; times7: number; times8: number };
     buckets: { undrawn: Set<number>; times1: Set<number>; times2: Set<number>; times3: Set<number>; times4: Set<number>; times5: Set<number>; times6: Set<number>; times7: Set<number>; times8: Set<number> };
     allowShortfall?: boolean;
@@ -314,6 +337,7 @@ export function generateCandidates(
     recentBias: 0,
     repeatUnion: 0,
     latestNeighbourSupport: 0,
+    latestNeighbourProfile: 0,
     strictDroughtQuota: 0,
     empiricalDroughtQuota: 0,
     trendRatio: 0,
@@ -332,6 +356,7 @@ export function generateCandidates(
     mainEightSet: 0,
     mainNineSet: 0,
     digitWidth: 0,
+    monthlyCaps: 0,
     repeatedTerminalFamilies: 0,
     terminalShapes: 0,
     terminalRuns: 0,
@@ -612,6 +637,48 @@ export function generateCandidates(
     }
   }
 
+  // Which of a candidate's numbers the neighbour rules count. The played six by default: a
+  // neighbour sitting in a supplementary slot is not on the line the user buys.
+  const neighbourCountScope: NeighbourProfileCountScope = latestNeighbourSupportOptions?.countScope ?? "mains";
+  // The cloud is always sourced from all eight of the latest draw's numbers, which were all
+  // really drawn. Only the counting side is scoped.
+  const neighbourProfileCloud = latestNeighbourSupport.latestDrawNumbers.length > 0
+    ? buildNeighbourProfileCloud(latestNeighbourSupport.latestDrawNumbers)
+    : null;
+  // Exact counts name one profile; the distribution mode spreads across many. Both at once would
+  // have the exact-count construction build eight-slot rows that the profile filter then rejects,
+  // ending a run short for no stated reason. Exact counts are the more specific instruction, so
+  // they win and the skip is traced rather than left to be inferred from a short result.
+  const neighbourProfileRequested = !!latestNeighbourSupportOptions?.enabled
+    && !!latestNeighbourSupportOptions.profileQuotas?.enabled;
+  if (neighbourProfileRequested && latestNeighbourExactCounts) {
+    traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile distribution skipped: separate exact counts are set and take precedence. Clear the exact counts to allocate across observed profiles instead.`);
+  }
+  const neighbourProfilePlan = neighbourProfileRequested
+    && !latestNeighbourExactCounts
+    && neighbourProfileCloud
+    ? buildNeighbourProfileQuotaPlan(num, history, {
+      countScope: neighbourCountScope,
+      cloud: neighbourProfileCloud,
+      availableNumbers: mainPool,
+    })
+    : null;
+  const neighbourProfileQuotas = neighbourProfilePlan?.quotas ?? {};
+  const neighbourProfileQuotaCounts: Record<string, number> = {};
+  if (neighbourProfilePlan) {
+    traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile quotas: ${neighbourProfilePlan.summary}.`);
+    traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile allocation: ${summarizeNeighbourProfileQuotas(neighbourProfileQuotas)}.`);
+    for (const [, reason] of neighbourProfilePlan.droppedProfiles) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile dropped: ${reason}.`);
+    }
+    if (neighbourProfilePlan.unallocated > 0) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile shortfall: ${neighbourProfilePlan.unallocated} of ${num} could not be allocated to any observed, reachable profile.`);
+    }
+    if (neighbourProfilePlan.distribution.skipped > 0) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile distribution skipped ${neighbourProfilePlan.distribution.skipped} draw pair(s) without a full set of valid numbers.`);
+    }
+  }
+
   // Monthly bucket boost/penalize: exclude undrawn numbers, boost drawn numbers
   const monthlyBoostMap = new Map<number, number>(); // number -> boost multiplier
   if (monthlyBucketOptions?.boostPenalize && monthlyBucketOptions.buckets) {
@@ -705,6 +772,10 @@ export function generateCandidates(
     traceSetter(`[TRACE] Forced numbers intersected exclusions; removed: [${removed.join(", ")}]`);
   }
 
+  /** Whether the monthly counts describe the six played numbers or a whole eight-number draw. */
+  const monthlyFillScope = monthlyBucketOptions?.fillScope ?? "entry";
+  const monthlySlots = monthlyFillScope === "draw" ? 8 : 6;
+
   const bucketCoveragePreview = analyzeBucketCoveragePlanner({
     enabled: !!monthlyBucketOptions?.bucketCoveragePlanner?.enabled,
     constraints: monthlyBucketOptions?.constraints,
@@ -713,7 +784,7 @@ export function generateCandidates(
     excludedNumbers: fullExcludedNumbers,
     forcedNumbers: forcedClean,
     requestedPoolSize: num,
-    candidateSlots: 8,
+    candidateSlots: monthlySlots,
     maxFullCoverage: monthlyBucketOptions?.bucketCoveragePlanner?.maxFullCoverage,
     maxSampledCoverage: monthlyBucketOptions?.bucketCoveragePlanner?.maxSampledCoverage,
   });
@@ -830,6 +901,10 @@ export function generateCandidates(
       `[TRACE] Digit-width rule enabled: ${digitWidthTargets.singleDigitPercent}% single-digit / ${digitWidthTargets.twoDigitPercent}% two-digit | ${formatDigitWidthScopeLabel(digitWidthTargets.scope)} | strict target ${digitWidthTargets.singleDigitCount} single-digit + ${digitWidthTargets.twoDigitCount} two-digit`
     );
   }
+  /** Acceptance Needs read as caps on the six played numbers; not used in draw scope. */
+  const monthlyEntryCapRule = monthlyBucketOptions?.constraints && monthlyFillScope === "entry"
+    ? buildMonthlyEntryCapRule(monthlyBucketOptions.constraints)
+    : null;
   const monthlySelectedNumbersByBucket = monthlyBucketOptions?.selectedNumbersByBucket;
   const monthlySelectedNumberBiasEnabled = !!monthlyBucketOptions?.selectedNumberBiasEnabled && !!monthlySelectedNumbersByBucket;
   if (monthlySelectedNumberBiasEnabled && monthlySelectedNumbersByBucket) {
@@ -903,6 +978,43 @@ export function generateCandidates(
   const drawWeightedUnique = (pool: number[], needed: number, applyMainDigitBoosts: boolean = false): number[] => {
     if (needed <= 0 || pool.length === 0) return [];
     return sampleWithWeights(pool, buildSamplingWeights(pool, applyMainDigitBoosts), needed);
+  };
+
+  /**
+   * Draws the remaining mains while honouring the Acceptance Needs caps. A number is skipped when
+   * its bucket has no ceiling room left, and when the rule is strict, when its bucket was never
+   * selected. Returns fewer than asked for when the caps leave nothing legal, so the caller can
+   * reject the attempt.
+   */
+  const drawMainsWithinMonthlyCaps = (
+    pool: number[],
+    needed: number,
+    seededMains: readonly number[],
+    buckets: MonthlyBucketSets,
+    rule: ReturnType<typeof buildMonthlyEntryCapRule>,
+  ): number[] => {
+    if (needed <= 0) return [];
+    const used = {} as Record<MonthlyBucketKey, number>;
+    for (const key of MONTHLY_BUCKET_KEYS) {
+      used[key] = seededMains.filter((n) => buckets[key]?.has(n)).length;
+    }
+    const allows = (n: number) => MONTHLY_BUCKET_KEYS.every((key) => {
+      if (!buckets[key]?.has(n)) return true;
+      if (rule.caps[key] > 0) return used[key] < rule.caps[key];
+      return !rule.clickedBucketsOnly;
+    });
+    const picked: number[] = [];
+    const taken = new Set<number>();
+    for (let slot = 0; slot < needed; slot += 1) {
+      const allowed = pool.filter((n) => !taken.has(n) && allows(n));
+      if (allowed.length === 0) break;
+      const [pick] = drawWeightedUnique(allowed, 1, true);
+      if (pick === undefined) break;
+      picked.push(pick);
+      taken.add(pick);
+      for (const key of MONTHLY_BUCKET_KEYS) if (buckets[key]?.has(pick)) used[key] += 1;
+    }
+    return picked;
   };
 
   const drawDigitWidthConstrainedUnique = (
@@ -1019,17 +1131,24 @@ export function generateCandidates(
     // Constructive bucket fill (monthly) — pick as many as available up to requested counts
     if (monthlyBucketOptions?.constraints && monthlyBucketOptions?.buckets) {
       const { constraints, buckets } = monthlyBucketOptions;
-      const maxSlots = 8;
+      // In entry scope, Acceptance Needs describes a whole draw (up to eight numbers) while an
+      // entry plays six, so the fill works on the mains only, never spills into the supplementary
+      // slots, and treats the clicked counts as ceilings (see lib/monthlyEntryCaps.ts). Draw scope
+      // keeps the original eight-slot behaviour for the Monthly Origin replay.
+      const drawScope = monthlyFillScope === "draw";
+      const maxSlots = monthlySlots;
       const tryFill = (bucketKey: MonthlyBucketKey, needed: number) => {
         if (needed <= 0) return;
-        if (main.length + supp.length >= maxSlots) return;
-        const currentBucketHits = [...main, ...supp].filter((n) => buckets[bucketKey].has(n)).length;
+        const usedSlots = drawScope ? main.length + supp.length : main.length;
+        if (usedSlots >= maxSlots) return;
+        const scopeNumbers = drawScope ? [...main, ...supp] : main;
+        const currentBucketHits = scopeNumbers.filter((n) => buckets[bucketKey].has(n)).length;
         const remainingNeed = Math.max(0, needed - currentBucketHits);
         if (remainingNeed <= 0) return;
         const avail = Array.from(buckets[bucketKey]).filter((n) =>
           !fullExcludedSet.has(n) && !main.includes(n) && !supp.includes(n)
         );
-        const take = Math.min(remainingNeed, avail.length, maxSlots - main.length - supp.length);
+        const take = Math.min(remainingNeed, avail.length, maxSlots - usedSlots);
         if (take <= 0) return;
         const planned = plannedBucketPicks?.[bucketKey] ?? [];
         const plannedValid = planned.filter((n) => avail.includes(n));
@@ -1049,10 +1168,22 @@ export function generateCandidates(
         }
         for (const n of picks) {
           if (main.length < 6) main.push(n);
-          else if (supp.length < 2) supp.push(n);
+          else if (drawScope && supp.length < 2) supp.push(n);
         }
       };
-      for (const bucketKey of MONTHLY_BUCKET_KEYS) {
+      // In entry scope a selection totalling more than six cannot all be played, so which buckets
+      // lose numbers must vary between candidates: a fixed key order would always drop the same
+      // buckets and every line would carry the same shape. Draw scope fills every bucket, so the
+      // order makes no difference and the original sequence is kept.
+      const fillOrder = MONTHLY_BUCKET_KEYS.filter((key) => (constraints[key] ?? 0) > 0);
+      const constraintTotal = fillOrder.reduce((sum, key) => sum + (constraints[key] ?? 0), 0);
+      if (!drawScope && constraintTotal > maxSlots) {
+        for (let i = fillOrder.length - 1; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          [fillOrder[i], fillOrder[j]] = [fillOrder[j], fillOrder[i]];
+        }
+      }
+      for (const bucketKey of fillOrder) {
         tryFill(bucketKey, constraints[bucketKey]);
       }
       if (usedPlannedBucketPick) {
@@ -1061,10 +1192,10 @@ export function generateCandidates(
     }
 
     if (strictDroughtQuotaActive) {
-      const seededHits = [...main, ...supp].filter((n) => strictDroughtQuotaSet.has(n)).length;
+      const seededHits = main.filter((n) => strictDroughtQuotaSet.has(n)).length;
       const remainingNeeded = strictDroughtQuotaMin - seededHits;
       if (remainingNeeded > 0) {
-        const availableSlots = 8 - main.length - supp.length;
+        const availableSlots = monthlySlots - (monthlyFillScope === "draw" ? main.length + supp.length : main.length);
         if (availableSlots < remainingNeeded) {
           stats.strictDroughtQuota++;
           continue;
@@ -1077,16 +1208,16 @@ export function generateCandidates(
         }
         for (const n of strictPicks) {
           if (main.length < 6) main.push(n);
-          else if (supp.length < 2) supp.push(n);
+          else if (monthlyFillScope === "draw" && supp.length < 2) supp.push(n);
         }
       }
     }
 
     if (empiricalDroughtQuotaActive) {
-      const seededHits = [...main, ...supp].filter((n) => empiricalDroughtQuotaSet.has(n)).length;
+      const seededHits = main.filter((n) => empiricalDroughtQuotaSet.has(n)).length;
       const remainingNeeded = empiricalDroughtQuotaMin - seededHits;
       if (remainingNeeded > 0) {
-        const availableSlots = 8 - main.length - supp.length;
+        const availableSlots = monthlySlots - (monthlyFillScope === "draw" ? main.length + supp.length : main.length);
         if (availableSlots < remainingNeeded) {
           stats.empiricalDroughtQuota++;
           continue;
@@ -1099,7 +1230,7 @@ export function generateCandidates(
         }
         for (const n of empiricalPicks) {
           if (main.length < 6) main.push(n);
-          else if (supp.length < 2) supp.push(n);
+          else if (monthlyFillScope === "draw" && supp.length < 2) supp.push(n);
         }
       }
     }
@@ -1127,6 +1258,42 @@ export function generateCandidates(
       const mainSlots = 6 - main.length;
       main.push(...shuffled.slice(0, mainSlots));
       supp.push(...shuffled.slice(mainSlots));
+    } else if (neighbourProfilePlan && neighbourProfileCloud && !latestNeighbourExactCounts && !digitWidthTargets.enabled) {
+      // Build to a profile that still owes candidates rather than sampling and hoping. The rare
+      // profiles in the observed distribution are rare under uniform sampling too, so rejection
+      // alone leaves a run short while its quotas still look unfilled.
+      const target = nextNeighbourProfileTarget(neighbourProfileQuotas, neighbourProfileQuotaCounts, rng);
+      if (!target) { stats.latestNeighbourProfile++; continue; }
+      const profileSlots = neighbourCountScope === "mains" ? NEIGHBOUR_PROFILE_ENTRY_SIZE : 8;
+      const constructionPool = neighbourCountScope === "mains"
+        ? mainPool.filter(n => !supp.includes(n))
+        : mainPool;
+      const plan = buildLatestNeighbourExactCountPlan(
+        { targets: neighbourProfileCloudTargets(neighbourProfileCloud), latestDrawDate: latestNeighbourSupport.latestDrawDate },
+        target,
+        constructionPool,
+        profileSlots,
+      );
+      const seeded = neighbourCountScope === "mains" ? [...main] : [...main, ...supp];
+      const { remaining, allocations } = plan.allocationsFor(seeded);
+      if (!allocations.length) { stats.latestNeighbourProfile++; continue; }
+      let draw = rng() * allocations.reduce((sum, allocation) => sum + allocation.combinations, 0);
+      const allocation = allocations.find(({ combinations }) => (draw -= combinations) < 0) ?? allocations[allocations.length - 1];
+      const picks = allocation.counts.flatMap((count, i) => drawWeightedUnique(remaining[i], count, true));
+      if (picks.length + seeded.length !== profileSlots) { stats.latestNeighbourProfile++; continue; }
+      if (neighbourCountScope === "mains") {
+        main = [...main, ...picks];
+      } else {
+        const shuffled = shuffledIntegerRange(0, picks.length - 1).map(i => picks[i]);
+        const mainSlots = 6 - main.length;
+        main = [...main, ...shuffled.slice(0, mainSlots)];
+        supp = [...supp, ...shuffled.slice(mainSlots)];
+      }
+      if (main.length < 6) { stats.exclusions++; continue; }
+      const usedSet = new Set([...main, ...supp]);
+      const suppPool = suppBasePool.filter(n => !usedSet.has(n));
+      supp = [...supp, ...drawWeightedUnique(suppPool, 2 - supp.length, true)];
+      if (supp.length < 2) { stats.exclusions++; continue; }
     } else if (digitWidthTargets.enabled && digitWidthTargets.scope === "mainAndSupp") {
       const countedSeedNumbers = [...main, ...supp];
       const seedSingleCount = countSingleDigitNumbers(countedSeedNumbers);
@@ -1197,7 +1364,13 @@ export function generateCandidates(
         main = [...main, ...drawnMain];
       } else {
         const restPool = mainPool.filter((n) => !main.includes(n) && !supp.includes(n));
-        const drawnMain = drawWeightedUnique(restPool, mainSlots, true);
+        // With Acceptance Needs caps active, draw one at a time and drop numbers whose bucket is
+        // already at its ceiling. Drawing the whole remainder from an unrestricted pool and
+        // rejecting afterwards wastes nearly every attempt once the caps are tight, which makes a
+        // working constraint look like a broken generator.
+        const drawnMain = monthlyEntryCapRule && monthlyBucketOptions?.buckets
+          ? drawMainsWithinMonthlyCaps(restPool, mainSlots, main, monthlyBucketOptions.buckets, monthlyEntryCapRule)
+          : drawWeightedUnique(restPool, mainSlots, true);
         main = [...main, ...drawnMain];
       }
       if (main.length < 6) { stats.exclusions++; continue; }
@@ -1212,6 +1385,14 @@ export function generateCandidates(
 
     main.sort((a, b) => a - b);
     supp.sort((a, b) => a - b);
+
+    // The played six must sit inside the Acceptance Needs caps. Construction aims for this, but a
+    // planner pick, a forced number or a drought quota can still push a bucket over its ceiling.
+    if (monthlyEntryCapRule && monthlyBucketOptions?.buckets
+      && !entryMeetsMonthlyCaps(main, monthlyBucketOptions.buckets, monthlyEntryCapRule)) {
+      stats.monthlyCaps++;
+      continue;
+    }
 
     const nums8 = [...main, ...supp];
 
@@ -1333,13 +1514,30 @@ export function generateCandidates(
       if (hits < minFromRecentUnionM) { stats.repeatUnion++; continue; }
     }
 
+    // The exact-count mode builds across all eight slots by construction, so it is checked on
+    // the same basis it was planned on. Everything else is counted at the chosen scope.
+    const neighbourScopedNumbers = neighbourProfileNumbersForScope({ main, supp }, neighbourCountScope);
     const neighbourCounts = exactNeighbourPlan?.countsFor(nums8);
     const passesNeighbourRule = latestNeighbourExactCounts && neighbourCounts
       ? neighbourCounts.pm1 === latestNeighbourExactCounts.pm1 && neighbourCounts.pm2 === latestNeighbourExactCounts.pm2
-      : candidateSatisfiesLatestNeighbourSupport(nums8, latestNeighbourSupport);
+      : candidateSatisfiesLatestNeighbourSupport(neighbourScopedNumbers, latestNeighbourSupport);
     if (!passesNeighbourRule) {
       stats.latestNeighbourSupport++;
       continue;
+    }
+
+    // Tallied at acceptance, not here: a candidate a later filter rejects must not burn a
+    // profile slot, or the run ends short with its quotas looking full.
+    let neighbourProfileRatio: string | null = null;
+    if (neighbourProfilePlan && neighbourProfileCloud) {
+      neighbourProfileRatio = neighbourProfileKey(
+        neighbourProfileForNumbers(neighbourScopedNumbers, neighbourProfileCloud),
+      );
+      const quota = neighbourProfileQuotas[neighbourProfileRatio] ?? 0;
+      if (quota <= 0 || (!compositionCollector && (neighbourProfileQuotaCounts[neighbourProfileRatio] ?? 0) >= quota)) {
+        stats.latestNeighbourProfile++;
+        continue;
+      }
     }
 
     // Recent match constraints
@@ -1473,6 +1671,9 @@ export function generateCandidates(
     if (oddEvenRatio && !compositionCollector) {
       oddEvenQuotaCounts[oddEvenRatio] = (oddEvenQuotaCounts[oddEvenRatio] ?? 0) + 1;
     }
+    if (neighbourProfileRatio && !compositionCollector) {
+      neighbourProfileQuotaCounts[neighbourProfileRatio] = (neighbourProfileQuotaCounts[neighbourProfileRatio] ?? 0) + 1;
+    }
     stats.accepted++;
     maybeEmitProgress();
   }
@@ -1556,6 +1757,18 @@ export function generateCandidates(
     traceSetter(
       `[TRACE] Repeated Terminal Digit Families rule: ${formatRepeatedTerminalDigitFamilyRule(repeatedTerminalDigitFamilyRule)} rejects=${stats.repeatedTerminalFamilies}; accepted repeated-family count ${familyCounts} (${(familyCounts / acceptedCandidateCount).toFixed(2)} per candidate)`
     );
+  }
+  if (neighbourProfilePlan) {
+    const accepted = Object.entries(neighbourProfileQuotaCounts)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, count]) => `${key}:${count}`).join(", ") || "none";
+    const missing = Object.entries(neighbourProfileQuotas)
+      .map(([key, quota]) => ({ key, short: quota - (neighbourProfileQuotaCounts[key] ?? 0) }))
+      .filter(({ short }) => short > 0);
+    traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile results over ${neighbourProfileScopeLabel(neighbourCountScope)}: accepted ${accepted}; rejected for a full or unallocated profile ${stats.latestNeighbourProfile}.`);
+    if (missing.length > 0) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile unmet: ${missing.map(({ key, short }) => `${key} short ${short}`).join(", ")}. Reported rather than back-filled from another profile.`);
+    }
   }
   if (latestNeighbourExactCounts) {
     traceSetter(`[TRACE] Latest neighbour separate counts results: ${candidates.length} accepted with ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}; rejects=${stats.latestNeighbourSupport}.`);

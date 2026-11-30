@@ -13,6 +13,7 @@ import { seededRandom, SETTINGS_MODEL_VERSION } from "../lib/settingsTransparenc
 export function serializeMonthlyBuckets(
   opts:
     | {
+        fillScope?: "entry" | "draw";
         constraints: any;
         buckets: {
           undrawn: Set<number>;
@@ -50,6 +51,7 @@ export function serializeMonthlyBuckets(
 ): GenerateWorkerArgs["monthlyBucketOptions"] | undefined {
   if (!opts) return undefined;
   return {
+    fillScope: opts.fillScope,
     constraints: opts.constraints,
     buckets: {
       undrawn: Array.from(opts.buckets.undrawn),

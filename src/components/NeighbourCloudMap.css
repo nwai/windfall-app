@@ -1,0 +1,272 @@
+.neighbour-cloud-map {
+  /*
+   * The drift sparkline is the tallest thing in a monthly row, so it sets that row's height and
+   * every other cell in the row stretches to match. The month slots therefore take their size
+   * from this one value, which keeps them square instead of stretching into tall rectangles.
+   * DRIFT_HEIGHT in NeighbourCloudMap.tsx must equal this; a test asserts the two agree.
+   */
+  --neighbour-month-cell: 46px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.neighbour-cloud-map__header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.neighbour-cloud-map__title { font-size: 13px; font-weight: 800; color: #0f172a; }
+/*
+ * width: 0 with min-width: 100% keeps this text out of the column's intrinsic sizing, so the
+ * field map alone decides how wide column one is. Without it the summary's own length set the
+ * column width and squeezed the monthly table next to it.
+ */
+.neighbour-cloud-map__summary {
+  grid-column: 1;
+  display: grid;
+  gap: 1px;
+  width: 0;
+  min-width: 100%;
+  color: #465366;
+  font-variant-numeric: tabular-nums;
+}
+
+.neighbour-cloud-map__summary-line { display: block; }
+
+.neighbour-cloud-map__mains { color: var(--wf-main-number, #c62828); }
+.neighbour-cloud-map__supps { color: var(--wf-supp-number, #2e7d32); }
+
+/* The drawn cells on the map follow the same pair, with the words "drawn" and "supp" beside them. */
+/* Both drawn kinds are a soft tint with dark ink, so the number reads as text like every other
+   cell and the colour only says which group it belongs to. */
+.neighbour-cloud-map__swatch[data-kind="drawnMain"] {
+  border-color: var(--wf-main-number, #c62828);
+  background: var(--wf-main-number-soft, #fae7e6);
+  color: var(--wf-text, #18202b);
+}
+
+.neighbour-cloud-map__swatch[data-kind="drawnSupp"] {
+  border-color: var(--wf-supp-number, #2e7d32);
+  background: var(--wf-supp-number-soft, #e3f0e6);
+  color: #1c5422;
+}
+
+.neighbour-cloud-map__legend-swatch[data-kind="drawnMain"] {
+  border-color: var(--wf-main-number, #c62828);
+  background: var(--wf-main-number-soft, #fae7e6);
+}
+
+.neighbour-cloud-map__legend-swatch[data-kind="drawnSupp"] {
+  border-color: var(--wf-supp-number, #2e7d32);
+  background: var(--wf-supp-number-soft, #e3f0e6);
+}
+.neighbour-cloud-map__note { color: #475569; font-size: 11px; }
+
+.neighbour-cloud-map__grid { border-collapse: separate; border-spacing: 3px; width: max-content; }
+.neighbour-cloud-map__terminal,
+.neighbour-cloud-map__tens {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.neighbour-cloud-map__tens { padding-right: 6px; text-align: right; white-space: nowrap; }
+.neighbour-cloud-map__cell { padding: 0; }
+.neighbour-cloud-map__cell--empty { padding: 0; }
+
+.neighbour-cloud-map__swatch {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  width: 46px;
+  min-height: 40px;
+  padding: 3px 2px;
+  border: 1px solid #d8dee8;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #475569;
+  font: inherit;
+  text-align: center;
+}
+button.neighbour-cloud-map__swatch { cursor: pointer; }
+button.neighbour-cloud-map__swatch:focus-visible { outline: 2px solid var(--wf-primary, #0a63ce); outline-offset: 2px; }
+
+.neighbour-cloud-map__value { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.neighbour-cloud-map__kind { font-size: 9px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+
+.neighbour-cloud-map__swatch[data-kind="both"] { border-color: #b6c6d8; background: #dde7f2; color: #31465e; }
+.neighbour-cloud-map__swatch[data-kind="pm1"] { border-color: #c7d2df; background: #eef3f9; color: #3d4e63; }
+.neighbour-cloud-map__swatch[data-kind="pm2"] { border-color: #d6dde6; background: #f6f8fb; color: #4a5a6e; }
+.neighbour-cloud-map__swatch[data-kind="none"] { border-color: #e4e8ee; background: #ffffff; color: #94a3b8; }
+
+.neighbour-cloud-map__swatch[data-selected="true"] {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #b45309;
+}
+.neighbour-cloud-map__swatch[data-excluded="true"] { opacity: 0.45; text-decoration: line-through; }
+
+.neighbour-cloud-map__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #475569; font-size: 11px; }
+.neighbour-cloud-map__legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.neighbour-cloud-map__legend-swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid #d8dee8;
+  border-radius: 3px;
+  background: #ffffff;
+}
+.neighbour-cloud-map__legend-swatch[data-kind="both"] { border-color: #b6c6d8; background: #dde7f2; }
+.neighbour-cloud-map__legend-swatch[data-kind="pm1"] { border-color: #c7d2df; background: #eef3f9; }
+.neighbour-cloud-map__legend-swatch[data-kind="pm2"] { border-color: #d6dde6; background: #f6f8fb; }
+.neighbour-cloud-map__legend-swatch[data-kind="none"] { border-color: #e4e8ee; background: #ffffff; }
+
+@media (pointer: coarse) {
+  .neighbour-cloud-map__swatch { width: 44px; min-height: 44px; }
+}
+
+@media (forced-colors: active) {
+  .neighbour-cloud-map__swatch { border-color: ButtonText; color: ButtonText; }
+  .neighbour-cloud-map__swatch[data-selected="true"] { outline: 3px solid Highlight; outline-offset: 1px; }
+}
+
+/*
+ * The two blocks stay side by side. They are not allowed to wrap, because wrapping is what put
+ * the monthly table underneath the map once squaring the slots pushed the pair past the window.
+ * The map keeps its natural width and the table takes what is left, scrolling inside its own area
+ * when there is not enough. Scrolling a panel beats relocating it.
+ */
+.neighbour-cloud-map__layout {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: start;
+  gap: 4px 18px;
+}
+
+.neighbour-cloud-map__grid { grid-column: 1; }
+
+/* Scrolls rather than squeezing: a squeezed table is what turned the slots into rectangles. */
+.neighbour-cloud-map__month {
+  grid-column: 2;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.neighbour-cloud-map__month-title { grid-column: 2; align-self: end; font-size: 12px; font-weight: 800; color: #0f172a; }
+
+.neighbour-cloud-map__month-grid {
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.neighbour-cloud-map__month-corner,
+.neighbour-cloud-map__month-day,
+.neighbour-cloud-map__month-total {
+  padding: 1px 3px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Held in place while the table scrolls, so a row never loses the family it belongs to. */
+.neighbour-cloud-map__month-digit,
+.neighbour-cloud-map__month-corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #ffffff;
+  box-shadow: 1px 0 0 #eef2f7;
+}
+
+.neighbour-cloud-map__month-digit {
+  padding: 0 6px 0 2px;
+  color: #31465e;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.neighbour-cloud-map__month-family { color: #94a3b8; font-size: 9px; font-weight: 700; }
+
+.neighbour-cloud-map__month-slot {
+  box-sizing: border-box;
+  width: var(--neighbour-month-cell);
+  min-width: var(--neighbour-month-cell);
+  height: var(--neighbour-month-cell);
+  border: 1px solid #e4e8ee;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #94a3b8;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.neighbour-cloud-map__month-slot[data-appearances="1"] {
+  border-color: #b6c6d8;
+  background: #e6edf5;
+  color: #31465e;
+}
+
+.neighbour-cloud-map__month-slot[data-appearances="2"] {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.neighbour-cloud-map__month-seen,
+.neighbour-cloud-map__month-fair {
+  padding: 0 5px;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.neighbour-cloud-map__month-seen { font-weight: 800; color: #31465e; }
+.neighbour-cloud-map__month-fair { font-weight: 700; color: #7a8899; }
+
+
+
+@media (forced-colors: active) {
+  .neighbour-cloud-map__month-slot { border-color: ButtonText; color: ButtonText; }
+  .neighbour-cloud-map__month-slot[data-appearances="2"] { border-width: 3px; }
+}
+
+.neighbour-cloud-map__month-drift { padding: 0 4px; }
+
+.neighbour-cloud-map__drift { display: block; overflow: visible; }
+.neighbour-cloud-map__drift-band { fill: #e8eef6; stroke: #d3dde9; stroke-width: 0.6; }
+.neighbour-cloud-map__drift-zero { stroke: #b6c2d2; stroke-width: 0.8; stroke-dasharray: 2 2; }
+.neighbour-cloud-map__drift-path { fill: none; stroke: #31465e; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.neighbour-cloud-map__drift-end { fill: #31465e; }
+.neighbour-cloud-map__drift-end[data-side="ahead"] { fill: #1d4ed8; }
+.neighbour-cloud-map__drift-end[data-side="behind"] { fill: #a52b22; }
+
+.neighbour-cloud-map__month-sd {
+  padding: 0 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7a8899;
+  text-align: right;
+  white-space: nowrap;
+}
+.neighbour-cloud-map__month-sd[data-outside="true"] { color: #a52b22; font-weight: 800; }
+
+@media (forced-colors: active) {
+  .neighbour-cloud-map__drift-band { fill: Canvas; stroke: GrayText; }
+  .neighbour-cloud-map__drift-path { stroke: CanvasText; }
+  .neighbour-cloud-map__drift-end { fill: CanvasText; }
+}
+
+.neighbour-cloud-map__drift-dot { fill: #ffffff; stroke: #31465e; stroke-width: 1.2; }
+.neighbour-cloud-map__drift-tick { stroke: #c3ccd8; stroke-width: 1; }
+
+@media (forced-colors: active) {
+  .neighbour-cloud-map__drift-dot { fill: Canvas; stroke: CanvasText; }
+  .neighbour-cloud-map__drift-tick { stroke: GrayText; }
+}

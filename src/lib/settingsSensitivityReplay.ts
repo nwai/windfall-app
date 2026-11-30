@@ -5,6 +5,7 @@ import {
   computeWeekdayWindfallPrizeScore,
   rankWeekdayWindfallPrizeDivision,
   type WeekdayWindfallPrizeDivision,
+  splitWeekdayWindfallRow,
 } from "./prizeDivisions";
 import { sortDrawsChronologically } from "./recentDraws";
 
@@ -98,8 +99,8 @@ export function parseSettingsReplayTarget(input: string): SettingsSensitivityTar
   const trimmed = valid ? numbers : numbers.slice(0, REQUIRED_TARGET_COUNT);
   return {
     numbers: trimmed,
-    main: trimmed.slice(0, MAIN_COUNT),
-    supp: trimmed.slice(MAIN_COUNT, REQUIRED_TARGET_COUNT),
+    main: splitWeekdayWindfallRow(trimmed).played,
+    supp: splitWeekdayWindfallRow(trimmed).suppSlots,
     valid,
     warnings,
   };
@@ -260,8 +261,8 @@ export function buildSettingsReplayProfiles(
       id: spec.id,
       label: spec.label,
       selection,
-      main: selection.slice(0, MAIN_COUNT),
-      supp: selection.slice(MAIN_COUNT, REQUIRED_TARGET_COUNT),
+      main: splitWeekdayWindfallRow(selection).played,
+      supp: splitWeekdayWindfallRow(selection).suppSlots,
       rationale: spec.rationale,
     };
   });
@@ -282,15 +283,14 @@ export function scoreSettingsReplaySelection(
   },
 ): SettingsReplayScore {
   const selection = normalizeCandidateNumbers(input.selection);
-  const main = selection.slice(0, MAIN_COUNT);
-  const supp = selection.slice(MAIN_COUNT, REQUIRED_TARGET_COUNT);
+  const { played: main, suppSlots: supp } = splitWeekdayWindfallRow(selection);
   const targetMain = new Set(input.target.main);
   const targetSupp = new Set(input.target.supp);
   const targetAll = new Set(input.target.numbers);
   const totalHits = selection.filter((number) => targetAll.has(number)).length;
-  const { mainHits, suppHits } = computeWeekdayWindfallPrizeHits(main, targetMain, targetSupp, supp);
-  const division = computeWeekdayWindfallPrizeDivision(main, supp, targetMain, targetSupp);
-  const prizeScore = computeWeekdayWindfallPrizeScore(main, supp, targetMain, targetSupp);
+  const { mainHits, suppHits } = computeWeekdayWindfallPrizeHits(main, targetMain, targetSupp);
+  const division = computeWeekdayWindfallPrizeDivision(main, targetMain, targetSupp);
+  const prizeScore = computeWeekdayWindfallPrizeScore(main, targetMain, targetSupp);
   const oddEvenDelta = Math.abs(oddCount(selection) - oddCount(input.target.numbers));
   const lowHighDelta = Math.abs(lowCount(selection) - lowCount(input.target.numbers));
   const sumDelta = Math.abs(numberSum(selection) - numberSum(input.target.numbers));

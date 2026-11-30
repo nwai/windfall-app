@@ -60,6 +60,14 @@ import { GeneratedCandidatesPanel, ExportSettings } from "./components/candidate
 import { UndrawnNumbersReminder } from "./components/candidates/UndrawnNumbersReminder";
 import { buildSelectedTerminalRule, selectedTerminalRuleSummary } from "./lib/selectedTerminalRule";
 import { PasteWeightedCandidatesPanel } from "./components/candidates/PasteWeightedCandidatesPanel";
+import {
+  dedupeCandidatesByMains,
+  formatBucketMixBatchSummary,
+  meetsMonthlyBucketCounts,
+  type BucketMixBatchMix,
+  type BucketMixBatchOutcome,
+  type BucketMixBatchRequest,
+} from "./lib/bucketMixBatchGeneration";
 import { PortfolioCompressionPanel, type PortfolioHotColdEvidenceRow } from "./components/candidates/PortfolioCompressionPanel";
 import { buildTrendWeights } from "./lib/trendBias";
 import { computeTrendMap } from "./lib/trend";
@@ -145,6 +153,8 @@ import {
   summarizeOddEvenRatios,
   type GenerateCandidatesResult,
 } from "./generateCandidates";
+import { computeOddEvenRatioOptions } from "./lib/oddEvenRatios";
+import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
 import { useGenerateWorker, serializeMonthlyBuckets, serializeTrendMap } from "./hooks/useGenerateWorker";
 import { usePlanningDrawContext } from "./hooks/usePlanningDrawContext";
 import TerminalShapeQuotaControls from "./components/TerminalShapeQuotaControls";
@@ -301,6 +311,7 @@ import { readCsvHistoryTarget } from "./lib/csvHistoryTarget";
 import {
   computeWeekdayWindfallPrizeDivision,
   rankWeekdayWindfallPrizeDivision,
+  splitWeekdayWindfallRow,
 } from "./lib/prizeDivisions";
 import type { InitialDrawHistoryChoice } from "./lib/initialDrawHistory";
 import {
@@ -362,6 +373,13 @@ import {
 } from "./lib/previousNeighbourTargets";
 import { buildLatestNeighbourStageMatchCompatibilityTrace } from "./lib/latestNeighbourStageMatchCompatibility";
 import { analyzeLatestNeighbourSupport, type LatestNeighbourSupportMode } from "./lib/latestNeighbourSupport";
+import {
+  buildNeighbourProfileCloud,
+  buildNeighbourProfileQuotaPlan,
+  latestRealDrawNumbers,
+  type NeighbourProfileCountScope,
+} from "./lib/latestNeighbourProfileQuotas";
+import NeighbourProfileDistributionPanel from "./components/candidates/NeighbourProfileDistributionPanel";
 import { buildLatestNeighbourExactCountPlan, formatLatestNeighbourExactCounts, normalizeLatestNeighbourCountSettings } from "./lib/latestNeighbourExactCounts";
 import { analyzeHotColdRankingProfile, normalizeHotColdRankingSettings, formatHotColdWindowChoiceLabel, parseHotColdWindowChoice } from "./lib/hotColdRanking";
 import { buildPortfolioWindowShapeEvidence } from "./lib/portfolioWindowShape";
@@ -1443,20 +1461,16 @@ function computeNumberTrends(history: Draw[]): NumberTrend[] {
   }
   return result;
 }
+/**
+ * Odd/even ratio distribution of the active window over all eight drawn numbers. This is the
+ * measure the candidate quotas currently use. The six-main measure, which is the unit a
+ * standard entry actually has, is shown alongside it for comparison.
+ */
 function computeOddEvenRatios(history: Draw[]): { ratio: string; count: number; percent: number }[] {
-  const ratioCount = new Map<string, number>();
-  let total = 0;
-  for (const draw of history) {
-    const nums = [...draw.main, ...draw.supp];
-    const odd = nums.filter((n) => n % 2 === 1).length;
-    const even = nums.length - odd;
-    const ratio = `${odd}:${even}`;
-    ratioCount.set(ratio, (ratioCount.get(ratio) || 0) + 1);
-    total += 1;
-  }
-  return Array.from(ratioCount.entries())
-    .map(([ratio, count]) => ({ ratio, count, percent: Math.round((count / total) * 100) }))
-    .sort((a, b) => b.count - a.count || a.ratio.localeCompare(b.ratio));
+  return computeOddEvenRatioOptions(history, "all8").map((option) => ({
+    ...option,
+    percent: Math.round(option.percent),
+  }));
 }
 function parseCsvDateToEpoch(s: string): number {
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
@@ -2042,6 +2056,10 @@ function AppInner(): JSX.Element {
   const [batchSummary, setBatchSummary] = useState<string>("");
   const [batchSessionRuns, setBatchSessionRuns] = useState<number>(10);
   const [isBatchSessionRunning, setIsBatchSessionRunning] = useState<boolean>(false);
+  const [isBucketMixBatchRunning, setIsBucketMixBatchRunning] = useState<boolean>(false);
+  const [bucketMixBatchMessage, setBucketMixBatchMessage] = useState<string>("");
+  const [bucketMixBatchProgress, setBucketMixBatchProgress] = useState<{ completed: number; total: number } | null>(null);
+  const bucketMixBatchSequenceRef = useRef(0);
   const [batchSessionProgress, setBatchSessionProgress] = useState<number>(0);
   const [batchSessionTopSeries, setBatchSessionTopSeries] = useState<{ run: number; tops: { n: number; count: number }[] }[]>([]);
   const [batchSessionAggregate, setBatchSessionAggregate] = useState<{ n: number; count: number }[]>([]);
@@ -2223,6 +2241,16 @@ function AppInner(): JSX.Element {
         : acceptanceNeedsCounts
   ), [acceptanceNeedsCounts, acceptanceNeedsEnabled, monthlyConstructiveEnabled, monthlyConstraintPayload]);
 
+  /** Acceptance Needs and MiAN counts as caps on the six played numbers. */
+  const monthlyEntryCapRule = useMemo(
+    () => buildMonthlyEntryCapRule(monthlyConstraintPayload?.constraints),
+    [monthlyConstraintPayload],
+  );
+  const mianEntryCapRule = useMemo(
+    () => buildMonthlyEntryCapRule(effectiveMianCounts),
+    [effectiveMianCounts],
+  );
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [dgaGrid, setDgaGrid] = useState<number[][]>([]);
@@ -2291,6 +2319,8 @@ function AppInner(): JSX.Element {
   const [droughtQuotaBoostEnabled, setDroughtQuotaBoostEnabled] = useState(false);
   const [latestNeighbourSupportMode, setLatestNeighbourSupportMode] = useState<LatestNeighbourSupportMode>("pm1");
   const [latestNeighbourCountSettings, setLatestNeighbourCountSettings] = useState(() => normalizeLatestNeighbourCountSettings());
+  const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(false);
+  const [latestNeighbourCountScope, setLatestNeighbourCountScope] = useState<NeighbourProfileCountScope>("mains");
   const latestNeighbourExactCounts = latestNeighbourSupportEnabled && latestNeighbourCountSettings.enabled ? latestNeighbourCountSettings : undefined;
   const latestNeighbourRuleLabel = latestNeighbourExactCounts ? `LD ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}` : latestNeighbourSupportTraceLabel(latestNeighbourSupportMode);
   const [strictDroughtQuotaMode, setStrictDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
@@ -4338,6 +4368,11 @@ function AppInner(): JSX.Element {
     [realFilteredHistory, temperatureSignal]
   );
   const ratioOptionValues = useMemo(() => ratioOptions.map((option) => option.ratio), [ratioOptions]);
+  /** The same window measured over the six drawn mains: the unit a standard entry has. */
+  const mainsOnlyRatioOptions = useMemo(
+    () => computeOddEvenRatioOptions(realFilteredHistory, "mains"),
+    [realFilteredHistory],
+  );
   const allVisibleRatiosSelected = ratioOptionValues.length > 0
     && ratioOptionValues.every((ratio) => selectedRatios.includes(ratio));
   const activeOddEvenRatioShares = useMemo(
@@ -4775,10 +4810,12 @@ function AppInner(): JSX.Element {
 
   function recomputeCompositeRanking(base: CandidateSet[]): CandidateSet[] {
     if (!base.length) return base;
-    const manualMainSet = new Set(manualSimSelected.slice(0, 6));
-    const manualSuppSet = new Set(manualSimSelected.slice(6, 8));
-    const computePrize = (main: number[], supp: number[]) => {
-      const label = computeWeekdayWindfallPrizeDivision(main, supp, manualMainSet, manualSuppSet);
+    const manualDraw = splitWeekdayWindfallRow(manualSimSelected);
+    const manualMainSet = new Set(manualDraw.played);
+    const manualSuppSet = new Set(manualDraw.suppSlots);
+    // A standard entry is the candidate's six main numbers; its supp slots are not played.
+    const computePrize = (main: number[]) => {
+      const label = computeWeekdayWindfallPrizeDivision(main, manualMainSet, manualSuppSet);
       return { label, rank: rankWeekdayWindfallPrizeDivision(label) };
     };
      const recentDraw = realFilteredHistory[realFilteredHistory.length - 1];
@@ -4821,7 +4858,7 @@ function AppInner(): JSX.Element {
         const rankingBoost = applySurvivorRankingBoosts(finalComposite, selHits, patternMatches, survivorState.boosts);
         const evidence = activeScoringGenerationProfile
           ? scoreCandidateWithScoringProfile(c, activeScoringGenerationProfile) : undefined;
-        const { label: prizeLabel, rank: prizeRank } = computePrize(c.main, c.supp);
+        const { label: prizeLabel, rank: prizeRank } = computePrize(c.main);
         return {
           ...c,
           ogaScore,
@@ -4882,76 +4919,37 @@ function AppInner(): JSX.Element {
     }
   }
 
+  /**
+   * Acceptance Needs read as caps on the six numbers actually played. A selection can describe a
+   * whole draw (up to eight numbers) while an entry plays six of them, so the clicked counts are
+   * ceilings rather than floors. See lib/monthlyEntryCaps.ts for the rule.
+   */
   function meetsMonthlyConstraints(candidate: CandidateSet): boolean {
     if (monthlyOriginEnabled && !matchesMonthlyOriginMix(monthlyOriginProfile, [...candidate.main, ...candidate.supp])) return false;
     if (!monthlyConstraintPayload) return true;
-    const { constraints, buckets } = monthlyConstraintPayload;
-    const nums = [...candidate.main, ...candidate.supp];
-    let undrawn = 0, times1 = 0, times2 = 0, times3 = 0, times4 = 0, times5 = 0, times6 = 0, times7 = 0, times8 = 0;
-    for (const n of nums) {
-      if (buckets.undrawn.has(n)) undrawn += 1;
-      if (buckets.times1.has(n)) times1 += 1;
-      if (buckets.times2.has(n)) times2 += 1;
-      if (buckets.times3.has(n)) times3 += 1;
-      if (buckets.times4.has(n)) times4 += 1;
-      if (buckets.times5.has(n)) times5 += 1;
-      if (buckets.times6.has(n)) times6 += 1;
-      if (buckets.times7.has(n)) times7 += 1;
-      if (buckets.times8.has(n)) times8 += 1;
-    }
-    return (
-      undrawn >= constraints.undrawn &&
-      times1 >= constraints.times1 &&
-      times2 >= constraints.times2 &&
-      times3 >= constraints.times3 &&
-      times4 >= constraints.times4 &&
-      times5 >= constraints.times5 &&
-      times6 >= constraints.times6 &&
-      times7 >= constraints.times7 &&
-      times8 >= constraints.times8
-    );
+    const { buckets } = monthlyConstraintPayload;
+    return entryMeetsMonthlyCaps(candidate.main, buckets, monthlyEntryCapRule);
   }
 
+  /** MiAN counts, read as caps on the played six for the same reason as above. */
   function meetsAcceptanceNeeds(candidate: CandidateSet): boolean {
     if (!acceptanceNeedsEnabled) return true;
     const buckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
     if (!buckets) return true; // no bucket data available — skip filter
-    const nums = [...candidate.main, ...candidate.supp];
-    const counts = { undrawn: 0, times1: 0, times2: 0, times3: 0, times4: 0, times5: 0, times6: 0, times7: 0, times8: 0 };
-    for (const n of nums) {
-      if (buckets.undrawn.has(n)) counts.undrawn += 1;
-      if (buckets.times1.has(n)) counts.times1 += 1;
-      if (buckets.times2.has(n)) counts.times2 += 1;
-      if (buckets.times3.has(n)) counts.times3 += 1;
-      if (buckets.times4.has(n)) counts.times4 += 1;
-      if (buckets.times5.has(n)) counts.times5 += 1;
-      if (buckets.times6.has(n)) counts.times6 += 1;
-      if (buckets.times7.has(n)) counts.times7 += 1;
-      if (buckets.times8.has(n)) counts.times8 += 1;
-    }
-    return (
-      counts.undrawn >= effectiveMianCounts.undrawn &&
-      counts.times1 >= effectiveMianCounts.times1 &&
-      counts.times2 >= effectiveMianCounts.times2 &&
-      counts.times3 >= effectiveMianCounts.times3 &&
-      counts.times4 >= effectiveMianCounts.times4 &&
-      counts.times5 >= effectiveMianCounts.times5 &&
-      counts.times6 >= effectiveMianCounts.times6 &&
-      counts.times7 >= effectiveMianCounts.times7 &&
-      counts.times8 >= effectiveMianCounts.times8
-    );
+    return entryMeetsMonthlyCaps(candidate.main, buckets, mianEntryCapRule);
   }
 
   /** Compute hard-exclusion numbers for MiAN: numbers in buckets where required count is 0 */
-  function getMianHardExclusions(): number[] {
+  function getMianHardExclusions(countsOverride?: MonthlyFrequencyConstraints, bucketsOverride?: MonthlyBucketSets): number[] {
     if (!acceptanceNeedsEnabled || !acceptanceNeedsHardExclude) return [];
-    const buckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
+    const buckets = bucketsOverride ?? monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
     if (!buckets) return [];
+    const activeMianCounts = countsOverride ?? effectiveMianCounts;
     const excluded: number[] = [];
     const bucketKeys: (keyof typeof buckets)[] = ['undrawn', 'times1', 'times2', 'times3', 'times4', 'times5', 'times6', 'times7', 'times8'];
     const countKeys: (keyof MonthlyFrequencyConstraints)[] = ['undrawn', 'times1', 'times2', 'times3', 'times4', 'times5', 'times6', 'times7', 'times8'];
     for (let i = 0; i < bucketKeys.length; i++) {
-      if (effectiveMianCounts[countKeys[i]] === 0) {
+      if (activeMianCounts[countKeys[i]] === 0) {
         for (const n of buckets[bucketKeys[i]]) excluded.push(n);
       }
     }
@@ -5102,6 +5100,32 @@ function AppInner(): JSX.Element {
   }, [latestNeighbourExactCounts, realFilteredHistory, latestNeighbourAnalysisBuckets, latestNeighbourPlanningLast,
     latestNeighbourUsesConstructiveBuckets, monthlyConstructiveEnabled, monthlyConstraintPayload, monthlyBucketSetsAlways,
     acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, allExclusions, generationForcedNumbers, rwr45Enabled]);
+
+  // Mirrors latestNeighbourExactPreview's view of what is actually available, so the table the
+  // user reads and the quotas the generator applies are built from the same pool.
+  const latestNeighbourProfilePlan = useMemo(() => {
+    if (!latestNeighbourSupportEnabled || !latestNeighbourProfileQuotasEnabled || latestNeighbourExactCounts) return null;
+    const latestNumbers = latestRealDrawNumbers(realFilteredHistory);
+    if (latestNumbers.length === 0) return null;
+    const mianBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets;
+    const mianExclusions = acceptanceNeedsEnabled && acceptanceNeedsHardExclude && mianBuckets
+      ? MONTHLY_FREQUENCY_KEYS.flatMap(key => effectiveMianCounts[key] === 0 ? [...mianBuckets[key]] : []) : [];
+    const unavailable = new Set([...allExclusions, ...mianExclusions]);
+    const available = Array.from({ length: 45 }, (_, i) => i + 1).filter(number => !unavailable.has(number));
+    return buildNeighbourProfileQuotaPlan(numCandidates, realFilteredHistory, {
+      countScope: latestNeighbourCountScope,
+      cloud: buildNeighbourProfileCloud(latestNumbers),
+      availableNumbers: available,
+    });
+  }, [latestNeighbourSupportEnabled, latestNeighbourProfileQuotasEnabled, latestNeighbourExactCounts,
+    latestNeighbourCountScope, numCandidates, realFilteredHistory, monthlyBucketSetsAlways, monthlyConstraintPayload,
+    acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, allExclusions]);
+
+  const latestNeighbourProfileDisabledReason = latestNeighbourExactCounts
+    ? "Separate counts are set, and they name a single profile. Choose another Latest support mode to allocate across observed profiles instead."
+    : !latestNeighbourSupportEnabled
+      ? "Turn on Latest support to use the observed profile distribution."
+      : null;
 
   const generationPreflight = useMemo(() => {
     const baseCounts = rwr45Enabled
@@ -5465,6 +5489,119 @@ function AppInner(): JSX.Element {
       : null;
   }, [autoExcludeUnselected, normalizedUserSelectedNumbersForGeneration.length]);
 
+  /**
+   * Builds the generateCandidates argument bundle from the current settings. Both the main
+   * Generate button and the Bucket Mix batch go through here so a batch run cannot silently
+   * drift from what a manual run would produce; only the listed per-run values differ.
+   */
+  /** Knobs as the generator should see them, with the UI toggles folded in. Shared by every generation path. */
+  const effectiveGenerationKnobs: Knobs = useMemo(() => ({
+    ...knobs,
+    enableEntropy: entropyEnabled,
+    enableHamming: hammingEnabled,
+    enableJaccard: jaccardEnabled,
+    enableGPWF: gpwfEnabled,
+    lambda: lambdaEnabled ? lambda : 0.0,
+  }), [entropyEnabled, gpwfEnabled, hammingEnabled, jaccardEnabled, knobs, lambda, lambdaEnabled]);
+  const effectiveGenerationThresholds = useMemo(() => ({
+    entropyThreshold: entropyEnabled ? entropyThreshold : 0,
+    hammingThreshold: hammingEnabled ? hammingThreshold : 0,
+    jaccardThreshold: jaccardEnabled ? jaccardThreshold : 1,
+  }), [entropyEnabled, entropyThreshold, hammingEnabled, hammingThreshold, jaccardEnabled, jaccardThreshold]);
+
+  const buildGenerationWorkerArgs = (params: {
+    num: number;
+    knobs: Knobs;
+    excludedNumbers: number[];
+    entropyThreshold: number;
+    hammingThreshold: number;
+    jaccardThreshold: number;
+    monthlyBucketOptions: Parameters<typeof serializeMonthlyBuckets>[0];
+    monthEndCarryOverWeights: Record<number, number> | undefined;
+    terminalShapeQuotaOptions: typeof terminalShapeQuotaOptions;
+    terminalRunRuleOptions: typeof terminalRunRuleOptions;
+  }): GenerateWorkerArgs => ({
+    num: params.num,
+    history: realFilteredHistory,
+    knobs: params.knobs,
+    excludedNumbers: params.excludedNumbers,
+    selectedOddEvenRatios: selectedRatios,
+    useTrickyRule,
+    minOGAPercentile: 0,
+    pastOGAScores: stableOGAScores as any,
+    forcedNumbers: generationForcedNumbers,
+    selectedNumbersForBoost: userSelectedNumbers,
+    selectedBoostOptions: { enabled: selectedBoostEnabled, factor: selectedBoostFactor },
+    entropyThreshold: params.entropyThreshold,
+    hammingThreshold: params.hammingThreshold,
+    jaccardThreshold: params.jaccardThreshold,
+    lambda: lambdaEnabled ? lambda : 0.0,
+    ratioOptions,
+    minRecentMatches,
+    recentMatchBias,
+    repeatWindowSizeW,
+    minFromRecentUnionM,
+    trendMapEntries: allowedTrendRatios.length ? serializeTrendMap(activeTrendMap) : undefined,
+    allowedTrendRatios: allowedTrendRatios.length ? allowedTrendRatios : undefined,
+    sumFilter,
+    patternOptions: {
+      constraints: selectedWindowPatterns,
+      mode: patternConstraintMode,
+      boostFactor: patternBoostFactor,
+      sumTolerance: patternSumTolerance,
+    },
+    ogaBiasOptions: ogaForecastBiasOptions,
+    mainZeroOptions: mainDigitGenerationOptions.main0,
+    mainFiveOptions: mainDigitGenerationOptions.main5,
+    mainOneOptions: mainDigitGenerationOptions.main1,
+    mainTwoOptions: mainDigitGenerationOptions.main2,
+    mainThreeOptions: mainDigitGenerationOptions.main3,
+    mainFourOptions: mainDigitGenerationOptions.main4,
+    mainSixOptions: mainDigitGenerationOptions.main6,
+    mainSevenOptions: mainDigitGenerationOptions.main7,
+    mainEightOptions: mainDigitGenerationOptions.main8,
+    mainNineOptions: mainDigitGenerationOptions.main9,
+    mainDecadeBiases: mainDecadeGenerationBiases,
+    digitWidthConstraint: {
+      enabled: digitWidthConstraintTargets.enabled,
+      singleDigitPercent: digitWidthConstraintTargets.singleDigitPercent,
+      scope: digitWidthConstraintTargets.scope,
+    },
+    monthlyBucketOptions: serializeMonthlyBuckets(params.monthlyBucketOptions),
+    attemptMultiplier,
+    ogaSpokeCount,
+    maxLastDrawMatches: maxLastDrawMatchesEnabled ? maxLastDrawMatchesValue : undefined,
+    monthlyRepeatBiasWeights: monthlyRepeatBiasResult?.weights,
+    monthEndCarryOverWeights: params.monthEndCarryOverWeights,
+    scoringGenerationProfile: activeScoringGenerationProfile,
+    d1TerminalMomentumProfile: d1TerminalMomentumGenerationProfile,
+    latestNeighbourSupportOptions: {
+      enabled: latestNeighbourSupportEnabled,
+      exactCounts: latestNeighbourExactCounts,
+      supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
+      planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
+      mode: latestNeighbourSupportMode,
+      countScope: latestNeighbourCountScope,
+      profileQuotas: { enabled: latestNeighbourProfileQuotasEnabled },
+    },
+    strictDroughtQuotaOptions: strictDroughtQuotaGenerationOptions,
+    empiricalDroughtQuotaOptions: empiricalDroughtQuotaGenerationOptions,
+    droughtEvidenceGovernorProfile: activeDroughtEvidenceGovernorProfile,
+    monthlyBucketTransitionGovernorProfile: activeMonthlyBucketTransitionGovernorProfile,
+    repeatedTerminalDigitFamiliesOptions: repeatedTerminalFamiliesRule
+      ? {
+        enabled: true,
+        mode: repeatedTerminalFamiliesRule.mode,
+        count: repeatedTerminalFamiliesRule.count,
+        scope: repeatedTerminalFamiliesRule.scope,
+      }
+      : undefined,
+    terminalShapeQuotaOptions: params.terminalShapeQuotaOptions,
+    terminalRunRuleOptions: params.terminalRunRuleOptions,
+    selectedTerminalRule: selectedTerminalTemplate.rule,
+    terminalDigitBoost,
+  });
+
   const handleGenerate = () => {
     generationStopRequestedRef.current = false;
     setIsGenerating(true);
@@ -5576,7 +5713,9 @@ function AppInner(): JSX.Element {
       let processedCandidates = recomputeCompositeRanking(annotateCandidatesWithPreviousNeighbourShape(
         [...result.candidates],
         previousNeighbourLatestDraw,
-        "mains-plus-supps",
+        // The cloud still comes from all eight of the previous draw; this counts the played six,
+        // which is the line the user actually buys.
+        "mains",
       ));
       if (monthlyOriginEnabled) {
         processedCandidates = processedCandidates.filter(candidate => matchesMonthlyOriginMix(monthlyOriginProfile, [...candidate.main, ...candidate.supp]));
@@ -5635,18 +5774,14 @@ function AppInner(): JSX.Element {
     const hammingThresholdEff = hammingEnabled ? hammingThreshold : 0;
     const jaccardThresholdEff = jaccardEnabled ? jaccardThreshold : 1;
 
-    const effectiveKnobsForGen: Knobs = {
-      ...knobs,
-      enableEntropy: entropyEnabled,
-      enableHamming: hammingEnabled,
-      enableJaccard: jaccardEnabled,
-      enableGPWF: gpwfEnabled,
-      lambda: lambdaEnabled ? lambda : 0.0,
-    };
+    const effectiveKnobsForGen: Knobs = effectiveGenerationKnobs;
 
     const monthEndCarryOverWeights = monthEndCarryOverBiasEnabled ? monthEndCarryOverWeightsForGeneration : undefined;
     const latestNeighbourMonthlyBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? dgaLiveMonthlyBuckets;
     const activeMonthlyBucketOptions = bucketCoveragePlannerCountTotal > 0 && bucketCoveragePlannerBuckets ? {
+      // Monthly Origin replays a whole historical eight-number mix, so it fills all eight slots.
+      // Everything else describes the six numbers played, with the counts acting as ceilings.
+      fillScope: (monthlyOriginEnabled ? "draw" : "entry") as "draw" | "entry",
       constraints: bucketCoveragePlannerCounts,
       buckets: bucketCoveragePlannerBuckets,
       allowShortfall: true,
@@ -5747,85 +5882,18 @@ function AppInner(): JSX.Element {
     const t0 = performance.now();
 
     // Build worker-serializable args
-    const workerArgs: GenerateWorkerArgs = {
+    const workerArgs: GenerateWorkerArgs = buildGenerationWorkerArgs({
       num: poolSize,
-      history: realFilteredHistory,
       knobs: effectiveKnobsForGen,
       excludedNumbers: excludedWithMiAN,
-      selectedOddEvenRatios: selectedRatios,
-      useTrickyRule,
-      minOGAPercentile: 0,
-      pastOGAScores: stableOGAScores as any,
-      forcedNumbers: generationForcedNumbers,
-      selectedNumbersForBoost: userSelectedNumbers,
-      selectedBoostOptions: { enabled: selectedBoostEnabled, factor: selectedBoostFactor },
       entropyThreshold: entropyThresholdEff,
       hammingThreshold: hammingThresholdEff,
       jaccardThreshold: jaccardThresholdEff,
-      lambda: lambdaEnabled ? lambda : 0.0,
-      ratioOptions,
-      minRecentMatches,
-      recentMatchBias,
-      repeatWindowSizeW,
-      minFromRecentUnionM,
-      trendMapEntries: allowedTrendRatios.length ? serializeTrendMap(activeTrendMap) : undefined,
-      allowedTrendRatios: allowedTrendRatios.length ? allowedTrendRatios : undefined,
-      sumFilter,
-      patternOptions: {
-        constraints: selectedWindowPatterns,
-        mode: patternConstraintMode,
-        boostFactor: patternBoostFactor,
-        sumTolerance: patternSumTolerance,
-      },
-      ogaBiasOptions: ogaForecastBiasOptions,
-      mainZeroOptions: mainDigitGenerationOptions.main0,
-      mainFiveOptions: mainDigitGenerationOptions.main5,
-      mainOneOptions: mainDigitGenerationOptions.main1,
-      mainTwoOptions: mainDigitGenerationOptions.main2,
-      mainThreeOptions: mainDigitGenerationOptions.main3,
-      mainFourOptions: mainDigitGenerationOptions.main4,
-      mainSixOptions: mainDigitGenerationOptions.main6,
-      mainSevenOptions: mainDigitGenerationOptions.main7,
-      mainEightOptions: mainDigitGenerationOptions.main8,
-      mainNineOptions: mainDigitGenerationOptions.main9,
-      mainDecadeBiases: mainDecadeGenerationBiases,
-      digitWidthConstraint: {
-        enabled: digitWidthConstraintTargets.enabled,
-        singleDigitPercent: digitWidthConstraintTargets.singleDigitPercent,
-        scope: digitWidthConstraintTargets.scope,
-      },
-      monthlyBucketOptions: serializeMonthlyBuckets(monthlyBucketOptions),
-      attemptMultiplier,
-      ogaSpokeCount,
-      maxLastDrawMatches: maxLastDrawMatchesEnabled ? maxLastDrawMatchesValue : undefined,
-      monthlyRepeatBiasWeights: monthlyRepeatBiasResult?.weights,
+      monthlyBucketOptions,
       monthEndCarryOverWeights,
-      scoringGenerationProfile: activeScoringGenerationProfile,
-      d1TerminalMomentumProfile: d1TerminalMomentumGenerationProfile,
-      latestNeighbourSupportOptions: {
-        enabled: latestNeighbourSupportEnabled,
-        exactCounts: latestNeighbourExactCounts,
-        supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
-        planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
-        mode: latestNeighbourSupportMode,
-      },
-      strictDroughtQuotaOptions: strictDroughtQuotaGenerationOptions,
-      empiricalDroughtQuotaOptions: empiricalDroughtQuotaGenerationOptions,
-      droughtEvidenceGovernorProfile: activeDroughtEvidenceGovernorProfile,
-      monthlyBucketTransitionGovernorProfile: activeMonthlyBucketTransitionGovernorProfile,
-      repeatedTerminalDigitFamiliesOptions: repeatedTerminalFamiliesRule
-        ? {
-          enabled: true,
-          mode: repeatedTerminalFamiliesRule.mode,
-          count: repeatedTerminalFamiliesRule.count,
-          scope: repeatedTerminalFamiliesRule.scope,
-        }
-        : undefined,
       terminalShapeQuotaOptions,
       terminalRunRuleOptions,
-      selectedTerminalRule: selectedTerminalTemplate.rule,
-      terminalDigitBoost,
-    };
+    });
 
     workerArgs.randomSeed = crypto.getRandomValues(new Uint32Array(1))[0];
     const executionSetup = attachGenerationExecution(generationSetup, "standard", workerArgs, workerArgs.randomSeed);
@@ -5860,7 +5928,9 @@ function AppInner(): JSX.Element {
       let processedCandidates = annotateCandidatesWithPreviousNeighbourShape(
         [...result.candidates],
         previousNeighbourLatestDraw,
-        "mains-plus-supps",
+        // The cloud still comes from all eight of the previous draw; this counts the played six,
+        // which is the line the user actually buys.
+        "mains",
       );
       let monthlyRejects = 0;
       if (monthlyConstraintPayload || monthlyOriginEnabled) {
@@ -6031,29 +6101,193 @@ function AppInner(): JSX.Element {
     }
   };
 
-  const runBatch = (target: number, traceLabel: string, options: { emitPreflight?: boolean } = {}) => {
+  /**
+   * Shared post-generation pipeline for the batch paths: monthly/MiAN/readiness/OGA filters,
+   * composition quotas and the trace lines. Used by both the synchronous `runBatch` and the
+   * worker-driven bucket mix batch so the two produce identical output for identical input.
+   */
+  const finishBatchGeneration = (
+    result: GenerateCandidatesResult,
+    target: number,
+    traceLabel: string,
+    ctx: {
+      monthlyOverride: { constraints: MonthlyFrequencyConstraints; buckets: MonthlyBucketSets } | null;
+      overrideMianCounts: MonthlyFrequencyConstraints | null;
+      startedAt: number;
+    },
+  ) => {
+      let processed = recomputeCompositeRanking(annotateCandidatesWithPreviousNeighbourShape(
+        [...result.candidates],
+        previousNeighbourLatestDraw,
+        // The cloud still comes from all eight of the previous draw; this counts the played six,
+        // which is the line the user actually buys.
+        "mains",
+      ));
+      let monthlyRejects = 0;
+      const activeMonthlyOverride = ctx.monthlyOverride;
+      if (activeMonthlyOverride) {
+        processed = processed.filter((c) => {
+          const nums = [...c.main, ...c.supp];
+          const ok = meetsMonthlyBucketCounts(nums, activeMonthlyOverride.buckets, activeMonthlyOverride.constraints)
+            && (!monthlyOriginEnabled || matchesMonthlyOriginMix(monthlyOriginProfile, nums));
+          if (!ok) monthlyRejects += 1;
+          return ok;
+        });
+      } else if (monthlyConstraintPayload || monthlyOriginEnabled) {
+        processed = processed.filter((c) => {
+          const ok = meetsMonthlyConstraints(c);
+          if (!ok) monthlyRejects += 1;
+          return ok;
+        });
+      }
+      let acceptanceNeedsRejects2 = 0;
+      const mianBuckets2 = activeMonthlyOverride?.buckets ?? monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
+      if (acceptanceNeedsEnabled) {
+        if (!mianBuckets2) {
+          setTraceMaybe((t) => [...t, `[TRACE] ⚠️ MiAN enabled but no monthly bucket data available — filter skipped. Open Monthly Draws Summary panel to populate bucket data.`]);
+        } else {
+          const beforeMiAN2 = processed.length;
+          processed = processed.filter((c) => {
+            const ok = ctx.overrideMianCounts
+              ? meetsMonthlyBucketCounts([...c.main, ...c.supp], mianBuckets2, ctx.overrideMianCounts)
+              : meetsAcceptanceNeeds(c);
+            if (!ok) acceptanceNeedsRejects2 += 1;
+            return ok;
+          });
+          const ac = ctx.overrideMianCounts ?? effectiveMianCounts;
+          const mianTotal2 = ac.undrawn + ac.times1 + ac.times2 + ac.times3 + ac.times4 + ac.times5 + ac.times6 + ac.times7 + ac.times8;
+          if (mianTotal2 > 8) {
+            setTraceMaybe((t) => [...t, `[TRACE] ⚠️ MiAN impossible: requirements sum to ${mianTotal2} but a candidate only has 8 main numbers — reduce counts so they total ≤ 8`]);
+          }
+          setTraceMaybe((t) => [...t, `[TRACE] MiAN required: 0x≥${ac.undrawn} 1x≥${ac.times1} 2x≥${ac.times2} 3x≥${ac.times3} 4x≥${ac.times4} 5x≥${ac.times5} 6x≥${ac.times6} 7x≥${ac.times7} 8x+≥${ac.times8} | rejected ${acceptanceNeedsRejects2} of ${beforeMiAN2} candidates${acceptanceNeedsHardExclude ? " (hard-exclude ON)" : ""}`]);
+        }
+      }
+      const readinessFilterResult = applyConfiguredReadinessHardFilters(processed);
+      processed = readinessFilterResult.candidates;
+      emitReadinessHardFilterTrace(traceLabel, readinessFilterResult);
+      processed = processed.filter(withinSumRange);
+
+      const prizeRejects = 0;
+
+      let capRejects = 0;
+      if (knobs.enableOGA && typeof knobs.octagonal_top === "number" && processed.length > 0) {
+        const cap = Math.max(1, Math.floor(knobs.octagonal_top));
+        const before = processed.length;
+        processed = applyOctagonalPostProcess(
+          processed,
+          realFilteredHistory.length ? realFilteredHistory : realHistory,
+          cap,
+          ogaSpokeCount
+        );
+        capRejects = before - processed.length;
+        processed = recomputeCompositeRanking(processed);
+      }
+      const poolBeforeSlice = processed.length;
+      if (terminalRunRuleEnabled) {
+        processed.sort(compareFinalSurvivorCandidates);
+        const allocation = applyTerminalRunCompositionQuotas(processed, target, useTrickyRule ? [] : selectedRatios, ratioOptions, terminalShapeQuotaOptions, terminalRunRuleOptions);
+        processed = allocation.candidates;
+        setTraceMaybe((lines) => [...lines, `[TRACE] ${traceLabel} final terminal run composition: ${processed.length}/${target}; ${Object.entries(allocation.runQuotas).map(([run, count]) => `${run}=${allocation.runCounts[run] ?? 0}/${count}`).join(", ") || "require all"}. ${allocation.warning ?? "All selected allocations fulfilled."}`]);
+      } else if (terminalShapeQuotaEnabled) {
+        processed.sort(compareFinalSurvivorCandidates);
+        const allocation = applyCompositionQuotas(processed, target, useTrickyRule ? [] : selectedRatios, ratioOptions, terminalShapeQuotaOptions);
+        processed = allocation.candidates;
+        setTraceMaybe((lines) => [...lines, `[TRACE] ${traceLabel} final composition quotas: ${processed.length}/${target}; ${Object.entries(allocation.shapeQuotas).map(([shape, count]) => `${shape}=${allocation.shapeCounts[shape] ?? 0}/${count}`).join(", ")}. ${allocation.warning ?? "Both selected allocations fulfilled."}`]);
+      } else if (processed.length > target) {
+        processed.sort(compareFinalSurvivorCandidates);
+        if (selectedRatios.length > 0) {
+          const quotaResult = applyOddEvenRatioQuotas(processed, target, selectedRatios, ratioOptions);
+          processed = quotaResult.candidates;
+          if (Object.keys(quotaResult.shortfalls).length > 0) {
+            setTraceMaybe((t) => [...t, `[TRACE] ${traceLabel}: odd/even quota shortfall after post-filters ${Object.entries(quotaResult.shortfalls).map(([ratio, missing]) => `${ratio}:${missing}`).join(", ")}`]);
+          }
+        } else {
+          processed = processed.slice(0, target);
+        }
+      }
+
+      const freq = new Map<number, number>();
+      processed.forEach((c) => {
+        [...c.main, ...c.supp].forEach((n) => freq.set(n, (freq.get(n) || 0) + 1));
+      });
+      const freqArr: Array<{ n: number; count: number }> = Array.from(freq.entries())
+        .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+        .slice(0, 8)
+        .map(([n, count]) => ({ n, count }));
+
+      const dt = Math.round(performance.now() - ctx.startedAt);
+      const st = result.rejectionStats;
+      setTraceMaybe((t) => [
+        ...t,
+        ...formatGenerationTraceLines({
+          label: traceLabel,
+          requested: target,
+          kept: processed.length,
+          elapsedMs: dt,
+          stats: st,
+          monthlyRejects,
+          prizeRejects,
+          capRejects,
+          readinessRejects: totalReadinessHardFilterRejects(readinessFilterResult.rejects),
+        }),
+        buildSurvivorSelectionTrace(traceLabel, poolBeforeSlice, processed.length, target),
+      ]);
+
+      return { processed, prizeRejects, capRejects, freqArr, dt, st };
+  };
+
+  const runBatch = (
+    target: number,
+    traceLabel: string,
+    options: {
+      emitPreflight?: boolean;
+      /**
+       * Per-run monthly bucket requirement. Used by the Bucket Mix batch so every mix can run
+       * inside one click: React state cannot be re-read between loop iterations, so the mix is
+       * passed in explicitly instead of round-tripping through Acceptance Needs.
+       */
+      monthlyOverride?: { constraints: MonthlyFrequencyConstraints; buckets: MonthlyBucketSets } | null;
+      /** Candidates to ask the generator for, when a larger pool is needed to survive post-filters. */
+      poolTarget?: number;
+    } = {},
+  ) => {
     if ((monthlyOriginEnabled || latestNeighbourExactCounts) && generationPreflight.blockers.length) {
       setTraceMaybe(lines => [...lines, ...generationPreflightTrace(generationPreflight)]);
       setQuotaWarning(generationPreflight.blockers.map(issue => issue.message).join(" "));
       throw new Error(latestNeighbourExactCounts ? "Generation blocked by the conflicts listed in Trace." : "Monthly origin experiment blocked by the conflicts listed in Trace.");
     }
     const emitPreflight = options.emitPreflight ?? true;
+    const monthlyOverride = options.monthlyOverride ?? null;
+    // With MiAN on and constructive fill on, the manual flow mirrors the applied mix into the
+    // MiAN counts, so the override must do the same for the batch to match it.
+    const overrideMianCounts = monthlyOverride && acceptanceNeedsEnabled && monthlyConstructiveEnabled
+      ? monthlyOverride.constraints
+      : null;
     const entropyThresholdEff = entropyEnabled ? entropyThreshold : 0;
     const hammingThresholdEff = hammingEnabled ? hammingThreshold : 0;
     const jaccardThresholdEff = jaccardEnabled ? jaccardThreshold : 1;
 
-    const effectiveKnobsForGen: Knobs = {
-      ...knobs,
-      enableEntropy: entropyEnabled,
-      enableHamming: hammingEnabled,
-      enableJaccard: jaccardEnabled,
-      enableGPWF: gpwfEnabled,
-      lambda: lambdaEnabled ? lambda : 0.0,
-    };
+    const effectiveKnobsForGen: Knobs = effectiveGenerationKnobs;
 
     const monthEndCarryOverWeights = monthEndCarryOverBiasEnabled ? monthEndCarryOverWeightsForGeneration : undefined;
     const latestNeighbourMonthlyBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? dgaLiveMonthlyBuckets;
-    const activeMonthlyBucketOptions = bucketCoveragePlannerCountTotal > 0 && bucketCoveragePlannerBuckets ? {
+    const overrideMonthlyBucketOptions = monthlyOverride ? {
+      fillScope: "entry" as const,
+      constraints: monthlyOverride.constraints,
+      buckets: monthlyOverride.buckets,
+      allowShortfall: true,
+      boostPenalize: false,
+      bucketCoveragePlanner: {
+        enabled: bucketCoveragePlannerEnabled,
+        ignoredBucketKeys: bucketCoveragePlannerIgnoredBucketKeys,
+        maxFullCoverage: BUCKET_COVERAGE_FULL_LIMIT,
+        maxSampledCoverage: BUCKET_COVERAGE_SAMPLED_LIMIT,
+      },
+    } : null;
+    const activeMonthlyBucketOptions = overrideMonthlyBucketOptions ?? (bucketCoveragePlannerCountTotal > 0 && bucketCoveragePlannerBuckets ? {
+      // Monthly Origin replays a whole historical eight-number mix, so it fills all eight slots.
+      // Everything else describes the six numbers played, with the counts acting as ceilings.
+      fillScope: (monthlyOriginEnabled ? "draw" : "entry") as "draw" | "entry",
       constraints: bucketCoveragePlannerCounts,
       buckets: bucketCoveragePlannerBuckets,
       allowShortfall: true,
@@ -6066,7 +6300,7 @@ function AppInner(): JSX.Element {
         maxFullCoverage: BUCKET_COVERAGE_FULL_LIMIT,
         maxSampledCoverage: BUCKET_COVERAGE_SAMPLED_LIMIT,
       },
-    } : undefined;
+    } : undefined);
     const monthlyBucketOptions = activeMonthlyBucketOptions ? activeMonthlyBucketOptions : latestNeighbourSupportEnabled ? {
       constraints: zeroMonthlyFrequencyConstraints(),
       buckets: latestNeighbourMonthlyBuckets,
@@ -6087,7 +6321,10 @@ function AppInner(): JSX.Element {
     }
 
     // MiAN hard exclusions for batch
-    const mianExclBatch = getMianHardExclusions();
+    const mianExclBatch = getMianHardExclusions(
+      overrideMianCounts ?? undefined,
+      monthlyOverride?.buckets,
+    );
     const excludedWithMiANBatch = mianExclBatch.length > 0
       ? Array.from(new Set([...generationExcludedNumbers, ...mianExclBatch]))
       : generationExcludedNumbers;
@@ -6146,7 +6383,7 @@ function AppInner(): JSX.Element {
 
     const t0 = performance.now();
     const result = generateCandidates(
-      target,
+      Math.max(target, options.poolTarget ?? target),
       realFilteredHistory,
       effectiveKnobsForGen,
       (msg: string) => setTraceMaybe((t) => [...t, msg]),
@@ -6209,6 +6446,8 @@ function AppInner(): JSX.Element {
         supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
         planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
         mode: latestNeighbourSupportMode,
+        countScope: latestNeighbourCountScope,
+        profileQuotas: { enabled: latestNeighbourProfileQuotasEnabled },
       },
       strictDroughtQuotaGenerationOptions,
       empiricalDroughtQuotaGenerationOptions,
@@ -6230,120 +6469,186 @@ function AppInner(): JSX.Element {
       terminalDigitBoost,
     );
 
-    const monthlyTrace = buildMonthlyTrace();
-    setTraceMaybe((t) => [
-      ...t,
-      `[TRACE] Monthly acceptance toggle: ${monthlyConstraintPayload ? "ON" : "OFF"} (constructive fill: ${monthlyConstructiveEnabled ? "ON" : "OFF"})`,
-    ]);
-    if (monthlyTrace) {
-      setTraceMaybe((t) => [...t, `[TRACE] ${monthlyTrace}`]);
-    }
-
-    let processed = recomputeCompositeRanking(annotateCandidatesWithPreviousNeighbourShape(
-      [...result.candidates],
-      previousNeighbourLatestDraw,
-      "mains-plus-supps",
-    ));
-    let monthlyRejects = 0;
-    if (monthlyConstraintPayload || monthlyOriginEnabled) {
-      processed = processed.filter((c) => {
-        const ok = meetsMonthlyConstraints(c);
-        if (!ok) monthlyRejects += 1;
-        return ok;
-      });
-    }
-    let acceptanceNeedsRejects2 = 0;
-    const mianBuckets2 = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
-    if (acceptanceNeedsEnabled) {
-      if (!mianBuckets2) {
-        setTraceMaybe((t) => [...t, `[TRACE] ⚠️ MiAN enabled but no monthly bucket data available — filter skipped. Open Monthly Draws Summary panel to populate bucket data.`]);
-      } else {
-        const beforeMiAN2 = processed.length;
-        processed = processed.filter((c) => {
-          const ok = meetsAcceptanceNeeds(c);
-          if (!ok) acceptanceNeedsRejects2 += 1;
-          return ok;
-        });
-        const ac = effectiveMianCounts;
-        const mianTotal2 = ac.undrawn + ac.times1 + ac.times2 + ac.times3 + ac.times4 + ac.times5 + ac.times6 + ac.times7 + ac.times8;
-        if (mianTotal2 > 8) {
-          setTraceMaybe((t) => [...t, `[TRACE] ⚠️ MiAN impossible: requirements sum to ${mianTotal2} but a candidate only has 8 main numbers — reduce counts so they total ≤ 8`]);
-        }
-        setTraceMaybe((t) => [...t, `[TRACE] MiAN required: 0x≥${ac.undrawn} 1x≥${ac.times1} 2x≥${ac.times2} 3x≥${ac.times3} 4x≥${ac.times4} 5x≥${ac.times5} 6x≥${ac.times6} 7x≥${ac.times7} 8x+≥${ac.times8} | rejected ${acceptanceNeedsRejects2} of ${beforeMiAN2} candidates${acceptanceNeedsHardExclude ? " (hard-exclude ON)" : ""}`]);
-      }
-    }
-    const readinessFilterResult = applyConfiguredReadinessHardFilters(processed);
-    processed = readinessFilterResult.candidates;
-    emitReadinessHardFilterTrace(traceLabel, readinessFilterResult);
-    processed = processed.filter(withinSumRange);
-
-    const prizeRejects = 0;
-
-    let capRejects = 0;
-    if (knobs.enableOGA && typeof knobs.octagonal_top === "number" && processed.length > 0) {
-      const cap = Math.max(1, Math.floor(knobs.octagonal_top));
-      const before = processed.length;
-      processed = applyOctagonalPostProcess(
-        processed,
-        realFilteredHistory.length ? realFilteredHistory : realHistory,
-        cap,
-        ogaSpokeCount
-      );
-      capRejects = before - processed.length;
-      processed = recomputeCompositeRanking(processed);
-    }
-    const poolBeforeSlice = processed.length;
-    if (terminalRunRuleEnabled) {
-      processed.sort(compareFinalSurvivorCandidates);
-      const allocation = applyTerminalRunCompositionQuotas(processed, target, useTrickyRule ? [] : selectedRatios, ratioOptions, terminalShapeQuotaOptions, terminalRunRuleOptions);
-      processed = allocation.candidates;
-      setTraceMaybe((lines) => [...lines, `[TRACE] ${traceLabel} final terminal run composition: ${processed.length}/${target}; ${Object.entries(allocation.runQuotas).map(([run, count]) => `${run}=${allocation.runCounts[run] ?? 0}/${count}`).join(", ") || "require all"}. ${allocation.warning ?? "All selected allocations fulfilled."}`]);
-    } else if (terminalShapeQuotaEnabled) {
-      processed.sort(compareFinalSurvivorCandidates);
-      const allocation = applyCompositionQuotas(processed, target, useTrickyRule ? [] : selectedRatios, ratioOptions, terminalShapeQuotaOptions);
-      processed = allocation.candidates;
-      setTraceMaybe((lines) => [...lines, `[TRACE] ${traceLabel} final composition quotas: ${processed.length}/${target}; ${Object.entries(allocation.shapeQuotas).map(([shape, count]) => `${shape}=${allocation.shapeCounts[shape] ?? 0}/${count}`).join(", ")}. ${allocation.warning ?? "Both selected allocations fulfilled."}`]);
-    } else if (processed.length > target) {
-      processed.sort(compareFinalSurvivorCandidates);
-      if (selectedRatios.length > 0) {
-        const quotaResult = applyOddEvenRatioQuotas(processed, target, selectedRatios, ratioOptions);
-        processed = quotaResult.candidates;
-        if (Object.keys(quotaResult.shortfalls).length > 0) {
-          setTraceMaybe((t) => [...t, `[TRACE] ${traceLabel}: odd/even quota shortfall after post-filters ${Object.entries(quotaResult.shortfalls).map(([ratio, missing]) => `${ratio}:${missing}`).join(", ")}`]);
-        }
-      } else {
-        processed = processed.slice(0, target);
+    if (monthlyOverride) {
+      setTraceMaybe((t) => [
+        ...t,
+        `[TRACE] ${traceLabel}: bucket mix supplied directly for this run; Acceptance Needs panel state was not used. MiAN post-filter counts: ${overrideMianCounts ? "mix" : acceptanceNeedsEnabled ? "MiAN panel" : "off"}.`,
+      ]);
+    } else {
+      const monthlyTrace = buildMonthlyTrace();
+      setTraceMaybe((t) => [
+        ...t,
+        `[TRACE] Monthly acceptance toggle: ${monthlyConstraintPayload ? "ON" : "OFF"} (constructive fill: ${monthlyConstructiveEnabled ? "ON" : "OFF"})`,
+      ]);
+      if (monthlyTrace) {
+        setTraceMaybe((t) => [...t, `[TRACE] ${monthlyTrace}`]);
       }
     }
 
-    const freq = new Map<number, number>();
-    processed.forEach((c) => {
-      [...c.main, ...c.supp].forEach((n) => freq.set(n, (freq.get(n) || 0) + 1));
+    return finishBatchGeneration(result, target, traceLabel, {
+      monthlyOverride,
+      overrideMianCounts,
+      startedAt: t0,
     });
-    const freqArr: Array<{ n: number; count: number }> = Array.from(freq.entries())
-      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-      .slice(0, 8)
-      .map(([n, count]) => ({ n, count }));
+  };
 
-    const dt = Math.round(performance.now() - t0);
-    const st = result.rejectionStats;
-    setTraceMaybe((t) => [
-      ...t,
-      ...formatGenerationTraceLines({
-        label: traceLabel,
-        requested: target,
-        kept: processed.length,
-        elapsedMs: dt,
-        stats: st,
-        monthlyRejects,
-        prizeRejects,
-        capRejects,
-        readinessRejects: totalReadinessHardFilterRejects(readinessFilterResult.rejects),
-      }),
-      buildSurvivorSelectionTrace(traceLabel, poolBeforeSlice, processed.length, target),
+  /**
+   * One-click batch for the Bucket Mix Combinatorics Explorer.
+   *
+   * Runs the Stage-path matching mixes one after another, generating up to `perMixTarget`
+   * candidates for each, and appends the result to Portfolio Compression and the Paste-Weighted
+   * Candidate Generator through the same receiver the Keep and Export buttons use.
+   *
+   * Each mix is generated in the Web Worker and the next one starts from the previous result's
+   * callback, so the page stays responsive instead of blocking the main thread for the whole run.
+   *
+   * Behaviour mirrors the choices made for the manual Apply -> Generate loop:
+   * - Only rows with at least one matching Stage-Match path are run; the panel decides which.
+   * - Main-number sets are de-duplicated WITHIN each mix, not across mixes, so the same mains
+   *   may legitimately appear under two different mixes.
+   * - A mix that cannot fill its target after filters keeps whatever survived and is reported.
+   * - Acceptance Needs selections are NOT changed; each mix is passed straight to the generator.
+   */
+  const handleBatchGenerateBucketMixes = (request: BucketMixBatchRequest) => {
+    if (isGenerating || isBatching || isBatchSessionRunning || isBucketMixBatchRunning) return;
+    const perMixTarget = Math.max(1, Math.floor(request.perMixTarget));
+    const mixes = request.mixes;
+    if (mixes.length === 0) {
+      const emptyMessage = formatBucketMixBatchSummary([], request.monthLabel);
+      setBucketMixBatchMessage(emptyMessage);
+      setTraceMaybe((lines) => [...lines, `[TRACE] Bucket mix batch skipped: ${emptyMessage}`]);
+      return;
+    }
+
+    setIsBucketMixBatchRunning(true);
+    setBucketMixBatchProgress({ completed: 0, total: mixes.length });
+    setBucketMixBatchMessage(`Running ${mixes.length} Stage-path mix${mixes.length === 1 ? "" : "es"}...`);
+    setTraceMaybe((lines) => [
+      ...lines,
+      `[TRACE] Bucket mix batch started: ${mixes.length} Stage-path mix${mixes.length === 1 ? "" : "es"} x ${perMixTarget} candidate${perMixTarget === 1 ? "" : "s"} for ${request.monthLabel || "the active month"}. Mains are unique within each mix only; each mix runs in the generation worker.`,
     ]);
 
-    return { processed, prizeRejects, capRejects, freqArr, dt, st };
+    const outcomes: BucketMixBatchOutcome[] = [];
+    const collectedRows: KeptGeneratedCandidateRow[] = [];
+
+    const finishAll = () => {
+      if (collectedRows.length > 0) {
+        recordPredictionCaptureOutput("exported", collectedRows.map((row) => ({ main: row.main, supp: row.supp })));
+        setKeptGeneratedCandidateRows((current) => [...current, ...collectedRows]);
+      }
+      const summary = formatBucketMixBatchSummary(outcomes, request.monthLabel);
+      setBucketMixBatchMessage(summary);
+      setTraceMaybe((lines) => [...lines, `[TRACE] Bucket mix batch finished: ${summary}`]);
+      setIsBucketMixBatchRunning(false);
+      setBucketMixBatchProgress(null);
+    };
+
+    const recordOutcome = (mix: BucketMixBatchMix, kept: number, duplicatesDropped: number) => {
+      outcomes.push({
+        label: mix.label,
+        requested: perMixTarget,
+        kept,
+        duplicatesDropped,
+        stageMatchSupportCount: mix.stageMatchSupportCount,
+      });
+    };
+
+    const runMix = (mixIndex: number) => {
+      if (mixIndex >= mixes.length) {
+        finishAll();
+        return;
+      }
+      const mix = mixes[mixIndex];
+      const traceLabel = `BucketMix ${mixIndex + 1}/${mixes.length} [${mix.label}]`;
+      setBucketMixBatchProgress({ completed: mixIndex, total: mixes.length });
+      setBucketMixBatchMessage(`Mix ${mixIndex + 1} of ${mixes.length} (${mix.label})...`);
+
+      // With MiAN on and constructive fill on, the manual flow mirrors the applied mix into the
+      // MiAN counts, so the batch does the same.
+      const overrideMianCounts = acceptanceNeedsEnabled && monthlyConstructiveEnabled ? mix.counts : null;
+      const monthlyOverride = { constraints: mix.counts, buckets: request.buckets };
+      const mianExcl = getMianHardExclusions(overrideMianCounts ?? undefined, request.buckets);
+      if (mianExcl.length > 0) {
+        setTraceMaybe((lines) => [...lines, `[TRACE] ${traceLabel}: MiAN hard-exclude removed ${mianExcl.length} numbers from zero-count buckets.`]);
+      }
+      const startedAt = performance.now();
+      const args = buildGenerationWorkerArgs({
+        // Over-generate so the post-filters have room, the way the main generator does.
+        num: perMixTarget * Math.max(1, overgenFactor),
+        knobs: effectiveGenerationKnobs,
+        excludedNumbers: mianExcl.length > 0
+          ? Array.from(new Set([...generationExcludedNumbers, ...mianExcl]))
+          : generationExcludedNumbers,
+        entropyThreshold: effectiveGenerationThresholds.entropyThreshold,
+        hammingThreshold: effectiveGenerationThresholds.hammingThreshold,
+        jaccardThreshold: effectiveGenerationThresholds.jaccardThreshold,
+        monthlyBucketOptions: {
+          fillScope: "entry" as const,
+          constraints: mix.counts,
+          buckets: request.buckets,
+          allowShortfall: true,
+          boostPenalize: false,
+          bucketCoveragePlanner: {
+            enabled: bucketCoveragePlannerEnabled,
+            ignoredBucketKeys: bucketCoveragePlannerIgnoredBucketKeys,
+            maxFullCoverage: BUCKET_COVERAGE_FULL_LIMIT,
+            maxSampledCoverage: BUCKET_COVERAGE_SAMPLED_LIMIT,
+          },
+        },
+        monthEndCarryOverWeights: monthEndCarryOverBiasEnabled ? monthEndCarryOverWeightsForGeneration : undefined,
+        terminalShapeQuotaOptions: { ...terminalShapeQuotaOptions, finalRequested: perMixTarget },
+        terminalRunRuleOptions: { ...terminalRunRuleOptions, finalRequested: perMixTarget },
+      });
+
+      runGenerate(
+        args,
+        (msg: string) => setTraceMaybe((lines) => [...lines, msg]),
+        (result) => {
+          const { processed } = finishBatchGeneration(result, perMixTarget, traceLabel, {
+            monthlyOverride,
+            overrideMianCounts,
+            startedAt,
+          });
+
+          // Defensive: keep only candidates that actually satisfy the mix before they are stored.
+          const satisfying = processed.filter((candidate) => meetsMonthlyBucketCounts(
+            [...candidate.main, ...candidate.supp],
+            request.buckets,
+            mix.counts,
+          ));
+          if (satisfying.length !== processed.length) {
+            setTraceMaybe((lines) => [
+              ...lines,
+              `[TRACE] ${traceLabel}: dropped ${processed.length - satisfying.length} candidate(s) that did not meet the mix counts.`,
+            ]);
+          }
+
+          const { kept, duplicatesDropped } = dedupeCandidatesByMains(satisfying, perMixTarget);
+          kept.forEach((candidate, index) => {
+            bucketMixBatchSequenceRef.current += 1;
+            const row = buildKeptGeneratedCandidateRow(
+              candidate,
+              index,
+              `bucket-mix-batch-${Date.now()}-${bucketMixBatchSequenceRef.current}`,
+            );
+            if (row) collectedRows.push(row);
+          });
+          recordOutcome(mix, kept.length, duplicatesDropped);
+          setTraceMaybe((lines) => [
+            ...lines,
+            `[TRACE] ${traceLabel}: kept ${kept.length}/${perMixTarget}${duplicatesDropped ? `; dropped ${duplicatesDropped} duplicate main set(s) within this mix` : ""}; Stage-Match paths ${mix.stageMatchSupportCount}${mix.stageMatchLabels.length ? ` (${mix.stageMatchLabels.slice(0, 3).join(", ")}${mix.stageMatchLabels.length > 3 ? ", ..." : ""})` : ""}.`,
+          ]);
+          runMix(mixIndex + 1);
+        },
+        (error: string) => {
+          recordOutcome(mix, 0, 0);
+          setTraceMaybe((lines) => [...lines, `[TRACE] ${traceLabel} failed: ${error}`]);
+          runMix(mixIndex + 1);
+        },
+      );
+    };
+
+    runMix(0);
   };
 
   const handleRunBatchFrequencies = () => {
@@ -7329,6 +7634,7 @@ function AppInner(): JSX.Element {
           externalSelectedNumbers={numberTrendExternalSelectedNumbers}
           externalSelectedLabel="other forced selections"
           excludedNumbers={selectionUnavailableNumbers}
+          latestNeighbourDraw={previousNeighbourLatestDraw}
         />
         <div style={{ fontSize: 12, color: "#888", marginBottom: 8 }}>
           Colored rows indicate numbers you have selected for forced inclusion.
@@ -7771,9 +8077,32 @@ function AppInner(): JSX.Element {
         <section aria-labelledby="composition-odd-even-heading">
         <h3 id="composition-odd-even-heading">Odd/Even Ratios</h3>
         <p style={{ fontSize: 12, color: "#475569", lineHeight: 1.45 }}>
-          Historical source: {historyWindowName} · {realFilteredHistory.length} real draws, mains + supps.
+          Historical source: {historyWindowName} · {realFilteredHistory.length} real draws, measured over all eight drawn numbers (mains + supps).
           Source shares describe observed history, not winning probabilities. Selecting ratios changes candidate quotas, not the source counts.
         </p>
+        {mainsOnlyRatioOptions.length > 0 && (
+          <div
+            data-testid="odd-even-mains-comparison"
+            style={{ fontSize: 12, color: "#475569", lineHeight: 1.5, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}
+          >
+            <div style={{ fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
+              The same {realFilteredHistory.length} draws measured over the six drawn mains
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {mainsOnlyRatioOptions.map((option) => (
+                <span key={option.ratio} style={{ padding: "2px 8px", border: "1px solid #dbe3ec", borderRadius: 999, background: "#fff", fontVariantNumeric: "tabular-nums" }}>
+                  <strong>{option.ratio}</strong> {option.percent.toFixed(1)}% ({option.count})
+                </span>
+              ))}
+            </div>
+            <div style={{ marginTop: 6 }}>
+              A standard entry plays six numbers, so this is the split the line you buy actually has.
+              The two measures use different alphabets: 4:4 can describe a draw but never a six-number
+              entry. The quotas above still work from the eight-number measure, so a candidate counted
+              as 4:4 becomes a 3:3, 4:2 or 2:4 line once its two supplementary slots are set aside.
+            </div>
+          </div>
+        )}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 10 }}>
           <button
             type="button"
@@ -8200,6 +8529,10 @@ function AppInner(): JSX.Element {
           excludedNumbers={selectionUnavailableNumbers}
           constructiveFillEnabled={monthlyConstructiveEnabled}
           onConstructiveFillChange={setMonthlyConstructiveEnabled}
+          onBatchGenerateBucketMixes={handleBatchGenerateBucketMixes}
+          bucketMixBatchRunning={isBucketMixBatchRunning}
+          bucketMixBatchMessage={bucketMixBatchMessage}
+          bucketMixBatchProgress={bucketMixBatchProgress}
           onBucketInfoChange={handleMonthlyBucketInfoChange}
           onBucketSetsChange={handleMonthlyBucketSetsChange}
           onAvgBucketsChange={handleMonthlyAvgBucketsChange}
@@ -10239,6 +10572,15 @@ function AppInner(): JSX.Element {
                       </div>}
                       {latestNeighbourExactPreview?.error && <div role="alert">{latestNeighbourExactPreview.error}</div>}
                     </> : <label><input type="checkbox" checked={latestNeighbourBoostEnabled} disabled={!latestNeighbourSupportEnabled} onChange={(e) => setLatestNeighbourBoostEnabled(e.target.checked)} /> Add 3x sampling boost to eligible neighbour targets</label>}
+                    <NeighbourProfileDistributionPanel
+                      enabled={latestNeighbourProfileQuotasEnabled}
+                      onEnabledChange={setLatestNeighbourProfileQuotasEnabled}
+                      countScope={latestNeighbourCountScope}
+                      onCountScopeChange={setLatestNeighbourCountScope}
+                      plan={latestNeighbourProfilePlan}
+                      requested={numCandidates}
+                      disabledReason={latestNeighbourProfileDisabledReason}
+                    />
                     <InfoHelp label="Neighbour eligibility and weighting">Uses {latestNeighbourSupportModeLabel(latestNeighbourSupportMode)} from the latest active draw. Fixed screens: streak above 7 in the latest 10 draws; drought above 6 with clustered undrawn terminal companions, except at month end. Quota alone is neutral weighting (1x). The optional 3x boost compounds with other weights; it is not a probability.</InfoHelp>
                   </div>
                   {userExclusionReminder && (
@@ -10765,7 +11107,7 @@ function AppInner(): JSX.Element {
             onStopGenerate={handleStopGenerate}
             candidates={candidates}
             quotaWarning={quotaWarning}
-            isGenerating={isGenerating}
+            isGenerating={isGenerating || isBucketMixBatchRunning}
             numCandidates={numCandidates}
             setNumCandidates={setNumCandidates}
             rwr45Enabled={rwr45Enabled}
@@ -11730,6 +12072,8 @@ function AppInner(): JSX.Element {
       latestNeighbourSupportEnabled,
       latestNeighbourSupportMode,
       latestNeighbourCountSettings,
+      latestNeighbourProfileQuotasEnabled,
+      latestNeighbourCountScope,
       strictDroughtQuotaMode,
       strictDroughtQuotaManualMin,
       empiricalDroughtQuotaMode,
@@ -12096,6 +12440,8 @@ function AppInner(): JSX.Element {
     setLatestNeighbourSupportEnabled(!!s.latestNeighbourSupportEnabled);
     const neighbourCounts = normalizeLatestNeighbourCountSettings(s.latestNeighbourCountSettings);
     setLatestNeighbourCountSettings(neighbourCounts);
+    setLatestNeighbourProfileQuotasEnabled(s.latestNeighbourProfileQuotasEnabled === true);
+    setLatestNeighbourCountScope(s.latestNeighbourCountScope === "all8" ? "all8" : "mains");
     setLatestNeighbourSupportMode(neighbourCounts.enabled ? "pm1pm2" : normalizeLatestNeighbourSupportMode(s.latestNeighbourSupportMode));
     setStrictDroughtQuotaMode(
       s.strictDroughtQuotaMode === "manual" || s.strictDroughtQuotaMode === "advised"

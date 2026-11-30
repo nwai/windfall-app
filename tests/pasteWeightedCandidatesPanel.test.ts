@@ -220,7 +220,7 @@ describe("PasteWeightedCandidatesPanel", () => {
     expect(html).toContain("Reset to Stage IDM");
   });
 
-  it("renders Monthly Acceptance Needs as a separate literal minimum filter", () => {
+  it("renders Monthly Acceptance Needs as ceilings on the six played numbers", () => {
     const html = renderToStaticMarkup(React.createElement(PasteWeightedCandidatesPanel, {
       stageIdealDrawState: stageState(),
       monthlyBucketSets: stageState().bucketSets,
@@ -238,9 +238,11 @@ describe("PasteWeightedCandidatesPanel", () => {
     }));
 
     expect(html).toContain("Monthly Acceptance Needs");
-    expect(html).toContain("Literal minimums from Monthly Draws Summary");
-    expect(html).toContain("Acceptance Needs required: 0x≥2 · 1x≥1");
-    expect(html).toContain("Selected Acceptance Needs total: 3/6");
+    expect(html).toContain("Ceilings from Monthly Draws Summary, not rescaled.");
+    expect(html).toMatch(/Acceptance Needs ceilings: 0x(≤|&#x2264;|&#8804;)2 · 1x(≤|&#x2264;|&#8804;)1/);
+    expect(html).toContain("Selected Acceptance Needs total: 3 of up to 8");
+    // A selection below six leaves the unselected buckets open.
+    expect(html).toContain("Buckets you have not selected stay open until the total reaches six.");
   });
 
   it("sends a generated paste-weighted row to simulation", async () => {

@@ -47,7 +47,7 @@ describe("supplementary policy replay using recorded real CSV targets", () => {
         rows.forEach(row => {
           expect(row.suppHits).toBe(row.supp.filter(n => actual.supp.includes(n)).length);
           expect(row.mainHits).toBe(row.main.filter(n => actual.main.includes(n)).length);
-          expect(row.division).toBe(computeWeekdayWindfallPrizeDivision(row.main, [], new Set(actual.main), new Set(actual.supp)));
+          expect(row.division).toBe(computeWeekdayWindfallPrizeDivision(row.main, new Set(actual.main), new Set(actual.supp)));
           expect(row.main).toHaveLength(6);
           expect(row.supp).toHaveLength(2);
           expect(new Set([...row.main, ...row.supp]).size).toBe(8);

@@ -1,5 +1,5 @@
 import type { CandidateSet, Draw } from "../types";
-import { computeWeekdayWindfallPrizeDivision } from "./prizeDivisions";
+import { computeWeekdayWindfallPrizeDivision, splitWeekdayWindfallRow } from "./prizeDivisions";
 import { maximalTerminalDigitRuns } from "./terminalDigitRuns";
 import { terminalRepetitionShape } from "./terminalShapeQuotas";
 
@@ -79,12 +79,13 @@ export function buildHistoricalPrizeBacktest(input: {
   const { history, manualSelection } = input;
   if (!history?.length || manualSelection.length < 8) return [];
 
-  const manualMain = manualSelection.slice(0, 6);
-  const manualSupp = manualSelection.slice(6, 8);
+  // A standard entry is the first six numbers. The supplementary slots are recorded but not
+  // played, so they take no part in the prize check.
+  const { played: manualMain } = splitWeekdayWindfallRow(manualSelection);
   return sortDrawsNewestFirst(history).map((draw) => {
     const drawMainSet = new Set(draw.main);
     const drawSuppSet = new Set(draw.supp);
-    const div = computeWeekdayWindfallPrizeDivision(manualMain, manualSupp, drawMainSet, drawSuppSet);
+    const div = computeWeekdayWindfallPrizeDivision(manualMain, drawMainSet, drawSuppSet);
     if (div === "—") {
       return { draw, tally: {}, total: 0, bestDiv: "—", qualifying: [] };
     }

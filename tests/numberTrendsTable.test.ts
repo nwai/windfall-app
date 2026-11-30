@@ -559,3 +559,83 @@ describe("Number Trends local history source", () => {
     expect(readProjectFile("public/user-manual.html")).toContain("Live drought shortlist flags");
   });
 });
+
+describe("NumberTrendsTable latest ±1/±2 markers", () => {
+  // Latest draw 10,20,30,40,1,2 + supps 3,4.
+  //   ±1 cloud = 1,2,3,4,5,9,11,19,21,29,31,39,41
+  //   ±2 cloud = 1,2,3,4,5,6,8,12,18,22,28,32,38,42
+  const latest: Draw = { date: "11/25/26", main: [10, 20, 30, 40, 1, 2], supp: [3, 4] };
+
+  const render = (draw?: Draw | null) => renderToStaticMarkup(
+    React.createElement(NumberTrendsTable, {
+      trends: buildTrends(), selected: [], onToggle: () => {}, latestNeighbourDraw: draw,
+    }),
+  );
+
+  const badgeFor = (html: string, number: number): string | null => {
+    // The marker sits inside the identity block, right after the status word.
+    const rows = html.split('class="windfall-number-trend-row"');
+    for (const row of rows) {
+      const numberMatch = row.match(/windfall-number-trend-row__number">(\d+)</);
+      if (!numberMatch || Number(numberMatch[1]) !== number) continue;
+      const badge = row.match(/windfall-number-trend-row__neighbour"[^>]*>([^<]+)</);
+      // renderToStaticMarkup escapes the ampersand in the both-offsets label.
+      return badge ? badge[1].replace(/&amp;/g, "&") : null;
+    }
+    return null;
+  };
+
+  it("marks each qualifying number at the offset it actually earned", () => {
+    const html = render(latest);
+    expect(badgeFor(html, 9)).toBe("±1");    // -1 of 10
+    expect(badgeFor(html, 8)).toBe("±2");    // -2 of 10
+    expect(badgeFor(html, 22)).toBe("±2");   // +2 of 20
+    expect(badgeFor(html, 21)).toBe("±1");   // +1 of 20
+    expect(badgeFor(html, 3)).toBe("±1 & ±2");
+    expect(badgeFor(html, 5)).toBe("±1 & ±2");
+  });
+
+  it("leaves a non-neighbour unmarked rather than showing a zero", () => {
+    const html = render(latest);
+    expect(badgeFor(html, 7)).toBeNull();
+    expect(badgeFor(html, 15)).toBeNull();
+    expect(badgeFor(html, 45)).toBeNull();
+  });
+
+  it("sources the cloud from all eight drawn numbers, supplementaries included", () => {
+    const html = render(latest);
+    // 5 is +1 of the supplementary 4 and +2 of the supplementary 3. Dropping the supps would
+    // lose both, and 6 (+2 of 4) would vanish entirely.
+    expect(badgeFor(html, 6)).toBe("±2");
+    const mainsOnly = render({ date: "11/25/26", main: [10, 20, 30, 40, 1, 2], supp: [] });
+    expect(badgeFor(mainsOnly, 6)).toBeNull();
+  });
+
+  it("hides the markers entirely when no latest draw is supplied", () => {
+    const html = render(null);
+    expect(html).not.toContain("windfall-number-trend-row__neighbour");
+    expect(html).not.toContain("sits that far from one of the latest");
+  });
+
+  it("explains the marker without claiming it favours a number", () => {
+    const html = render(latest);
+    expect(html).toContain("sits that far from one of the latest");
+    expect(html).toContain("at about the rate chance alone predicts");
+    expect(html).toContain("not evidence that a number is");
+    // Every marker carries its own reason for screen readers and on hover.
+    expect(html).toContain("Descriptive only, not a next-draw probability.");
+    expect(html).toMatch(/9 is −1 from 10 in the latest draw/);
+  });
+
+  it("keeps the marker inside the identity block, below the status word", () => {
+    const html = render(latest);
+    const row = html.split('class="windfall-number-trend-row"')
+      .find(part => /windfall-number-trend-row__number">9</.test(part))!;
+    const statusAt = row.indexOf("windfall-number-trend-row__status");
+    const badgeAt = row.indexOf("windfall-number-trend-row__neighbour");
+    const identityEndAt = row.indexOf("windfall-number-trend-row__metrics");
+    expect(statusAt).toBeGreaterThan(-1);
+    expect(badgeAt).toBeGreaterThan(statusAt);
+    expect(badgeAt).toBeLessThan(identityEndAt);
+  });
+});

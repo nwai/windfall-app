@@ -34,10 +34,13 @@ describe("settingsSensitivityReplay", () => {
       target,
     });
 
-    expect(row.totalHits).toBe(6);
+    // The entry is the first six numbers, [4, 42, 28, 14, 43, 1]: five match the target mains
+    // and none match the target supps. The 26 in the seventh slot is not played, so it cannot
+    // earn the supplementary hit that would make this Div2.
+    expect(row.totalHits).toBe(6); // descriptive 8-vs-8 overlap, not a prize claim
     expect(row.mainHits).toBe(5);
-    expect(row.suppHits).toBe(1);
-    expect(row.division).toBe("Div2");
+    expect(row.suppHits).toBe(0);
+    expect(row.division).toBe("Div3");
   });
 
   it("builds pre-registered profiles from real history and scores supplied current candidates", () => {

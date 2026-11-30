@@ -1305,8 +1305,8 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
           vb = numsB.filter((n: number) => n % 2 === 1).length;
           break;
         case "prize": {
-          va = computePrizeScore(a.c.main, a.c.supp, manualMainSet, manualSuppSet);
-          vb = computePrizeScore(b.c.main, b.c.supp, manualMainSet, manualSuppSet);
+          va = computePrizeScore(a.c.main, manualMainSet, manualSuppSet);
+          vb = computePrizeScore(b.c.main, manualMainSet, manualSuppSet);
           break;
         }
         case "b0x": case "b1x": case "b2x": case "b3x": case "b4x":
@@ -1502,7 +1502,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   const prizeQualifyingCount = useMemo((): number => {
     if (manualMainSet.size < 6 || manualSuppSet.size < 2) return 0;
     return candidates.filter(
-      (c) => computePrizeDivision(c.main, c.supp, manualMainSet, manualSuppSet) !== "—"
+      (c) => computePrizeDivision(c.main, manualMainSet, manualSuppSet) !== "—"
     ).length;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidates, manualMainSet, manualSuppSet]);
@@ -1512,7 +1512,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
     if (manualMainSet.size < 6 || manualSuppSet.size < 2) return {};
     const tally: Record<string, number> = {};
     for (const c of candidates) {
-      const div = computePrizeDivision(c.main, c.supp, manualMainSet, manualSuppSet);
+      const div = computePrizeDivision(c.main, manualMainSet, manualSuppSet);
       if (div !== "—") tally[div] = (tally[div] ?? 0) + 1;
     }
     return tally;
@@ -1523,7 +1523,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   const prizeQualifyingFilteredCount = useMemo((): number => {
     if (manualMainSet.size < 6 || manualSuppSet.size < 2) return 0;
     return filteredCandidates.filter(
-      ({ c, matched }) => matched && computePrizeDivision(c.main, c.supp, manualMainSet, manualSuppSet) !== "—"
+      ({ c, matched }) => matched && computePrizeDivision(c.main, manualMainSet, manualSuppSet) !== "—"
     ).length;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filteredCandidates, manualMainSet, manualSuppSet]);
@@ -1745,15 +1745,16 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
      </span>
    );
 
-   function computePrizeDivision(main: number[], supp: number[], manualMain: Set<number>, manualSupp: Set<number>): string {
-     return computeWeekdayWindfallPrizeDivision(main, supp, manualMain, manualSupp);
+   /** A standard entry is the candidate's six main numbers; its supp slots are not played. */
+   function computePrizeDivision(main: number[], manualMain: Set<number>, manualSupp: Set<number>): string {
+     return computeWeekdayWindfallPrizeDivision(main, manualMain, manualSupp);
    }
 
-   /** Composite prize sort score: division rank × 100 + mainHits × 10 + suppHits.
-    *  Within the same division, candidates with more total hits sort higher.
-    *  E.g., Div4 (4 main + 2 supp) = 462 > Div4 (4 main + 0 supp) = 440. */
-   function computePrizeScore(main: number[], supp: number[], manualMain: Set<number>, manualSupp: Set<number>): number {
-     return computeWeekdayWindfallPrizeScore(main, supp, manualMain, manualSupp);
+   /** Composite prize sort score: division rank × 100 + mainHits × 10 + suppHits, where both
+    *  hit counts come from the six played numbers. Within the same division, an entry whose six
+    *  numbers also caught a drawn supplementary sorts higher. */
+   function computePrizeScore(main: number[], manualMain: Set<number>, manualSupp: Set<number>): number {
+     return computeWeekdayWindfallPrizeScore(main, manualMain, manualSupp);
    }
 
      const numberFreq = useMemo(() => {
@@ -1971,7 +1972,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
        const headers = [
          "#", "Main (6)", "Supp (2)", "Prize", "Odd/Even",
          "Terminal repetition shape", "Terminal runs", "Assigned terminal run quota",
-         "Ranking pts", "OGA Raw", "OGA%", "SelHits", "RecentHits", "Prev±2", "Dup±2", "Dir±2",
+         "Ranking pts", "OGA Raw", "OGA%", "SelHits", "RecentHits", "Prev±2 of 6", "Dup±2", "Dir±2",
          "0x", "1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x+",
           "Conv", "IDM", "StageIDM", "Rdy", "Win", "WinTier", "Nrr", "NS",
         ];
@@ -1980,7 +1981,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
          const nums = [...c.main, ...c.supp];
          const odd = nums.filter((n: number) => n % 2 === 1).length;
          const even = nums.length - odd;
-         const prizeLabel = computePrizeDivision(c.main, c.supp, manualMainSet, manualSuppSet);
+         const prizeLabel = computePrizeDivision(c.main, manualMainSet, manualSuppSet);
          const terminalComposition = terminalCompositions[i];
          const ogaRaw = c.ogaScore;
          const ogaPct = c.ogaPercentile;
@@ -3096,7 +3097,11 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                  <th style={candidateTh}>Supp (2)</th>
                  <th style={candidateTh}>Manual (M/S)</th>
                  <th style={{ ...candidateTh, ...sortableStyle }} onClick={() => toggleSort("prize")}>Prize{sortIndicator("prize")}</th>
-                 <th style={{ ...candidateTh, ...sortableStyle }} onClick={() => toggleSort("oddEven")}>Odd/Even{sortIndicator("oddEven")}</th>
+                 <th
+                   style={{ ...candidateTh, ...sortableStyle }}
+                   onClick={() => toggleSort("oddEven")}
+                   title="Odd/even split of all 8 candidate numbers (mains + supps), which is the unit the odd/even quotas use. A standard entry plays only the 6 mains, so the line bought can have a different split."
+                 >Odd/Even (8){sortIndicator("oddEven")}</th>
                  {renderMetricHeader("terminalShape", "Terminal shape", <>
                    Terminal Repetition Shapes use all 6 mains + 2 supps. Each value is a terminal-family count, largest first.
                    {" "}For example, 2+2+1+1+1+1 means two families occur twice and four occur once.
@@ -3112,21 +3117,21 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                  <th
                    style={{ ...candidateTh, ...sortableStyle }}
                    onClick={() => toggleSort("previousNeighbourHits")}
-                   title="Total unique candidate numbers that are ±1 or ±2 from the latest draw. Observe-only diagnostic; generation can separately require user-selected ±1/±2 targets."
+                   title="How many of the six numbers this entry plays are ±1 or ±2 from one of the latest draw's eight numbers. The cloud is built from all eight drawn numbers; only the counted side is the played six, because a neighbour in an unplayed supplementary slot is not on the line you buy. Observe-only diagnostic; generation can separately require user-selected ±1/±2 targets."
                  >
-                   Prev±2{sortIndicator("previousNeighbourHits")}
+                   Prev±2 of 6{sortIndicator("previousNeighbourHits")}
                  </th>
                  <th
                    style={{ ...candidateTh, ...sortableStyle }}
                    onClick={() => toggleSort("previousNeighbourDuplicateHits")}
-                   title="Candidate numbers that are duplicated or ambiguous ±1/±2 neighbour targets from more than one latest-draw source/offset."
+                   title="Of the six numbers this entry plays, how many are ±1/±2 neighbour targets from more than one latest-draw source/offset."
                  >
                    Dup±2{sortIndicator("previousNeighbourDuplicateHits")}
                  </th>
                  <th
                    style={{ ...candidateTh, ...sortableStyle }}
                    onClick={() => toggleSort("previousNeighbourDirectionalHits")}
-                   title="Directional fingerprint as -2/-1/+1/+2 counts. Ambiguous numbers can count in more than one direction."
+                   title="Directional fingerprint of the six played numbers as -2/-1/+1/+2 counts. One number can count in more than one direction."
                  >
                    Dir±2{sortIndicator("previousNeighbourDirectionalHits")}
                  </th>
@@ -3162,9 +3167,11 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                 const odd = nums.filter((n: number) => n % 2 === 1).length;
                 const even = nums.length - odd;
                 const terminalComposition = terminalCompositions[i];
-                const manualMainHits = nums.filter((n: number) => manualMainSet.has(n)).length;
-                const manualSuppHits = nums.filter((n: number) => manualSuppSet.has(n)).length;
-                const prizeLabel = computePrizeDivision(c.main, c.supp, manualMainSet, manualSuppSet);
+                // Prize hits come from the six played numbers, matching the division label.
+                // The candidate's supp slots are not part of a standard entry.
+                const manualMainHits = c.main.filter((n: number) => manualMainSet.has(n)).length;
+                const manualSuppHits = c.main.filter((n: number) => manualSuppSet.has(n)).length;
+                const prizeLabel = computePrizeDivision(c.main, manualMainSet, manualSuppSet);
                 const shade = selHits
                   ? `rgba(25,118,210,${0.08 + 0.3 * (selHits / 8)})`
                   : isSelRow
@@ -3246,11 +3253,11 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                     ))}</td>
                    <td
                      style={manualTd}
-                     title="Prize hits from this 8-number candidate row: red = winning main hits, green = winning supplementary hits."
+                     title="Prize hits from this candidate's six played numbers: red = winning main hits, green = winning supplementary hits. A standard entry is six numbers, so the supp slots are not counted."
                    >
-                     {renderDots(manualMainHits, "#c62828", "#999", "Manual main hits from candidate row")}
+                     {renderDots(manualMainHits, "#c62828", "#999", "Manual main hits from the six played numbers")}
                      <span style={{ color: "#bbb", padding: "0 2px" }}>/</span>
-                     {renderDots(manualSuppHits, "#2e7d32", "#999", "Manual supp hits from candidate row")}
+                     {renderDots(manualSuppHits, "#2e7d32", "#999", "Manual supp hits from the six played numbers")}
                    </td>
                     <td style={candidateTdCenter}>{prizeLabel}</td>
                     <td style={candidateTdCenter}>{`${odd}:${even}`}</td>
@@ -3269,9 +3276,9 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                       )) : "None") : "—"}
                     </td>
                    <td style={candidateTdCenter}>{recentHits}</td>
-                   <td style={candidateTdCenter} title="Total unique candidate numbers that are ±1 or ±2 from the latest draw">{previousNeighbourHits ?? "—"}</td>
-                   <td style={candidateTdCenter} title="Candidate numbers that are duplicated or ambiguous ±1/±2 neighbour targets">{previousNeighbourDuplicateHits ?? "—"}</td>
-                   <td style={candidateTdCenter} title={previousNeighbourDirectionalPattern ? `Directional fingerprint: ${previousNeighbourDirectionalPattern}` : "Directional fingerprint as -2/-1/+1/+2 counts"}>
+                   <td style={candidateTdCenter} title="Played numbers that are ±1 or ±2 from one of the latest draw's eight numbers">{previousNeighbourHits ?? "—"}</td>
+                   <td style={candidateTdCenter} title="Played numbers that are ±1/±2 neighbour targets from more than one latest-draw source or offset">{previousNeighbourDuplicateHits ?? "—"}</td>
+                   <td style={candidateTdCenter} title={previousNeighbourDirectionalPattern ? `Directional fingerprint of the played six: ${previousNeighbourDirectionalPattern}` : "Directional fingerprint of the played six as -2/-1/+1/+2 counts"}>
                      {previousNeighbourDirectionalPattern
                        ? previousNeighbourDirectionalPattern.replace(/-2:|-1:|\+1:|\+2:/g, "").replace(/\s+/g, "/")
                        : "—"}

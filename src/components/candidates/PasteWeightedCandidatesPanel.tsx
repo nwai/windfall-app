@@ -225,7 +225,7 @@ const formatAcceptanceNeedsCounts = (counts: readonly number[]): string => {
     .map((count, times) => ({ count, label: compactBucketLabel(times) }))
     .filter(({ count }) => count > 0);
   return activeCounts.length > 0
-    ? activeCounts.map(({ count, label }) => `${label}≥${count}`).join(" · ")
+    ? activeCounts.map(({ count, label }) => `${label}≤${count}`).join(" · ")
     : "none selected";
 };
 
@@ -331,13 +331,17 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
   const needsStageIdmState = stageIdmEnabled && !stageIdmAvailable;
   const needsStageIdmSixMains = stageIdmEnabled && stageIdmTargetTotal !== 6;
   const needsMonthlyAcceptanceNeedsState = monthlyAcceptanceNeedsEnabled && !monthlyAcceptanceNeedsAvailable;
-  const needsMonthlyAcceptanceNeedsPossible = monthlyAcceptanceNeedsEnabled && monthlyAcceptanceNeedsTotal > 6;
+  // Counts are caps on the six played numbers, so a selection of more than six is valid: a
+  // candidate plays six of the numbers described. Only an empty selection leaves nothing to apply.
+  const needsMonthlyAcceptanceNeedsSelection = monthlyAcceptanceNeedsEnabled
+    && monthlyAcceptanceNeedsAvailable
+    && monthlyAcceptanceNeedsTotal === 0;
   const canGenerate = parsed.uniqueNumbers >= 6
     && !needsOddEvenSelection
     && !needsStageIdmState
     && !needsStageIdmSixMains
     && !needsMonthlyAcceptanceNeedsState
-    && !needsMonthlyAcceptanceNeedsPossible;
+    && !needsMonthlyAcceptanceNeedsSelection;
 
   useEffect(() => {
     const newRows = keptGeneratedRows
@@ -917,23 +921,25 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
             {monthlyAcceptanceNeedsAvailable ? (
               <>
                 <div style={mutedStyle}>
-                  Literal minimums from Monthly Draws Summary. These counts are not rescaled; enabled generation requires each candidate to meet or exceed them.
+                  Ceilings from Monthly Draws Summary, not rescaled. A draw supplies eight numbers and an
+                  entry plays six, so a candidate must stay at or under each selected count.
                 </div>
                 <div style={mutedStyle}>
-                  Acceptance Needs required: {formatAcceptanceNeedsCounts(monthlyAcceptanceNeedsCounts)}
+                  Acceptance Needs ceilings: {formatAcceptanceNeedsCounts(monthlyAcceptanceNeedsCounts)}
                 </div>
                 <div style={{
                   ...mutedStyle,
-                  color: monthlyAcceptanceNeedsTotal <= 6 ? "#166534" : "#92400e",
-                  background: monthlyAcceptanceNeedsTotal <= 6 ? "#f0fdf4" : "#fffbeb",
-                  border: `1px solid ${monthlyAcceptanceNeedsTotal <= 6 ? "#bbf7d0" : "#fde68a"}`,
+                  color: "#166534",
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
                   borderRadius: 6,
                   padding: 8,
                 }}>
-                  Selected Acceptance Needs total: {monthlyAcceptanceNeedsTotal}/6.
-                  {monthlyAcceptanceNeedsTotal <= 6
-                    ? " Enabled generation treats these as minimum mains-only requirements."
-                    : " This cannot run as-is because paste-weighted candidates contain only six mains."}
+                  Selected Acceptance Needs total: {monthlyAcceptanceNeedsTotal} of up to 8.
+                  {" "}Counts are ceilings on the six mains, so each candidate plays six of the numbers you described.
+                  {monthlyAcceptanceNeedsTotal >= 6
+                    ? " Mains are taken only from the buckets you selected."
+                    : " Buckets you have not selected stay open until the total reaches six."}
                 </div>
               </>
             ) : (
@@ -970,8 +976,8 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
                   ? "Stage IDM bucket mix must total exactly six mains."
                   : needsMonthlyAcceptanceNeedsState
                     ? "Monthly Acceptance Needs is unavailable from Monthly Draws Summary."
-                    : needsMonthlyAcceptanceNeedsPossible
-                      ? "Monthly Acceptance Needs must total six mains or fewer."
+                    : needsMonthlyAcceptanceNeedsSelection
+                      ? "Select at least one number in Monthly Draws Summary Acceptance Needs."
                       : "Paste at least six distinct valid numbers to generate."}
           </span>
         )}

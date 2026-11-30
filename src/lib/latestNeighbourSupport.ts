@@ -3,6 +3,7 @@ import { buildPlanningDrawContext } from "./planningDrawContext";
 import { parseDrawDateToEpoch, sortDrawsChronologically } from "./recentDraws";
 import type { MonthlyBucketKey } from "./monthlyDrawSummary";
 import { formatLatestNeighbourExactCounts, type LatestNeighbourExactCounts } from "./latestNeighbourExactCounts";
+import type { NeighbourProfileCountScope } from "./latestNeighbourProfileQuotas";
 
 export const LATEST_NEIGHBOUR_SUPPORT_TRACE_TAG = "LD±1";
 
@@ -44,6 +45,18 @@ export interface LatestNeighbourSupportOptions {
   excludedNumbers?: readonly number[];
   planningLastDrawOverride?: boolean;
   planningNow?: Date | string;
+  /**
+   * Which of a candidate's numbers the rule counts. "mains" is the six a standard entry plays
+   * and is the default, because a neighbour landing in a slot the buyer never plays cannot help
+   * their entry. "all8" counts the whole generated row and is the draw-shaped reading.
+   */
+  countScope?: NeighbourProfileCountScope;
+  /**
+   * Default-off: allocate the requested candidates across the joint +/-1 / +/-2 profiles in
+   * proportion to how often each profile occurred in the history window, the same way odd/even
+   * ratio quotas work. Construction only; an observed share is not a chance of recurrence.
+   */
+  profileQuotas?: { enabled: boolean };
 }
 
 export interface LatestNeighbourSupportTarget {

@@ -387,7 +387,7 @@ describe("generatePasteWeightedCandidates", () => {
     expect(result.warnings).toContain("Stage IDM bucket mix must total exactly six mains before it can filter paste-weighted candidates.");
   });
 
-  it("enforces literal Monthly Acceptance Needs as minimum mains-only bucket counts", () => {
+  it("enforces Monthly Acceptance Needs as ceilings on the six played numbers", () => {
     const input = Array.from({ length: 45 }, (_, index) => index + 1).join(",");
     const buckets = monthlyBuckets({
       undrawn: [1, 2, 3, 4, 5, 6],
@@ -427,13 +427,16 @@ describe("generatePasteWeightedCandidates", () => {
     expect(result.monthlyAcceptanceNeedsSummary?.targetCounts).toEqual([2, 1, 0, 0, 0, 0, 0, 0, 0]);
     for (const candidate of result.candidates) {
       const counts = countCandidateBuckets(candidate.main, buckets);
-      expect(counts[0]).toBeGreaterThanOrEqual(2);
-      expect(counts[1]).toBeGreaterThanOrEqual(1);
-      expect(candidate.trace).toContain("Monthly Acceptance Needs matched literal minimum bucket requirements.");
+      // Ceilings, not floors: at most 2 undrawn and at most 1 once-drawn among the played six.
+      expect(counts[0]).toBeLessThanOrEqual(2);
+      expect(counts[1]).toBeLessThanOrEqual(1);
+      // The selection totals 3, below an entry, so the unselected buckets stay open.
+      expect(counts.reduce((sum, value) => sum + value, 0)).toBe(6);
+      expect(candidate.trace).toContain("Monthly Acceptance Needs: played six sit within the selected bucket ceilings.");
     }
   });
 
-  it("warns honestly when Monthly Acceptance Needs exceed six mains", () => {
+  it("accepts a selection of more than six, because the counts are ceilings", () => {
     const input = Array.from({ length: 45 }, (_, index) => index + 1).join(",");
     const result = generatePasteWeightedCandidates(input, {
       candidateCount: 4,
@@ -461,7 +464,36 @@ describe("generatePasteWeightedCandidates", () => {
       },
     });
 
-    expect(result.candidates).toEqual([]);
-    expect(result.warnings).toContain("Monthly Acceptance Needs requirements sum to 7, but paste-weighted candidates contain only six mains.");
+    // Seven numbers selected across two buckets. Under the old minimum reading this was declared
+    // impossible; as ceilings it is satisfiable, and a candidate plays six of the ten numbers
+    // described. Those two buckets hold ten pasted numbers, so there is ample headroom.
+    expect(result.candidates.length).toBeGreaterThan(0);
+    expect(result.warnings.join(" ")).not.toContain("only six mains");
+    const buckets = monthlyBuckets({ undrawn: [1, 2, 3, 4], times1: [5, 6, 7], times2: [8, 9, 10] });
+    for (const candidate of result.candidates) {
+      const counts = countCandidateBuckets(candidate.main, buckets);
+      expect(counts[0]).toBeLessThanOrEqual(4);
+      expect(counts[1]).toBeLessThanOrEqual(3);
+      // The selection totals seven, so mains come only from the two selected buckets.
+      expect(counts[2]).toBe(0);
+    }
+  });
+
+  it("warns when the ceilings leave room for fewer than six mains", () => {
+    const result = generatePasteWeightedCandidates("1,2,3,8,9,10", {
+      candidateCount: 4,
+      rng: seededRng(9292),
+      constraints: {
+        monthlyAcceptanceNeeds: {
+          enabled: true,
+          bucketSets: monthlyBuckets({ undrawn: [1, 2, 3], times1: [8, 9, 10] }),
+          targetCounts: {
+            undrawn: 2, times1: 2, times2: 0, times3: 0, times4: 0,
+            times5: 0, times6: 0, times7: 0, times8: 0,
+          },
+        },
+      },
+    });
+    expect(result.warnings.join(" ")).toContain("leave room for only 4 of the six mains");
   });
 });

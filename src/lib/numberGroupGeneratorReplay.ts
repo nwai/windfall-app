@@ -93,7 +93,7 @@ export function scoreNumberGroupReplayRows(rows: readonly CandidateSet[], target
   const mains = new Set(target.main), supps = new Set(target.supp), all = new Set([...mains, ...supps]);
   return rows.map(row => ({ main: [...row.main], supp: [...row.supp], mainHits: row.main.filter(n => mains.has(n)).length,
     ticketSuppHits: row.main.filter(n => supps.has(n)).length, eightHits: [...row.main, ...row.supp].filter(n => all.has(n)).length,
-    division: computeWeekdayWindfallPrizeDivision(row.main, [], mains, supps) }));
+    division: computeWeekdayWindfallPrizeDivision(row.main, mains, supps) }));
 }
 
 function metricsFor(rows: NumberGroupReplayOutcome[], attempts: number): NumberGroupReplayMetrics {

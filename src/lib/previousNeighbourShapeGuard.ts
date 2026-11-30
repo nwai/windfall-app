@@ -207,15 +207,27 @@ export function buildPreviousNeighbourShapeProfile(
   };
 }
 
+/**
+ * Scores a candidate against the previous draw for the observe-only columns.
+ *
+ * `countScope` governs the CANDIDATE only. The neighbour cloud is always built from all eight of
+ * the previous draw's numbers, because all eight were really drawn and all eight are therefore
+ * real evidence of where the next draw sat. Those are two different questions and must not share
+ * one switch: sourcing the cloud from six would discard half the previous draw, while counting
+ * eight of the candidate credits it for slots a standard entry never plays.
+ *
+ * "mains" counts the six a standard entry plays and is what the panel uses.
+ * "mains-plus-supps" counts the whole generated row, which is the draw-shaped reading.
+ */
 export function annotateCandidateWithPreviousNeighbourShape(
   candidate: CandidateSet,
   previousDraw: Draw | null | undefined,
-  scope: PreviousNeighbourShapeScope = "mains-plus-supps",
+  countScope: PreviousNeighbourShapeScope = "mains-plus-supps",
 ): CandidateSet {
   if (!previousDraw) return candidate;
   const profile = buildPreviousNeighbourShapeProfile(
-    numbersForScope(previousDraw, scope),
-    scope === "mains" ? candidate.main : [...candidate.main, ...candidate.supp],
+    numbersForScope(previousDraw, "mains-plus-supps"),
+    countScope === "mains" ? [...candidate.main] : [...candidate.main, ...candidate.supp],
   );
 
   return {
@@ -236,10 +248,10 @@ export function annotateCandidateWithPreviousNeighbourShape(
 export function annotateCandidatesWithPreviousNeighbourShape(
   candidates: CandidateSet[],
   previousDraw: Draw | null | undefined,
-  scope: PreviousNeighbourShapeScope = "mains-plus-supps",
+  countScope: PreviousNeighbourShapeScope = "mains-plus-supps",
 ): CandidateSet[] {
   if (!previousDraw) return candidates;
-  return candidates.map((candidate) => annotateCandidateWithPreviousNeighbourShape(candidate, previousDraw, scope));
+  return candidates.map((candidate) => annotateCandidateWithPreviousNeighbourShape(candidate, previousDraw, countScope));
 }
 
 export function buildPreviousNeighbourShapeDistribution(

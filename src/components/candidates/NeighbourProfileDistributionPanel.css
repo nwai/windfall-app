@@ -1,0 +1,11 @@
+.neighbour-profile-distribution { margin-top: 8px; font-size: 12px; line-height: 1.5; color: #334155; }
+.neighbour-profile-distribution__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.neighbour-profile-distribution__toggle { display: flex; align-items: center; gap: 8px; font-weight: 800; }
+.neighbour-profile-distribution__summary { margin-top: 6px; color: #465366; }
+.neighbour-profile-distribution__note { margin-top: 6px; color: #475569; font-size: 11px; }
+.neighbour-profile-distribution__table { margin-top: 8px; border-collapse: collapse; font-size: 11px; }
+.neighbour-profile-distribution__table caption { text-align: left; padding-bottom: 4px; color: #475569; font-size: 11px; }
+.neighbour-profile-distribution__table th,
+.neighbour-profile-distribution__table td { border: 1px solid #e2e8f0; padding: 2px 8px; text-align: right; }
+.neighbour-profile-distribution__table th { background: #f8fafc; font-weight: 700; }
+.neighbour-profile-distribution__row--dropped td { color: #a52b22; }

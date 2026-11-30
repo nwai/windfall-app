@@ -50,6 +50,35 @@ describe("previousNeighbourShapeGuard", () => {
     expect(annotated.previousNeighbourPlusTwoHits).toBe(2);
   });
 
+  it("counts only the played six when asked, while still sourcing the cloud from all eight drawn numbers", () => {
+    // 20 and 35 are supplementaries of the previous draw. They must still seed the cloud: 34 is
+    // -1 of 35 and 22 is +2 of 20, so dropping them would lose real evidence.
+    const previous = draw("2026-06-10", [11, 33, 37, 15, 31, 1], [20, 35]);
+    const candidate: CandidateSet = { main: [20, 5, 34, 22, 13, 14], supp: [12, 29] };
+
+    const played = annotateCandidateWithPreviousNeighbourShape(candidate, previous, "mains");
+    const wholeRow = annotateCandidateWithPreviousNeighbourShape(candidate, previous, "mains-plus-supps");
+
+    // 12 and 29 are both neighbours, and both sit in slots a standard entry never plays.
+    expect(played.previousNeighbourHits).toBe(4);
+    expect(wholeRow.previousNeighbourHits).toBe(6);
+    // The cloud is the same size either way, because it comes from the draw, not the candidate.
+    expect(played.previousNeighbourTargetCount).toBe(wholeRow.previousNeighbourTargetCount);
+
+    // A previous draw whose supplementaries are stripped would give a smaller cloud. Passing
+    // "mains" must not do that.
+    const mainsOnlyPrevious = draw("2026-06-10", [11, 33, 37, 15, 31, 1], []);
+    const starved = annotateCandidateWithPreviousNeighbourShape(candidate, mainsOnlyPrevious, "mains");
+    expect(starved.previousNeighbourTargetCount).toBeLessThan(played.previousNeighbourTargetCount!);
+  });
+
+  it("leaves the numbers and the default basis untouched", () => {
+    const previous = draw("2026-06-10", [11, 33, 37, 15, 31, 1], [20, 35]);
+    const candidate: CandidateSet = { main: [20, 5, 34, 22, 13, 14], supp: [12, 29] };
+    const explicit = annotateCandidateWithPreviousNeighbourShape(candidate, previous, "mains-plus-supps");
+    expect(annotateCandidateWithPreviousNeighbourShape(candidate, previous)).toEqual(explicit);
+  });
+
   it("allocates exact quota counts from empirical hit distributions", () => {
     const quotas = allocatePreviousNeighbourShapeQuotas(10, [
       { count: 0, observed: 1 },

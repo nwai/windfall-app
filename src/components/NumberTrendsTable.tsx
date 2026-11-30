@@ -8,6 +8,12 @@ import { formatIsoDateAsMdyy, normalizeHistoryDate } from "../lib/drawHistoryRev
 import { HigField, InfoHelp } from "./shared/HigControls";
 import { NumberTrendMovementReplay } from "./NumberTrendMovementReplay";
 import { calculateNumberTrendRate, NUMBER_TREND_WEEK_DRAW_WINDOW, NUMBER_TREND_MONTH_DRAW_WINDOW } from "../lib/numberTrendMovement";
+import {
+  buildNeighbourProfileCloud,
+  describeNeighbourSources,
+  neighbourBadgeFor,
+  NEIGHBOUR_BADGE_LABELS,
+} from "../lib/latestNeighbourProfileQuotas";
 
 export { NUMBER_TREND_WEEK_DRAW_WINDOW, NUMBER_TREND_MONTH_DRAW_WINDOW } from "../lib/numberTrendMovement";
 
@@ -54,6 +60,7 @@ export function NumberTrendsTable({
   onExcludeToggle,
   onTrendSelectToggle,
   onTrace,
+  latestNeighbourDraw,
 }: {
   trends?: NumberTrend[];
   onToggle?: (n: number) => void;
@@ -70,8 +77,18 @@ export function NumberTrendsTable({
   onExcludeToggle?: (n: number) => void;
   onTrendSelectToggle?: (n: number) => void;
   onTrace?: (line: string) => void;
+  /**
+   * The latest real draw, used only to mark which numbers are ±1/±2 of it. All eight of its
+   * numbers seed the cloud, because all eight were really drawn. Omit it to hide the markers.
+   */
+  latestNeighbourDraw?: Draw | null;
 }) {
   const sourceId = useId();
+  const neighbourCloud = useMemo(() => {
+    if (!latestNeighbourDraw) return null;
+    const numbers = [...latestNeighbourDraw.main, ...(latestNeighbourDraw.supp ?? [])];
+    return numbers.length > 0 ? buildNeighbourProfileCloud(numbers) : null;
+  }, [latestNeighbourDraw]);
   const [historySource, setHistorySource] = useState<"window" | "all">("window");
   const [rankMetric, setRankMetric] = useState<TrendRankMetric>("delta");
   const [trendComparison, setTrendComparison] = useState<"source" | "13">("source");
@@ -346,6 +363,10 @@ export function NumberTrendsTable({
                 const empiricalMember = empiricalDroughtNumbers === undefined ? undefined : empiricalDroughtSet.has(trend.number);
                 const droughtDescriptionId = `${sourceId}-drought-${trend.number}`;
                 const rankDescriptionId = `${sourceId}-rank-${trend.number}`;
+                const neighbourDescriptionId = `${sourceId}-neighbour-${trend.number}`;
+                const neighbourBadge = neighbourCloud ? neighbourBadgeFor(trend.number, neighbourCloud) : null;
+                const neighbourDetail = neighbourCloud && neighbourBadge
+                  ? describeNeighbourSources(trend.number, neighbourCloud) : null;
                 const ariaLabel = isUserExcluded
                   ? `Number ${trend.number} is unavailable because it is excluded`
                   : isExternalOnly
@@ -369,7 +390,7 @@ export function NumberTrendsTable({
                     data-user-excluded={isUserExcluded ? "true" : undefined}
                     aria-pressed={isSelected}
                     aria-label={ariaLabel}
-                    aria-describedby={`${droughtDescriptionId} ${rankDescriptionId}`}
+                    aria-describedby={`${droughtDescriptionId} ${rankDescriptionId}${neighbourBadge ? ` ${neighbourDescriptionId}` : ""}`}
                     disabled={isExternalOnly || isUserExcluded}
                     title={title}
                     style={{ "--number-trend-color": arrowColor } as React.CSSProperties}
@@ -384,6 +405,17 @@ export function NumberTrendsTable({
                       <span className="windfall-number-trend-row__status">
                         {isUserExcluded ? "Excluded" : isExternalOnly ? externalSelectedLabel : isSelected ? "Forced" : "Available"}
                       </span>
+                      {neighbourBadge && (
+                        <span
+                          className="windfall-number-trend-row__neighbour"
+                          data-neighbour={neighbourBadge}
+                          id={neighbourDescriptionId}
+                          title={`${neighbourDetail}${latestNeighbourDraw?.date ? ` (${latestNeighbourDraw.date})` : ""}. Descriptive only: being a ±1/±2 neighbour is not evidence that this number is more likely to be drawn.`}
+                          aria-label={`${neighbourDetail}. Descriptive only, not a next-draw probability.`}
+                        >
+                          {NEIGHBOUR_BADGE_LABELS[neighbourBadge]}
+                        </span>
+                      )}
                     </span>
 
                     <span className="windfall-number-trend-row__metrics" aria-label={`Trend counts for number ${trend.number}`}>
@@ -430,6 +462,13 @@ export function NumberTrendsTable({
       <div className="windfall-number-trends__note">
         Δ 3→{comparisonLabel} (pp) = (3D count / {recentDrawCount}) − ({useSourceComparison ? "All" : "13D"} count / {comparisonDrawCount}), multiplied by 100.
         {" "}Uses {recentDrawCount} and {comparisonDrawCount} available draws in this source. Positive = heating; negative = cooling. Descriptive, not a next-draw probability.
+        {neighbourCloud && <>
+          {" "}A ±1 or ±2 marker under a number's status means it sits that far from one of the latest
+          draw's eight numbers; ±1 &amp; ±2 means both, from different sources. The marker is
+          descriptive. The cloud covers {neighbourCloud.union.size} of the 45 numbers, and drawn numbers land
+          on it at about the rate chance alone predicts, so a marker is not evidence that a number is
+          more likely to be drawn.
+        </>}
       </div>
       </>}
     </section>

@@ -102,7 +102,7 @@ const scoreAssignment = (numbers: readonly number[], pair: readonly number[], ta
     uniqueHits: numbers.filter(number => mainSet.has(number) || suppSet.has(number)).length,
     mainHits: main.filter(number => mainSet.has(number)).length,
     suppHits: pair.filter(number => suppSet.has(number)).length,
-    division: computeWeekdayWindfallPrizeDivision(main, [], mainSet, suppSet),
+    division: computeWeekdayWindfallPrizeDivision(main, mainSet, suppSet),
     numericalTie: false, noEvidenceFallback: false,
   };
 };

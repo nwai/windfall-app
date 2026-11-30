@@ -250,9 +250,20 @@ const sameCounts = (left: readonly number[], right: readonly number[]): boolean 
   left.length === right.length && left.every((value, index) => value === right[index])
 );
 
-const countsMeetMinimums = (actualCounts: readonly number[], minimumCounts: readonly number[]): boolean => (
-  minimumCounts.every((minimum, index) => actualCounts[index] >= minimum)
-);
+/**
+ * Monthly Acceptance Needs counts read as CAPS on the six played numbers, matching the main
+ * generator. A selection can describe a whole eight-number draw while a candidate plays six, so
+ * the counts are ceilings. Buckets the user did not click are closed once the selection totals
+ * six or more, and free below that. See lib/monthlyEntryCaps.ts.
+ */
+const countsWithinCaps = (actualCounts: readonly number[], capCounts: readonly number[]): boolean => {
+  const clickedTotal = capCounts.reduce((sum, value) => sum + value, 0);
+  if (clickedTotal === 0) return true;
+  const clickedBucketsOnly = clickedTotal >= MAIN_COUNT;
+  return capCounts.every((cap, index) => (
+    cap > 0 ? (actualCounts[index] ?? 0) <= cap : !clickedBucketsOnly || (actualCounts[index] ?? 0) === 0
+  ));
+};
 
 const stageIdmConstraintWarnings = (
   eligibleNumbers: readonly number[],
@@ -296,21 +307,24 @@ const monthlyAcceptanceNeedsConstraintWarnings = (
     warnings.push("Monthly Acceptance Needs bucket data is unavailable, so the paste-weighted filter cannot run.");
     return warnings;
   }
-  if (total > MAIN_COUNT) {
-    warnings.push(`Monthly Acceptance Needs requirements sum to ${total}, but paste-weighted candidates contain only six mains.`);
-    return warnings;
-  }
-
   const eligibleBucketCounts = new Array(MONTHLY_BUCKET_KEYS.length).fill(0);
   for (const number of eligibleNumbers) {
     const bucketIndex = bucketIndexForNumber(monthlyAcceptanceNeeds.bucketSets, number);
     if (bucketIndex !== null) eligibleBucketCounts[bucketIndex] += 1;
   }
-  targetCounts.forEach((target, index) => {
-    if (target > eligibleBucketCounts[index]) {
-      warnings.push(`Monthly Acceptance Needs ${bucketLabelForTimes(index)} requires at least ${target} main number${target === 1 ? "" : "s"}, but only ${eligibleBucketCounts[index]} eligible pasted number${eligibleBucketCounts[index] === 1 ? "" : "s"} are available in that bucket.`);
-    }
-  });
+
+  // Counts are caps, so a selection of more than six is no longer impossible: a candidate plays
+  // six of the numbers described. What can still fail is headroom — the capped buckets must
+  // between them hold six of the pasted numbers.
+  const clickedBucketsOnly = total >= MAIN_COUNT;
+  const headroom = targetCounts.reduce((sum, target, index) => (
+    target > 0
+      ? sum + Math.min(target, eligibleBucketCounts[index])
+      : clickedBucketsOnly ? sum : sum + eligibleBucketCounts[index]
+  ), 0);
+  if (headroom < MAIN_COUNT) {
+    warnings.push(`Monthly Acceptance Needs caps leave room for only ${headroom} of the six mains. ${clickedBucketsOnly ? "Paste more numbers from the selected buckets, or select another bucket." : "Paste more numbers from the selected buckets."}`);
+  }
   return warnings;
 };
 
@@ -600,7 +614,30 @@ export function generatePasteWeightedCandidates(
   }
 
   const eligibleNumbers = numbers.filter((number) => isAllowedByExclusions(number, constraints));
-  const fillerNumbers = eligibleNumbers.filter((number) => !forcedNumbers.includes(number));
+  /**
+   * Under Monthly Acceptance Needs, once the selection describes a whole entry the played six may
+   * only come from the selected buckets. Restricting the sampling pool up front matters: leaving
+   * it wide and rejecting afterwards makes a valid line astronomically unlikely to be drawn, so
+   * the feature would look broken rather than constrained.
+   */
+  const monthlyCapAllowedNumbers = (() => {
+    const monthly = constraints.monthlyAcceptanceNeeds;
+    if (!monthly?.enabled || !monthly.bucketSets) return null;
+    const targets = normalizeMonthlyAcceptanceNeedsCounts(monthly.targetCounts);
+    const clickedTotal = targets.reduce((sum, value) => sum + value, 0);
+    if (clickedTotal < MAIN_COUNT) return null;
+    const allowed = new Set<number>();
+    targets.forEach((target, index) => {
+      if (target <= 0) return;
+      const key = MONTHLY_BUCKET_KEYS[index];
+      for (const number of monthly.bucketSets![key] ?? []) allowed.add(number);
+    });
+    return allowed;
+  })();
+  const capScopedNumbers = monthlyCapAllowedNumbers
+    ? eligibleNumbers.filter((number) => monthlyCapAllowedNumbers.has(number))
+    : eligibleNumbers;
+  const fillerNumbers = capScopedNumbers.filter((number) => !forcedNumbers.includes(number));
   const fillerWeights = fillerNumbers.map((number) => (weightByNumber.get(number) ?? 0) * terminalDigitSelectionFactor(number, options.terminalDigitBoost));
   const stageIdmWarnings = stageIdmConstraint?.enabled
     ? stageIdmConstraintWarnings(eligibleNumbers, stageIdmConstraint, stageIdmTargetCounts)
@@ -727,7 +764,7 @@ export function generatePasteWeightedCandidates(
     }
     if (monthlyAcceptanceNeedsConstraint?.enabled && monthlyAcceptanceNeedsConstraint.bucketSets) {
       const acceptanceCounts = countStageIdmBuckets(main, monthlyAcceptanceNeedsConstraint.bucketSets);
-      if (!acceptanceCounts || !countsMeetMinimums(acceptanceCounts, monthlyAcceptanceNeedsTargetCounts)) continue;
+      if (!acceptanceCounts || !countsWithinCaps(acceptanceCounts, monthlyAcceptanceNeedsTargetCounts)) continue;
     }
     const key = main.join(",");
     if (seenCandidates.has(key)) continue;
@@ -741,7 +778,7 @@ export function generatePasteWeightedCandidates(
       trace.push("Stage IDM bucket mix matched as an exact mains-only descriptive quota.");
     }
     if (monthlyAcceptanceNeedsConstraint?.enabled) {
-      trace.push("Monthly Acceptance Needs matched literal minimum bucket requirements.");
+      trace.push("Monthly Acceptance Needs: played six sit within the selected bucket ceilings.");
     }
     candidates.push({
       main,

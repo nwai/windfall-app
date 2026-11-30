@@ -63,6 +63,41 @@ export function buildOddEvenRatioActiveShares(
   );
 }
 
+/**
+ * Which numbers of a row an odd/even ratio is measured over.
+ *
+ * "all8" describes a whole draw (6 mains + 2 supplementaries) and is the right unit for
+ * draw-shaped questions. "mains" describes the six numbers a standard entry plays, and is
+ * the right unit for anything about the line actually bought. The two produce different
+ * alphabets: 4:4 can describe a draw but never a six-number entry.
+ */
+export type OddEvenScope = "mains" | "all8";
+
+export const oddEvenNumbersForScope = (
+  row: { main: number[]; supp?: number[] },
+  scope: OddEvenScope,
+): number[] => (scope === "mains" ? [...row.main] : [...row.main, ...(row.supp ?? [])]);
+
+/**
+ * Observed odd/even ratio distribution of a history window, measured at the given scope.
+ * Counts are of real draws; percent is the share of the window. Descriptive only: an
+ * observed share is not the chance of that ratio appearing next.
+ */
+export function computeOddEvenRatioOptions(
+  history: readonly { main: number[]; supp?: number[] }[],
+  scope: OddEvenScope,
+): { ratio: string; count: number; percent: number }[] {
+  const counts = new Map<string, number>();
+  for (const row of history) {
+    const ratio = oddEvenRatioForNumbers(oddEvenNumbersForScope(row, scope));
+    counts.set(ratio, (counts.get(ratio) ?? 0) + 1);
+  }
+  const total = history.length;
+  return [...counts.entries()]
+    .map(([ratio, count]) => ({ ratio, count, percent: total > 0 ? (count / total) * 100 : 0 }))
+    .sort((left, right) => right.count - left.count || left.ratio.localeCompare(right.ratio));
+}
+
 export const oddEvenRatioForNumbers = (numbers: number[]): string => {
   const odds = numbers.filter((number) => number % 2 !== 0).length;
   return `${odds}:${numbers.length - odds}`;

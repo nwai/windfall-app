@@ -366,7 +366,7 @@ export function scoreWindfallPredictor(snapshot: WindfallPredictorSnapshot, hist
     return { ...row, status: hits === 8 ? "Hit" as const : hits > 0 ? "Partial" as const : "Miss" as const, hits,
       mainHits: row.main.filter(n => actual.main.includes(n)).length, ticketSuppHits: row.main.filter(n => actual.supp.includes(n)).length,
       suppHits: row.supp.filter(n => actual.supp.includes(n)).length,
-      division: computeWeekdayWindfallPrizeDivision(row.main, [], new Set(actual.main), new Set(actual.supp)) };
+      division: computeWeekdayWindfallPrizeDivision(row.main, new Set(actual.main), new Set(actual.supp)) };
   });
   const games = score(snapshot.games), controls = score(snapshot.controls);
   let compositionMatches = true;

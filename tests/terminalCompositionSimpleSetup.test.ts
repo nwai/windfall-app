@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -144,5 +146,68 @@ describe("simple terminal composition flow", () => {
     expect(container.textContent).not.toContain("Undo simple setup");
     expect(container.textContent).toContain("Undo cleared after further terminal changes.");
     expect(button("Apply simple setup").disabled).toBe(false);
+  });
+});
+
+function DefaultsHarness() {
+  // Mirrors the app's startup state for this panel: allocation plan, equal shares,
+  // no all-observed mode, and both shape rules off.
+  const [runs, setRuns] = useState<TerminalRunRuleOptions>({ enabled: false, mode: "allocation", allocationBasis: "equal", selectedRuns: [], runOptions });
+  const [linked, setLinked] = useState(false);
+  const [shapeEnabled, setShapeEnabled] = useState(false);
+  const shapes: TerminalShapeQuotaOptions = { enabled: shapeEnabled, selectedShapes: [], shapeOptions: buildTerminalShapeOptions([]), allocationBasis: "equal" };
+  const simpleSetup = useTerminalSimpleSetup({
+    manualRunMode: runs.mode, manualSelectedRuns: runs.selectedRuns, useAllObservedRuns: !!runs.useAllObservedRuns,
+    manualAllocationBasis: runs.allocationBasis ?? "equal", shapeLinkEnabled: linked, independentShapesEnabled: shapeEnabled,
+    runRulesEnabled: runs.enabled, selectedShapes: [], shapeSelectionMode: "custom", shapeAllocationBasis: "equal",
+  }, settings => {
+    setRuns(old => ({ ...old, mode: settings.manualRunMode, selectedRuns: settings.manualSelectedRuns,
+      useAllObservedRuns: settings.useAllObservedRuns, allocationBasis: settings.manualAllocationBasis }));
+    setLinked(settings.shapeLinkEnabled); setShapeEnabled(settings.independentShapesEnabled);
+  });
+  return React.createElement(TerminalCompositionPlanner, { runs, shapes, linked, bypassed: false, ...context, monthly,
+    selectedRatios: [], observedRatios: [], preview: null, blockers: [],
+    onEnabledChange: enabled => setRuns(old => ({ ...old, enabled })),
+    onIntentChange: (intent: TerminalPlanIntent) => setRuns(old => ({ ...old, mode: intent === "together" ? "requireAll" : "allocation", allocationBasis: intent === "history" ? "history" : "equal" })),
+    onShapeModeChange: (mode: TerminalPlanShapeMode) => { setLinked(mode === "linked"); setShapeEnabled(mode === "independent"); },
+    onRunsChange: selectedRuns => setRuns(old => ({ ...old, selectedRuns })), onRatiosChange: () => {},
+    simpleSetup: { active: simpleSetup.active, canUndo: simpleSetup.canUndo, status: simpleSetup.status,
+      onApply: () => simpleSetup.apply(runs.selectedRuns), onUndo: simpleSetup.undo },
+  });
+}
+
+describe("simple setup at the app's startup settings", () => {
+  it("explains why Apply is inert instead of leaving a dead button", async () => {
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root!.render(React.createElement(DefaultsHarness)));
+    const apply = button("Apply simple setup");
+    // Inert is correct here: the five settings Apply would write are already in place.
+    expect(apply.disabled).toBe(true);
+    const reason = apply.getAttribute("title") ?? "";
+    expect(reason).toContain("nothing to apply");
+    expect(reason).toContain("Use chosen runs");
+    expect(reason).toContain("Shape matching");
+    expect(reason).toContain("Use all observed runs");
+    expect(container.querySelector('[role="status"]')!.textContent).toContain("Apply has nothing to change");
+    // Changing one of the named settings is what releases it.
+    const plan = container.querySelector<HTMLSelectElement>('[aria-label="Terminal composition plan"]')!;
+    await act(async () => { plan.value = "history"; plan.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(button("Apply simple setup").disabled).toBe(false);
+    expect(button("Apply simple setup").getAttribute("title")).toBe(null);
+  });
+
+  it("keeps the help badge out of the row's flexible-text rule so it stays circular", async () => {
+    const css = readFileSync(resolve(process.cwd(), "src/components/TerminalCompositionPlanner.css"), "utf8");
+    // A bare `span` selector here outranks .windfall-help-mark's own `flex: none`,
+    // which stretched the 24px round badge into an oval.
+    expect(css).not.toMatch(/\.terminal-composition-planner__simple\s+span\s*\{/);
+    expect(css).toContain(".terminal-composition-planner__simple-note { flex: 1 1 280px; }");
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root!.render(React.createElement(DefaultsHarness)));
+    const row = container.querySelector(".terminal-composition-planner__simple")!;
+    expect(row.querySelector(".terminal-composition-planner__simple-note")).not.toBe(null);
+    const marks = [...row.querySelectorAll(".windfall-help-mark")];
+    expect(marks.length).toBeGreaterThan(0);
+    expect(marks.every(mark => !mark.classList.contains("terminal-composition-planner__simple-note"))).toBe(true);
   });
 });

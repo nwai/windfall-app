@@ -412,7 +412,9 @@ describe("PredictionJournalPanel", () => {
     expect(html).toContain("Hit");
     expect(html).toContain("Replay prize Div1");
     expect(html).toContain("Open this journal entry to inspect how these numbers were chosen.");
-    expect(html).toContain("6 main · 2 supp");
+    // The entry plays six numbers: all six match the drawn mains, so Div1. The 44 and 45
+    // recorded alongside them are not played, so they earn no supplementary hits.
+    expect(html).toContain("6 main · 0 supp");
     expect(wrapper.querySelector("[data-testid='latest-draw-replay-number-1']")?.getAttribute("data-latest-draw-role")).toBe("main");
     expect(wrapper.querySelector("[data-testid='latest-draw-replay-number-44']")?.getAttribute("data-latest-draw-role")).toBe("supp");
     expect(wrapper.querySelector("[data-testid='latest-draw-replay-hit-prediction-panel-latest-replay-active-34']")?.getAttribute("data-latest-draw-role")).toBe("main");
@@ -512,7 +514,8 @@ describe("PredictionJournalPanel", () => {
     expect(replay?.textContent).toContain("Post-draw replay only");
     expect(replay?.textContent).toContain("D1 · 6/3/26");
     expect(replay?.textContent).toContain("Prize Div1");
-    expect(replay?.textContent).toContain("6 main · 2 supp");
+    // Six played numbers match the drawn mains; the recorded 42 and 43 are not played.
+    expect(replay?.textContent).toContain("6 main · 0 supp");
     expect(replay?.textContent).toContain("M 4, 5, 6, 7, 8, 9 · S 42, 43");
 
     await act(async () => {

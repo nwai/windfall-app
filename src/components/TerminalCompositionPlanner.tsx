@@ -50,7 +50,11 @@ export default function TerminalCompositionPlanner(props: Props) {
       <label><input type="checkbox" checked={runs.enabled} disabled={props.busy} onChange={event => props.onEnabledChange(event.target.checked)} />Use terminal run rules</label>
     </div>
     {props.simpleSetup && <div className="terminal-composition-planner__simple">
-      <HigButton size="compact" disabled={props.busy || props.simpleSetup.active} onClick={props.simpleSetup.onApply}>Apply simple setup</HigButton>
+      <HigButton size="compact" disabled={props.busy || props.simpleSetup.active}
+        title={props.simpleSetup.active
+          ? "Already set up this way, so there is nothing to apply. It becomes available once you change \u201cUse chosen runs\u201d, \u201cShape matching\u201d or \u201cUse all observed runs\u201d below."
+          : undefined}
+        onClick={props.simpleSetup.onApply}>Apply simple setup</HigButton>
       {props.simpleSetup.canUndo && <HigButton size="compact" disabled={props.busy} onClick={props.simpleSetup.onUndo}>Undo simple setup</HigButton>}
       <InfoHelp label="About applying and undoing simple setup">
         Apply changes only terminal run allocation, all-observed mode and shape-rule switches. It keeps run choices, odd/even ratios,
@@ -63,9 +67,9 @@ export default function TerminalCompositionPlanner(props: Props) {
         {props.simpleSetup.status === "restored" ? "Previous terminal setup restored."
           : props.simpleSetup.status === "invalidated" ? "Undo cleared after further terminal changes."
           : props.simpleSetup.status === "applied" ? "Simple setup applied."
-          : "Simple setup active."}
+          : "Simple setup is already the current configuration, so Apply has nothing to change."}
       </strong>}
-      <span>Equal run shares across games; any compatible shape. Keeps your run choices, odd/even ratios, inclusions, exclusions and the On/Off switch unchanged.</span>
+      <span className="terminal-composition-planner__simple-note">Equal run shares across games; any compatible shape. Keeps your run choices, odd/even ratios, inclusions, exclusions and the On/Off switch unchanged.</span>
     </div>}
     <div className="terminal-composition-planner__controls">
       <label>Use chosen runs <select aria-label="Terminal composition plan" value={intent} disabled={props.busy || !!runs.useAllObservedRuns} onChange={event => props.onIntentChange(event.target.value as TerminalPlanIntent)}>

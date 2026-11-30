@@ -80,7 +80,7 @@ const computeStoredLineCollision = (
   const mainHits = storedLineMain.filter((number) => drawnMain.has(number)).length;
   const suppHits = storedLineSupp.filter((number) => drawnSupp.has(number)).length;
   if (storedLineSupp.length === 0 && storedLineMain.length === 6) {
-    const division = computeWeekdayWindfallPrizeDivision(storedLineMain, [], drawnMain, drawnSupp);
+    const division = computeWeekdayWindfallPrizeDivision(storedLineMain, drawnMain, drawnSupp);
     if (division === "Div1" || division === "Div2") return { division, mainHits, suppHits: storedLineMain.filter(number => drawnSupp.has(number)).length };
   }
   if (mainHits === 6) return { division: "Div1", mainHits, suppHits };
