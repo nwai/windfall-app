@@ -11,6 +11,7 @@ import { PREDICTION_JOURNAL_UPDATED_EVENT } from "../lib/predictionJournal";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 import { PredictionSelectionReasonOptions } from "./PredictionSelectionReasonOptions";
 import { PredictionJournalGamesDraft, type PlayedGamesDraftValue } from "./PredictionJournalGamesDraft";
+import { describePredictionNumberSources, type PredictionNumberSourceInput } from "../lib/predictionNumberSources";
 import { PredictionGameReview } from "./PredictionGameInspection";
 import { PredictionGroupCoverageReview } from "./PredictionGroupCoverageReview";
 import { looksLikePastedGameRows, preparePredictionGameHistory } from "../lib/predictionGameHistory";
@@ -88,6 +89,8 @@ export interface PredictionJournalPanelProps {
   viewEntriesRequestId?: number;
   captureSession?: PredictionCaptureSession | null;
   onSimulateGame?: (numbers: number[]) => void;
+  /** Panels holding numbers now, recorded per number on each line saved from the journal. */
+  lineNumberSources?: readonly PredictionNumberSourceInput[];
   onSimulatePredictorGame?: (game: PredictorGame) => void;
 }
 
@@ -816,6 +819,9 @@ const renderPredictionCaptureScorecard = (
                       <td style={{ padding: "7px 8px", borderBottom: "1px solid #edf2f7", minWidth: 210, maxWidth: 320, whiteSpace: "normal" }}>
                         {game?.selectionReasonOverride !== undefined ? "Custom: " : "Shared: "}
                         {game ? formatPredictionSelectionReasons(predictionCaptureGameReasons(batch, game)) || "No reasons recorded" : "Unavailable"}
+                        {game?.numberSources ? <div style={{ marginTop: 4, fontSize: 11, color: "#64748b", lineHeight: 1.35 }}>
+                          {describePredictionNumberSources(game.numberSources)}
+                        </div> : null}
                       </td>
                     </tr>
                   );
@@ -1915,6 +1921,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
   viewEntriesRequestId,
   captureSession,
   onSimulateGame,
+  lineNumberSources,
   onSimulatePredictorGame,
 }) => {
   const [entries, setEntries] = useState<PredictionJournalEntry[]>(() => (
@@ -2746,6 +2753,7 @@ export const PredictionJournalPanel: React.FC<PredictionJournalPanelProps> = ({
           initialInputs={gamesDraftSeed?.inputs ?? editingEntry?.inputs}
           initialReviewStatus={gamesDraftSeed ? "notReviewed" : normalizeReviewStatus(editingEntry?.reviewStatus)}
           initialGamePrizeReports={editingEntry?.gamePrizeReports}
+          numberSources={lineNumberSources}
           now={now}
           onSave={handleSavePlayedGames}
           onSimulateGame={onSimulateGame}

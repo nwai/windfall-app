@@ -29,6 +29,7 @@ import {
 import type { Draw } from "../types";
 import NeighbourCloudMap from "./NeighbourCloudMap";
 import { latestRealDrawNumbers } from "../lib/latestNeighbourProfileQuotas";
+import { buildNeighbourUsageFacts, describeNeighbourUsageFacts } from "../lib/neighbourUsageFacts";
 import type { LatestNeighbourSupportMode } from "../lib/latestNeighbourSupport";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 import LatestNeighbourLearningAuditCard from "./LatestNeighbourLearningAuditCard";
@@ -42,8 +43,9 @@ interface PreviousNeighbourBacktestPanelProps {
   atlasAnalysis: PreviousNeighbourCountShapeAtlasAnalysis;
   scope: PreviousNeighbourScope;
   onScopeChange: (scope: PreviousNeighbourScope) => void;
-  directionalLookback: 1 | 2;
-  onDirectionalLookbackChange: (lookback: 1 | 2) => void;
+  /** The one switch for every ±1/±2 rule the generator applies. */
+  rulesEnabled: boolean;
+  onRulesEnabledChange: (enabled: boolean) => void;
   atlasHistorySource: PreviousNeighbourAtlasHistorySource;
   onAtlasHistorySourceChange: (source: PreviousNeighbourAtlasHistorySource) => void;
   planningTargetDate?: string;
@@ -65,7 +67,6 @@ const SCOPE_OPTIONS: Array<{ value: PreviousNeighbourScope; label: string }> = [
 const WARMUP_OPTIONS = [20, 50, 100];
 const POOL_OPTIONS = [100, 200, 500];
 const SELECTED_OPTIONS = [10, 20, 50];
-const DIRECTIONAL_LOOKBACK_OPTIONS = [1, 2] as const;
 
 const formatNumber = (value: number | null, digits = 2): string => (
   value == null ? "-" : value.toFixed(digits)
@@ -1511,8 +1512,8 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
   atlasAnalysis,
   scope,
   onScopeChange,
-  directionalLookback,
-  onDirectionalLookbackChange,
+  rulesEnabled,
+  onRulesEnabledChange,
   atlasHistorySource,
   onAtlasHistorySourceChange,
   planningTargetDate,
@@ -1525,6 +1526,16 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
   excludedNumbers = [],
   onToggleUserSelectedNumber,
 }) => {
+  // The ±1/±2 build reads the immediately preceding draw only. This was selectable between one
+  // and two draws; a two-draw cloud covers most of the field and is a different measurement from
+  // the one the rules act on, so the two can no longer disagree.
+  const directionalLookback = 1;
+  // Measured from the full real history, so a short window cannot move the figures shown beside
+  // the switch.
+  const neighbourUsageFacts = useMemo(
+    () => buildNeighbourUsageFacts(fullHistory.length ? fullHistory : draws, scope === "mains" ? "mains" : "all8"),
+    [fullHistory, draws, scope],
+  );
   const [warmupPairs, setWarmupPairs] = useState(50);
   const [candidatePoolSize, setCandidatePoolSize] = useState(200);
   const [selectedPerDraw, setSelectedPerDraw] = useState(20);
@@ -1575,6 +1586,33 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
           onToggleNumber={onToggleUserSelectedNumber}
         />
       </div>
+      <div style={{ ...cardStyle, display: "grid", gap: 8, borderLeft: `4px solid ${rulesEnabled ? "#166534" : "#94a3b8"}` }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 800 }}>
+          <input
+            type="checkbox"
+            name="neighbourRulesEnabled"
+            checked={rulesEnabled}
+            onChange={(event) => onRulesEnabledChange(event.target.checked)}
+          />
+          Use ±1/±2 neighbour rules in candidate generation
+          <span style={{
+            fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.5,
+            color: rulesEnabled ? "#166534" : "#475569",
+            background: rulesEnabled ? "#f0fdf4" : "#f1f5f9",
+            border: `1px solid ${rulesEnabled ? "#bbf7d0" : "#cbd5e1"}`,
+            borderRadius: 999, padding: "3px 8px",
+          }}>{rulesEnabled ? "On" : "Off"}</span>
+        </label>
+        <p style={{ margin: 0, color: "#4b5563", maxWidth: 820, lineHeight: 1.45 }}>
+          This is the only switch for the ±1/±2 rules. It sets all three at once in Composition &amp; Recency:
+          the eligibility screen, the sampling boost and the observed-profile matching. They follow it and cannot be
+          set apart from it. The cloud is always built from the <strong>immediately preceding draw</strong>.
+        </p>
+        <p style={{ margin: 0, color: "#4b5563", maxWidth: 820, lineHeight: 1.45, fontSize: 12 }}>
+          {describeNeighbourUsageFacts(neighbourUsageFacts)}
+        </p>
+      </div>
+
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
         <div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1626,18 +1664,6 @@ export const PreviousNeighbourBacktestPanel: React.FC<PreviousNeighbourBacktestP
           >
             {SCOPE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        </HigField>
-        <HigField label="±1/±2 lookback" help="Sets how many previous draws build the cloud in the draw-by-draw audit and the Atlas.">
-          <select
-            name="previousNeighbourDirectionalLookback"
-            value={directionalLookback}
-            onChange={(event) => onDirectionalLookbackChange(Number(event.target.value) as 1 | 2)}
-            style={selectStyle}
-          >
-            {DIRECTIONAL_LOOKBACK_OPTIONS.map((value) => (
-              <option key={value} value={value}>Previous {value} draw{value === 1 ? "" : "s"}</option>
             ))}
           </select>
         </HigField>

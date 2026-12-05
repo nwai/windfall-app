@@ -124,6 +124,7 @@ export interface GenerateCandidatesResult {
     repeatUnion: number;
     latestNeighbourSupport: number;
     latestNeighbourProfile: number;
+    suppExcluded: number;
     strictDroughtQuota: number;
     empiricalDroughtQuota: number;
     trendRatio: number;
@@ -275,6 +276,13 @@ export function generateCandidates(
   samplingAuditOptions?: GeneratorSamplingAuditOptions,
   selectedTerminalRule?: SelectedTerminalRule,
   terminalDigitBoost?: TerminalDigitSelectionBoost,
+  /**
+   * Numbers the user has barred from the two supplementary slots only. They remain fully
+   * available to the played six. Manual only, never applied automatically: a number's chance of
+   * being drawn as a supplementary is 2/45 in every draw whatever it did earlier, so the app
+   * makes no claim here and simply honours the setting.
+   */
+  suppExcludedNumbers?: readonly number[],
 ): GenerateCandidatesResult {
   if (terminalDigitBoost) traceSetter(terminalDigitBoostTrace("Main generator", terminalDigitBoost, "sampling weight for eligible mains and supps"));
 
@@ -338,6 +346,7 @@ export function generateCandidates(
     repeatUnion: 0,
     latestNeighbourSupport: 0,
     latestNeighbourProfile: 0,
+    suppExcluded: 0,
     strictDroughtQuota: 0,
     empiricalDroughtQuota: 0,
     trendRatio: 0,
@@ -1064,6 +1073,19 @@ export function generateCandidates(
   const suppBasePool = Array.from({ length: 45 }, (_, i) => i + 1)
     .filter(n => !fullExcludedSet.has(n) && !(monthlyUndrawnSet?.has(n)));
 
+  // Barred from the supplementary slots only. Kept separate from suppBasePool because that pool
+  // doubles as the general availability pool for feasibility checks and for the exact-count plan,
+  // where these numbers are still perfectly eligible.
+  const suppExcludedSet = new Set((suppExcludedNumbers ?? []).filter(
+    n => Number.isInteger(n) && n >= 1 && n <= 45,
+  ));
+  const suppDrawPool = suppExcludedSet.size > 0
+    ? suppBasePool.filter(n => !suppExcludedSet.has(n))
+    : suppBasePool;
+  if (suppExcludedSet.size > 0) {
+    traceSetter(`[TRACE] Supp-only exclusions: ${[...suppExcludedSet].sort((a, b) => a - b).join(", ")} barred from the two supplementary slots, still available to the played six; ${suppDrawPool.length} numbers remain for supp slots. Manual setting: a number is a supplementary with chance 2/45 in every draw regardless of what it did earlier.`);
+  }
+
   const exactNeighbourPlan = latestNeighbourExactCounts
     ? buildLatestNeighbourExactCountPlan(latestNeighbourSupport, latestNeighbourExactCounts, suppBasePool) : null;
   const initialNeighbourAllocation = exactNeighbourPlan?.allocationsFor(forcedClean);
@@ -1096,21 +1118,36 @@ export function generateCandidates(
     });
     const repeatedAllowed = repeatedTerminalDigitFamilyRule?.scope === "mainAndSupp"
       ? (count: number) => !violatesRepeatedTerminalDigitFamilyRule(count, repeatedTerminalDigitFamilyRule) : undefined;
-    for (const requested of new Set([num, terminalRunRuleOptions?.finalRequested ?? terminalShapeQuotaOptions?.finalRequested ?? num])) {
+    // Only the count the user actually asked for is a hard requirement. `num` is that count
+    // multiplied by the over-generation factor, which is an internal sampling convenience: a pool
+    // of 8000 asks for 8000 distinct quota slots, and the joint odd/even x run composition space
+    // may hold fewer. Treating that as a conflict aborted runs whose real request of 4 was
+    // comfortably feasible, so a short pool is now traced and sampled rather than blocked.
+    const finalTarget = terminalRunRuleOptions?.finalRequested ?? terminalShapeQuotaOptions?.finalRequested ?? num;
+    for (const requested of new Set([num, finalTarget])) {
+      const poolOnly = requested !== finalTarget;
       const ratios = buildOddEvenRatioQuotas(requested, selectedOddEvenRatios, ratioOptions);
       const shapes: Record<string, number> = terminalShapeQuotaOptions?.enabled ? buildTerminalShapeQuotas(requested, terminalShapeQuotaOptions) : { "*": requested };
       const vectorNumbers = (vector: number[]) => vector.flatMap((count, digit) => count ? [digit || 10] : []);
       const feasible = compositionFeasibleCount(requested, ratios, shapes, suppBasePool, forcedClean, bounds, repeatedAllowed,
         (vector) => matchesSelectedTerminalVector(vector, selectedTerminalRule)
           && (!terminalRunRuleOptions?.enabled || satisfiesTerminalRunRule(vectorNumbers(vector), terminalRunRuleOptions)));
-      if (feasible < requested) return blocked(`Joint odd/even and terminal ${terminalRunRuleOptions?.enabled ? "run/shape" : "shape"} quotas are structurally incompatible for ${requested} candidates (${feasible}/${requested} feasible), considering exclusions, forced numbers, ending-digit counts and full-eight repeated-family rules`);
+      if (feasible < requested) {
+        const detail = `Joint odd/even and terminal ${terminalRunRuleOptions?.enabled ? "run/shape" : "shape"} quotas are structurally incompatible for ${requested} candidates (${feasible}/${requested} feasible), considering exclusions, forced numbers, ending-digit counts and full-eight repeated-family rules`;
+        if (!poolOnly) return blocked(detail);
+        traceSetter(`[TRACE] Over-generation pool capped by the composition space: ${detail}. The requested ${finalTarget} ${finalTarget === 1 ? "candidate is" : "candidates are"} unaffected; only the internal pool is smaller than the ${num} requested by the over-generation factor.`);
+      }
       if (runAllocation && terminalRunRuleOptions) {
         const targets = buildTerminalRunQuotas(requested, terminalRunRuleOptions);
         const runFeasible = compositionFeasibleCount(requested, ratios, targets, suppBasePool, forcedClean, bounds, repeatedAllowed,
           (vector) => matchesSelectedTerminalVector(vector, selectedTerminalRule)
             && (!terminalShapeQuotaOptions?.enabled || !!shapes[vector.filter(Boolean).sort((a, b) => b - a).join("+")]),
           (vector) => selectedMaximalRuns(vectorNumbers(vector), terminalRunRuleOptions));
-        if (runFeasible < requested) return blocked(`Odd/even and exact terminal run allocations are structurally incompatible for ${requested} candidates (${runFeasible}/${requested} feasible). Review selected runs, ratios and hard number rules`);
+        if (runFeasible < requested) {
+          const detail = `Odd/even and exact terminal run allocations are structurally incompatible for ${requested} candidates (${runFeasible}/${requested} feasible). Review selected runs, ratios and hard number rules`;
+          if (!poolOnly) return blocked(detail);
+          traceSetter(`[TRACE] Over-generation pool capped by the run allocation space: ${detail}. The requested ${finalTarget} ${finalTarget === 1 ? "candidate is" : "candidates are"} unaffected.`);
+        }
       }
     }
     if (terminalShapeQuotaOptions?.enabled) traceSetter(`[TRACE] Terminal shape quotas ON: ${Object.entries(shapeQuotas).map(([shape, count]) => `${shape}=${count}`).join(", ")}; all 8 numbers; ${terminalShapeQuotaOptions.allocationBasis === "equal" ? "equal manual shares (not historical support)" : "real WFMQYH count shares"}; jointly allocated with odd/even. Other filters may still cause shortfalls.`);
@@ -1291,7 +1328,7 @@ export function generateCandidates(
       }
       if (main.length < 6) { stats.exclusions++; continue; }
       const usedSet = new Set([...main, ...supp]);
-      const suppPool = suppBasePool.filter(n => !usedSet.has(n));
+      const suppPool = suppDrawPool.filter(n => !usedSet.has(n));
       supp = [...supp, ...drawWeightedUnique(suppPool, 2 - supp.length, true)];
       if (supp.length < 2) { stats.exclusions++; continue; }
     } else if (digitWidthTargets.enabled && digitWidthTargets.scope === "mainAndSupp") {
@@ -1324,7 +1361,7 @@ export function generateCandidates(
 
         const candidateMain = [...main, ...drawnMain];
         const usedAfterMain = new Set([...candidateMain, ...supp]);
-        const suppPool = suppBasePool.filter((n) => !usedAfterMain.has(n));
+        const suppPool = suppDrawPool.filter((n) => !usedAfterMain.has(n));
         const drawnSupp = drawDigitWidthConstrainedUnique(
           suppPool,
           suppSingleDigitsNeeded,
@@ -1377,7 +1414,7 @@ export function generateCandidates(
 
       // Build supp pool (exclude already used; static exclusions already removed in suppBasePool)
       const usedSet = new Set([...main, ...supp]);
-      const suppPool = suppBasePool.filter(n => !usedSet.has(n));
+      const suppPool = suppDrawPool.filter(n => !usedSet.has(n));
       const drawnSupp = drawWeightedUnique(suppPool, 2 - supp.length, true);
       supp = [...supp, ...drawnSupp];
       if (supp.length < 2) { stats.exclusions++; continue; }
@@ -1391,6 +1428,13 @@ export function generateCandidates(
     if (monthlyEntryCapRule && monthlyBucketOptions?.buckets
       && !entryMeetsMonthlyCaps(main, monthlyBucketOptions.buckets, monthlyEntryCapRule)) {
       stats.monthlyCaps++;
+      continue;
+    }
+
+    if (suppExcludedSet.size > 0 && supp.some(n => suppExcludedSet.has(n))) {
+      // Reachable from the exact-count neighbour branch, which fills all eight slots together and
+      // then splits them, so the restricted supp pool above cannot catch it there.
+      stats.suppExcluded++;
       continue;
     }
 
@@ -1757,6 +1801,9 @@ export function generateCandidates(
     traceSetter(
       `[TRACE] Repeated Terminal Digit Families rule: ${formatRepeatedTerminalDigitFamilyRule(repeatedTerminalDigitFamilyRule)} rejects=${stats.repeatedTerminalFamilies}; accepted repeated-family count ${familyCounts} (${(familyCounts / acceptedCandidateCount).toFixed(2)} per candidate)`
     );
+  }
+  if (suppExcludedSet.size > 0 && stats.suppExcluded > 0) {
+    traceSetter(`[TRACE] Supp-only exclusions: rejected ${stats.suppExcluded} row(s) that put a barred number in a supp slot. Only the exact-count neighbour mode builds supp slots that way; every other path draws supps from the restricted pool.`);
   }
   if (neighbourProfilePlan) {
     const accepted = Object.entries(neighbourProfileQuotaCounts)

@@ -2,14 +2,20 @@ import React from "react";
 import { buildOddEvenRatioActiveShares } from "../lib/oddEvenRatios";
 import { terminalShapeShares } from "../lib/terminalShapeQuotas";
 import { terminalRunShares } from "../lib/terminalDigitRuns";
-import type { PredictorCompositionPreview, PredictorCompositionTargets } from "../lib/predictorComposition";
+import { describePredictorCompositionSelections, type PredictorCompositionInput, type PredictorCompositionPreview, type PredictorCompositionTargets } from "../lib/predictorComposition";
 import { InfoHelp } from "./shared/HigControls";
 
 interface Props {
   enabled: boolean; available: boolean; plan: PredictorCompositionPreview | null; error: string | null;
   count: number; running: boolean; onEnabled: (enabled: boolean) => void;
+  /** The live selections, so what the checkbox would apply is readable before it is switched on. */
+  selections?: PredictorCompositionInput;
 }
-export function PredictorCompositionControls({ enabled, available, plan, error, count, running, onEnabled }: Props) {
+export function PredictorCompositionControls({ enabled, available, plan, error, count, running, onEnabled, selections }: Props) {
+  // Shown whether or not the checkbox is on: the plan only exists once it is, and this is the
+  // list the user would otherwise have to remember.
+  const constraintRows = describePredictorCompositionSelections(selections);
+  const activeFamilies = constraintRows.filter(row => row.applies);
   const shares: PredictorCompositionTargets | null = plan ? { ratios: buildOddEvenRatioActiveShares(plan.settings.ratios, plan.settings.ratioOptions),
     shapes: terminalShapeShares(plan.settings.shapes), runs: terminalRunShares(plan.settings.runs) } : null;
   const groupNames = { ratios: "Odd/even", shapes: "Terminal shape", runs: "Terminal run" };
@@ -22,6 +28,20 @@ export function PredictorCompositionControls({ enabled, available, plan, error, 
       The suggested count is the smallest verified count from 4 to 40 that gives every selected allocation category at least one game. Joint quotas, forced numbers and exclusions are checked together. Percentages use largest-remainder rounding, not exact fractional games. This is a representation check, not an optimal playing count or a predictive advantage.
       A structural check cannot guarantee distinct six-main rows; bounded construction can still fail. No settings are silently relaxed. Suggestions and unplayed controls share the same count and quotas. More games mean broader coverage, not stronger evidence.
     </InfoHelp></div>
+    {constraintRows.length ? <div className="windfall-predictor__composition-selections" aria-label="Composition constraints currently selected">
+      <p className="windfall-predictor__composition-selections-lead">
+        {activeFamilies.length
+          ? `This checkbox would apply ${activeFamilies.length} of 3 constraint families: ${activeFamilies.map(row => row.family).join(", ")}.`
+          : "No composition constraint is currently selected, so this checkbox would restrict nothing."}
+      </p>
+      <dl>
+        {constraintRows.map(row => <React.Fragment key={row.family}>
+          <dt data-applies={row.applies}>{row.family}</dt>
+          <dd>{row.detail}</dd>
+        </React.Fragment>)}
+      </dl>
+      <p className="windfall-predictor__fine">These three families are all this checkbox applies. Other generator controls are not used by the Predictor, so their absence here is not an omission.</p>
+    </div> : null}
     {!enabled ? <p>Off · four games without composition quotas.</p> : error ? <p role="alert">{error}</p> : !plan ? <p role="status">Checking joint allocations...</p> : <>
       <p>{plan.settings.sourceDates.length} valid real WFMQYH composition draws{plan.settings.sourceDates.length ? ` · ${plan.settings.sourceDates[0]} to ${plan.settings.sourceDates[plan.settings.sourceDates.length - 1]}` : ""}.
         {plan.settings.linked ? " Shape shares use the matching selected-run history." : " Shape choices remain independent."}</p>

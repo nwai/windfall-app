@@ -56,6 +56,10 @@ export interface StrictDroughtQuotaAdvice {
   reason: string;
   traceLabel: string;
   trials: number;
+  /** Standard error of `averageHits` under chance, for the replay slice these trials came from. */
+  averageHitStandardError: number;
+  /** Standard error of `oneToThreeHitRate` under chance, for the same slice. */
+  oneToThreeStandardError: number;
   averageHits: number;
   expectedRandomAverageHits: number;
   oneToThreeHitRate: number;
@@ -76,6 +80,10 @@ export interface EmpiricalDroughtQuotaAdvice {
   reason: string;
   traceLabel: string;
   trials: number;
+  /** Standard error of `averageHits` under chance, for the replay slice these trials came from. */
+  averageHitStandardError: number;
+  /** Standard error of `oneToThreeHitRate` under chance, for the same slice. */
+  oneToThreeStandardError: number;
   averageHits: number;
   expectedRandomAverageHits: number;
   oneToThreeHitRate: number;
@@ -182,6 +190,31 @@ function expectedRandomAtLeast(shortlistSize: number, minCount: number): number 
   return total;
 }
 
+// Standard error of a mean lift, under the null that each trial's hit count is a
+// hypergeometric draw against that trial's own shortlist size. Trials are distinct
+// target draws, so their variances add. A shortlist can be a different size in each
+// trial, which is why the per-trial variances are summed rather than scaled from one
+// size. Returns 0 for an empty slice, which callers must treat as "no evidence".
+function averageHitStandardError(shortlistSizes: readonly number[]): number {
+  if (!shortlistSizes.length) return 0;
+  const variance = shortlistSizes.reduce((sum, size) => {
+    const held = Math.max(0, Math.min(LOTTERY_NUMBER_COUNT, Math.round(size)));
+    const share = held / LOTTERY_NUMBER_COUNT;
+    return sum
+      + DRAW_SIZE * share * (1 - share) * (LOTTERY_NUMBER_COUNT - DRAW_SIZE) / (LOTTERY_NUMBER_COUNT - 1);
+  }, 0);
+  return Math.sqrt(variance) / shortlistSizes.length;
+}
+
+function oneToThreeStandardError(shortlistSizes: readonly number[]): number {
+  if (!shortlistSizes.length) return 0;
+  const variance = shortlistSizes.reduce((sum, size) => {
+    const rate = expectedRandomOneToThree(size);
+    return sum + rate * (1 - rate);
+  }, 0);
+  return Math.sqrt(variance) / shortlistSizes.length;
+}
+
 function summarizeDroughtQuotaCounts(
   records: Array<{ hitCount: number; shortlistSize: number }>,
   maxMinCount: number = 8,
@@ -246,9 +279,12 @@ function summarizeRecords(records: StrictDroughtBacktestRecord[]) {
   const expectedRandomZero = records.reduce((sum, record) => sum + hypergeometricProbability(record.shortlist.length, 0), 0);
   const expectedRandomBand = records.reduce((sum, record) => sum + expectedRandomOneToThree(record.shortlist.length), 0);
   const oneToThreeCount = distribution["1"] + distribution["2"] + distribution["3"];
+  const shortlistSizes = records.map((record) => record.shortlist.length);
 
   return {
     trials,
+    averageHitStandardError: averageHitStandardError(shortlistSizes),
+    oneToThreeStandardError: oneToThreeStandardError(shortlistSizes),
     distribution,
     averageHits: trials ? totalHits / trials : 0,
     expectedRandomAverageHits: trials ? expectedRandomHits / trials : 0,
@@ -404,6 +440,8 @@ export function buildEmpiricalDroughtQuotaAdvice(
       : `Needs at least ${minHistory} baseline draws for a no-lookahead empirical hazard replay.`,
     traceLabel: "Empirical drought quota advice: unavailable",
     trials: 0,
+    averageHitStandardError: 0,
+    oneToThreeStandardError: 0,
     averageHits: 0,
     expectedRandomAverageHits: 0,
     oneToThreeHitRate: 0,
@@ -438,6 +476,9 @@ export function buildEmpiricalDroughtQuotaAdvice(
   const oneToThreeLift = oneToThreeHitRate - expectedRandomOneToThreeHitRate;
   const zeroHitRate = records.filter((record) => record.hitCount === 0).length / trials;
   const expectedRandomZeroHitRate = randomZeroRate / trials;
+  const shortlistSizes = records.map((record) => record.shortlistSize);
+  const averageHitSe = averageHitStandardError(shortlistSizes);
+  const oneToThreeSe = oneToThreeStandardError(shortlistSizes);
   const countSummaries = summarizeDroughtQuotaCounts(records);
   const recommendedMinCount = chooseSupportedCount(countSummaries, currentShortlistSize);
   const shouldApplyQuota = recommendedMinCount > 0;
@@ -461,6 +502,8 @@ export function buildEmpiricalDroughtQuotaAdvice(
       ? `Empirical drought quota advice: ${confidence} · low-count minimum ${recommendedMinCount} from current top ${currentShortlistSize}`
       : "Empirical drought quota advice: observe only",
     trials,
+    averageHitStandardError: averageHitSe,
+    oneToThreeStandardError: oneToThreeSe,
     averageHits,
     expectedRandomAverageHits,
     oneToThreeHitRate,

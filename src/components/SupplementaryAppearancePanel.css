@@ -42,3 +42,23 @@
   .supp-appearance-scroll .windfall-table-sort-button { min-height: 44px; }
   .supp-appearance-scroll .supp-appearance-number-button { min-height: 44px; }
 }
+
+.supp-appearance-bar-head { white-space: nowrap; }
+.supp-appearance-bar-cell { text-align: center; }
+
+.supp-appearance-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #7a8899;
+  cursor: pointer;
+  user-select: none;
+}
+
+tr[data-supp-barred="true"] .supp-appearance-bar { color: var(--wf-main-number, #c62828); }
+tr[data-supp-barred="true"] .supp-appearance-number { text-decoration: line-through; }

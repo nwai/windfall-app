@@ -1,6 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Draw } from "../types";
 import { portfolioIsoDate } from "../lib/evidencePortfolio";
+import {
+  MONTH_END_POCKET_HYPOTHESIS_DATE, buildMonthEndPocketCounter, describeMonthEndPocketCounter,
+} from "../lib/monthEndPocketTrials";
 import { BLANK_SPACE_HORIZONS, summarizeBlankSpaceAudits, type BlankSpaceAnalysis, type BlankSpaceAudit, type BlankSpaceDepth, type BlankSpaceHorizon, type BlankSpacePocket } from "../lib/dgaBlankSpace";
 import type { BlankSpaceWorkerRequest, BlankSpaceWorkerResponse } from "../workers/dgaBlankSpaceWorker";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
@@ -73,6 +76,8 @@ function PocketView({ analysis, horizon, globalIndices }: { analysis: BlankSpace
     {label}{sort.key === key ? sort.descending ? " ↓" : " ↑" : ""}
   </button>;
   const summary = analysis.summary.find(row => row.horizon === horizon)!.result;
+  // A standing count, so the trials accumulate without anyone having to remember to look.
+  const monthEnd = useMemo(() => buildMonthEndPocketCounter(analysis), [analysis]);
   const groups = useMemo(() => Array.from({ length: 14 }, (_, i) => {
     const ordinal = i + 1;
     return { ordinal, result: summarizeBlankSpaceAudits(rows.filter(row => row.targetOrdinal === ordinal)) };
@@ -94,7 +99,28 @@ function PocketView({ analysis, horizon, globalIndices }: { analysis: BlankSpace
       <div><span>Exact fair-draw reference</span><strong>{percent(summary.expectedEmpty)}</strong><small>Accounts for projected width at each step</small></div>
       <div><span>Drought-matched comparison</span><strong>{summary.matchedChecks ? `${percent(summary.matchedPocketEmpty / summary.matchedChecks)} vs ${percent(summary.matchedControlEmpty / summary.matchedChecks)}` : "Unavailable"}</strong><small>Pockets vs reference · same {summary.matchedChecks} checks</small></div>
     </div>
-    <p className="blank-space__note">One check is one frozen pocket. Checks can share cells and future draws; they are not independent evidence. These exploratory rates are not calibrated forecasts. {rows.filter(row => !row.complete).length} checks are pending or leave the number field and are excluded from the summary.</p>
+    <p className="blank-space__note">One check is one frozen pocket. Checks can share cells and future draws; they are not independent evidence. These exploratory rates are not calibrated forecasts. {rows.filter(row => !row.complete).length} checks are pending or leave the number field and are excluded from the summary.
+      A longer forward check is not a stronger test: the observed rate and the fair-draw reference both fall towards zero as the horizon grows, because a wider span of draws is nearly certain to intrude somewhere, and more projections drift off the 1-45 field and are discarded. On this history both rates are already at 0.0% by +13. Read each horizon against its own fair reference, never against another horizon's.</p>
+
+    <section className="blank-space__section" aria-label="Month-end pocket hypothesis">
+      <h4>Month-end hypothesis · standing count</h4>
+      <p>Written down {MONTH_END_POCKET_HYPOTHESIS_DATE}: a pocket still alive at the last draw of a month is terminated at the first draw of the next. One month-end is one trial however many pockets were alive there, because a single draw decides them all.</p>
+      <div className="blank-space__summary" aria-label="Month-end hypothesis counts">
+        <div><span>Since it was written down</span><strong>{monthEnd.after.allTerminated}/{monthEnd.after.trials}</strong><small>the only trials that can test it</small></div>
+        <div><span>Ordinary draw, for comparison</span><strong>{percent(monthEnd.baseline.rate)}</strong><small>{monthEnd.baseline.allTerminated}/{monthEnd.baseline.trials} cutoffs away from a month end</small></div>
+        <div><span>Before it was written down</span><strong>{monthEnd.before.allTerminated}/{monthEnd.before.trials}</strong><small>produced the idea, so not evidence for it</small></div>
+      </div>
+      <p className="blank-space__note">{describeMonthEndPocketCounter(monthEnd)}</p>
+      {monthEnd.trials.length ? <div className="blank-space__scroll">
+        <table><caption>Every month-end in this source that had a live pocket</caption>
+          <thead><tr><th>Month-end</th><th>Decided by</th><th>Pockets</th><th>Outcome</th><th>Counts as</th></tr></thead>
+          <tbody>{monthEnd.trials.map(trial => <tr key={trial.cutoff}>
+            <th scope="row">{trial.cutoff}</th><td>{trial.nextDraw}</td><td>{trial.pockets}</td>
+            <td>{trial.allTerminated ? "all terminated" : "one survived"}</td>
+            <td>{trial.era === "after" ? "evidence" : "idea only"}</td>
+          </tr>)}</tbody></table>
+      </div> : <p>No month-end in this source had a live pocket, so there is nothing to count yet.</p>}
+    </section>
 
     <section className="blank-space__section" aria-label="Current blank pockets">
       <h4>Current pockets · cutoff {analysis.draws[analysis.draws.length - 1]?.date ?? "unavailable"}</h4>
@@ -106,13 +132,13 @@ function PocketView({ analysis, horizon, globalIndices }: { analysis: BlankSpace
           </HigButton>;
         })}
       </div>
-      {!analysis.latest.length && <p>No bounded empty corridor meets the three-draw, two-number minimum at this cutoff. No replacement region was invented.</p>}
+      {!analysis.latest.length && <p>No bounded empty corridor meets the three-draw, two-number minimum at this cutoff. No replacement region was invented. The most recent pocket from earlier in the history is shown below instead, headed "Historical pocket", so its last D column is older than the latest draw.</p>}
     </section>
 
     {audit && <section ref={inspectionSection} id={inspectionId} tabIndex={-1} className="blank-space__section blank-space__inspection" aria-label="Inspected blank pocket">
       <h4>{audit.pocket.cutoffIndex === analysis.draws.length - 1 ? "Current pocket" : "Historical pocket"} · {audit.pocket.cutoff} · numbers {pocketBounds(audit.pocket)}</h4>
       <p>Observed span {audit.pocket.depthLimited ? "at least " : ""}{audit.pocket.contour.length} draws · {audit.pocket.area} blank cells · frozen drift {driftLabel(audit.pocket.drift)} · <strong>{stateLabel(audit)}</strong>.</p>
-      <p className="blank-space__note">Blue = observed empty contour; outlined M/S = bounding hits. Hatched + columns = frozen projection, not observed emptiness. M = main (red), S = supplementary (green), ? = no result. The width is held constant; drift follows only the last observed midpoint movement, capped at one number per draw. Not every possible irregular pocket is captured.</p>
+      <p className="blank-space__note">Blue = observed empty contour; outlined M/S = bounding hits. A D column heading is that draw's chronological number in the full loaded real history, not its position in this pocket, the month or the history window, so the last D column is this pocket's own last draw and need not be the newest draw on record. Hatched + columns = frozen projection, not observed emptiness. M = main (red), S = supplementary (green), ? = no result. The width is held constant; drift follows only the last observed midpoint movement, capped at one number per draw. Not every possible irregular pocket is captured.</p>
       <PocketMap analysis={analysis} audit={audit} globalIndices={globalIndices} />
       <div className="blank-space__scroll">
         <table><caption>Frozen projection · target month has {audit.monthLength} scheduled draws; first target D{audit.targetOrdinal}</caption>

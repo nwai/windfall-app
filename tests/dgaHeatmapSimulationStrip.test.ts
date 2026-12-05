@@ -183,9 +183,20 @@ describe("DGA heatmap simulation strip wiring", () => {
     expect(gridStart).toBeGreaterThanOrEqual(0);
     expect(visualizerStart).toBeGreaterThan(gridStart);
     expect(visualizerEnd).toBeGreaterThan(visualizerStart);
-    expect(visualizerBlock).toContain("gridToolbar={simScrollOriginY !== null");
+    // The return control has a permanent slot above the grid: it is disabled rather than absent
+    // when there is nowhere to return from, so a missing button can never be confused with a
+    // lost scroll position. It used to be rendered only while armed.
+    expect(visualizerBlock).not.toContain("gridToolbar={simScrollOriginY !== null");
+    expect(visualizerBlock).toContain("disabled={simScrollOriginY === null}");
+    expect(visualizerBlock).toContain("Armed when you Simulate in DGA");
+    expect(visualizerBlock).toContain("Nothing to return from yet");
     expect(visualizerBlock).toContain("scrollBackToOrigin");
     expect(visualizerBlock).toContain("↑ Back");
+
+    // And the return clamps to the page as it stands, since it can be shorter than when the
+    // position was recorded.
+    expect(appSource).toContain("Math.max(0, document.documentElement.scrollHeight - window.innerHeight)");
+    expect(appSource).toContain("Math.min(simScrollOriginY, maxTop)");
 
     const visualizerSource = readDgaVisualizerSource();
     expect(visualizerSource).toContain('{gridToolbar ? <div data-testid="dga-grid-toolbar"');

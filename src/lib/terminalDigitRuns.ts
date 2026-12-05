@@ -193,3 +193,151 @@ export function terminalRunAvailabilityError(options: TerminalRunRuleOptions, av
       adjacent.length ? `forced ending ${adjacent.join(", ")} extends this exact run` : null].filter(Boolean).join("; ")})`;
   }).join("; ")}` : null;
 }
+
+export interface TerminalRunForceability {
+  /** Endings that would lengthen a selected exact run, and so cannot be forced. */
+  blockedEndings: number[];
+  /** Which selected runs each blocked ending would extend. */
+  blockedBy: Record<number, string[]>;
+  forceableEndings: number[];
+  /** Eligible numbers that can still be forced without destroying a selected run. */
+  forceableNumbers: number[];
+}
+
+/**
+ * Which numbers can still be forced alongside the selected exact runs.
+ *
+ * An exact maximal run is destroyed by a number whose ending sits immediately before its first
+ * digit or immediately after its last, because the digits then form a longer run. Each selected
+ * run therefore closes two endings (circular, so 9 and 0 are adjacent), and selections overlap
+ * quickly: six runs can close nine of the ten endings between them. This is pure feasibility
+ * arithmetic from the run definition, with no claim about what is drawn.
+ */
+export function terminalRunForceability(
+  options: Pick<TerminalRunRuleOptions, "enabled" | "selectedRuns">,
+  available: readonly number[],
+): TerminalRunForceability {
+  const blockedBy: Record<number, string[]> = {};
+  if (options.enabled) {
+    for (const run of options.selectedRuns) {
+      const digits = run.split("-").map(Number);
+      if (digits.some(digit => !Number.isInteger(digit))) continue;
+      for (const ending of [(digits[0] + 9) % 10, (digits[digits.length - 1] + 1) % 10]) {
+        blockedBy[ending] = [...(blockedBy[ending] ?? []), run];
+      }
+    }
+  }
+  const blockedEndings = Object.keys(blockedBy).map(Number).sort((a, b) => a - b);
+  const blocked = new Set(blockedEndings);
+  return {
+    blockedEndings,
+    blockedBy,
+    forceableEndings: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(digit => !blocked.has(digit)),
+    forceableNumbers: [...available].filter(n => !blocked.has(n % 10)).sort((a, b) => a - b),
+  };
+}
+
+export interface TerminalRunForceabilityChoice {
+  /** The selected runs this choice keeps, in the order they were selected. */
+  keptRuns: string[];
+  /** The selected runs it gives up, including any the eligible pool cannot satisfy at all. */
+  droppedRuns: string[];
+  blockedEndings: number[];
+  forceableEndings: number[];
+  forceableNumbers: number[];
+}
+
+export interface TerminalRunForceabilityPlan {
+  /** Every selected run the eligible pool can satisfy, which is what the app uses now. */
+  current: TerminalRunForceabilityChoice | null;
+  /**
+   * The trade-off, best first: each entry keeps as many selected runs as any choice can while
+   * leaving at least that many numbers forceable. Every entry after the first keeps strictly
+   * fewer runs and leaves strictly more numbers forceable, so there is no entry that is worse
+   * than another on both counts.
+   */
+  frontier: TerminalRunForceabilityChoice[];
+  /** Selected runs with no eligible number for one of their digits; these block generation outright. */
+  unsatisfiableRuns: string[];
+}
+
+const ALL_ENDINGS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+const runAdjacentEndings = (run: string): [number, number] | null => {
+  const digits = run.split("-").map(Number);
+  if (!digits.length || digits.some((digit) => !Number.isInteger(digit))) return null;
+  return [(digits[0] + 9) % 10, (digits[digits.length - 1] + 1) % 10];
+};
+
+/**
+ * What the selected exact runs cost in forceable numbers, and which subsets cost less.
+ *
+ * Each selected run closes the two endings either side of it, so selections stack up fast: the
+ * cost of a selection is the union of those pairs, and giving up one run buys back an ending only
+ * when no other kept run closes it too. The search is exact rather than greedy, and cheap, because
+ * the only thing that decides the forceable count is which of the ten endings end up closed: for
+ * each of the 1024 possible closed sets, every selected run whose own pair falls inside that set
+ * can be kept at no extra cost, which gives the largest valid subset for that set directly.
+ *
+ * Feasibility arithmetic from the run definition only. Nothing here weighs one run above another
+ * on evidence, and dropping a run makes no claim about what will be drawn: a smaller selection is
+ * a weaker constraint on the candidates, not a better prediction.
+ */
+export function terminalRunForceabilityPlan(
+  options: TerminalRunRuleOptions,
+  available: readonly number[],
+): TerminalRunForceabilityPlan {
+  const empty: TerminalRunForceabilityPlan = { current: null, frontier: [], unsatisfiableRuns: [] };
+  if (!options.enabled) return empty;
+  const selected = [...new Set(options.selectedRuns)].filter((run) => runAdjacentEndings(run) !== null);
+  if (!selected.length) return empty;
+
+  const present = new Set(available.map((number) => number % 10));
+  const satisfiable = selected.filter((run) => run.split("-").map(Number).every((digit) => present.has(digit)));
+  const unsatisfiableRuns = selected.filter((run) => !satisfiable.includes(run));
+
+  const describe = (kept: readonly string[]): TerminalRunForceabilityChoice => {
+    const blocked = new Set(kept.flatMap((run) => runAdjacentEndings(run) as [number, number]));
+    return {
+      keptRuns: [...kept],
+      droppedRuns: selected.filter((run) => !kept.includes(run)),
+      blockedEndings: ALL_ENDINGS.filter((ending) => blocked.has(ending)),
+      forceableEndings: ALL_ENDINGS.filter((ending) => !blocked.has(ending)),
+      forceableNumbers: [...available].filter((number) => !blocked.has(number % 10)).sort((left, right) => left - right),
+    };
+  };
+  const valid = (kept: readonly string[]) =>
+    kept.length > 0 && !terminalRunSelectionError({ ...options, selectedRuns: [...kept] });
+
+  const bestForKeptCount = new Map<number, TerminalRunForceabilityChoice>();
+  const seen = new Set<string>();
+  for (let mask = 0; mask < 1 << 10; mask += 1) {
+    const kept = satisfiable.filter((run) => {
+      const [before, after] = runAdjacentEndings(run) as [number, number];
+      return (mask & (1 << before)) !== 0 && (mask & (1 << after)) !== 0;
+    });
+    const key = kept.join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!valid(kept)) continue;
+    const choice = describe(kept);
+    const incumbent = bestForKeptCount.get(kept.length);
+    if (!incumbent || choice.forceableNumbers.length > incumbent.forceableNumbers.length) {
+      bestForKeptCount.set(kept.length, choice);
+    }
+  }
+
+  // Best first: most runs kept. Then keep only the entries that actually buy something, so the
+  // list never offers a choice that gives up a run for no extra forceable number.
+  const frontier: TerminalRunForceabilityChoice[] = [];
+  for (const choice of [...bestForKeptCount.values()].sort((left, right) => right.keptRuns.length - left.keptRuns.length)) {
+    const previous = frontier[frontier.length - 1];
+    if (!previous || choice.forceableNumbers.length > previous.forceableNumbers.length) frontier.push(choice);
+  }
+
+  return {
+    current: valid(satisfiable) ? describe(satisfiable) : null,
+    frontier,
+    unsatisfiableRuns,
+  };
+}

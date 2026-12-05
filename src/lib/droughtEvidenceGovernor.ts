@@ -32,6 +32,8 @@ export interface DroughtEvidenceGovernorFamilySummary {
   carryOverNumbers: number[];
   reason: string;
   gatePassed: boolean;
+  /** Which arm carried the gate and how far each lift sits from chance. */
+  gateVerdict: DroughtGateVerdict;
   allowedNumbers: number[];
   oneToThreeHitRate: number;
   expectedRandomOneToThreeHitRate: number;
@@ -90,6 +92,14 @@ export interface BuildDroughtEvidenceGovernorOptions {
 const MAX_NUMBER = 45;
 const MIN_ONE_TO_THREE_LIFT = 0.02;
 const MIN_AVERAGE_HIT_LIFT = 0.1;
+// Those two numbers are floors on effect size, not on evidence. On a short replay
+// slice they are not evidence at all: at the six trials a family can activate on, the
+// 0.1 average-hit floor sits 0.25 standard errors from chance, and a family whose
+// shortlist carries no information clears the gate about 71% of the time (52% at 20
+// trials, 17% at 366). So the arm that carries the gate must also clear this many
+// standard errors of its own lift, which holds the false-pass rate near 3% at every
+// trial count the replay produces. See the audit for the simulation.
+const MIN_LIFT_SIGMA = 2;
 export const DROUGHT_GOVERNOR_MAX_MULTIPLIER = 1.45;
 
 export const DROUGHT_GOVERNOR_BUCKET_LABELS: Record<MonthlyBucketKey, string> = {
@@ -152,6 +162,14 @@ const clamp = (value: number, low: number, high: number): number => Math.max(low
 const round2 = (value: number): number => Number(value.toFixed(2));
 
 const formatPp = (value: number): string => `${(value * 100).toFixed(1)}pp`;
+const formatSignedFixed = (value: number): string => `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
+// A lift in standard errors of itself. Shown beside every lift so that "passed" can
+// never sit next to a lift without the reader seeing how far from chance it is.
+const formatSigma = (value: number): string => `${value >= 0 ? "+" : ""}${value.toFixed(1)}sd`;
+const GATE_ARM_LABELS: Record<DroughtGateArm, string> = {
+  oneToThree: "the 1-3 hit rate",
+  averageHits: "average hits",
+};
 
 const bucketLabelForNumber = (number: number, buckets?: MonthlyBucketSets | null): string => {
   if (!buckets) return "bucket unavailable";
@@ -201,14 +219,39 @@ const empiricalBaseBonusForEvidence = (
   return clamp((confidenceBase + liftBonus) * sourceFactor, 0, 0.2);
 };
 
-const shouldActivate = (
-  advice: Pick<StrictDroughtQuotaAdvice, "shouldApplyQuota" | "oneToThreeLift" | "averageHits" | "expectedRandomAverageHits" | "trials">,
-): boolean => {
+export type DroughtGateArm = "oneToThree" | "averageHits";
+
+export interface DroughtGateVerdict {
+  passed: boolean;
+  /** Which criterion carried the gate, or null when none did. */
+  arm: DroughtGateArm | null;
+  /** Each lift in standard errors of itself. 0 when the slice has no trials. */
+  oneToThreeSigma: number;
+  averageHitSigma: number;
+}
+
+type DroughtGateInput = Pick<
+  StrictDroughtQuotaAdvice,
+  "shouldApplyQuota" | "oneToThreeLift" | "averageHits" | "expectedRandomAverageHits" | "trials"
+  | "averageHitStandardError" | "oneToThreeStandardError"
+>;
+
+export const evaluateDroughtGate = (advice: DroughtGateInput): DroughtGateVerdict => {
   const averageHitLift = advice.averageHits - advice.expectedRandomAverageHits;
-  return advice.shouldApplyQuota
-    && advice.trials > 0
-    && (advice.oneToThreeLift >= MIN_ONE_TO_THREE_LIFT || averageHitLift >= MIN_AVERAGE_HIT_LIFT);
+  const sigma = (lift: number, standardError: number) => standardError > 0 ? lift / standardError : 0;
+  const oneToThreeSigma = sigma(advice.oneToThreeLift, advice.oneToThreeStandardError);
+  const averageHitSigma = sigma(averageHitLift, advice.averageHitStandardError);
+  const eligible = advice.shouldApplyQuota && advice.trials > 0;
+  const carries = (lift: number, floor: number, sigmaValue: number) =>
+    lift >= floor && sigmaValue >= MIN_LIFT_SIGMA;
+  const arm: DroughtGateArm | null = !eligible ? null
+    : carries(advice.oneToThreeLift, MIN_ONE_TO_THREE_LIFT, oneToThreeSigma) ? "oneToThree"
+      : carries(averageHitLift, MIN_AVERAGE_HIT_LIFT, averageHitSigma) ? "averageHits"
+        : null;
+  return { passed: arm !== null, arm, oneToThreeSigma, averageHitSigma };
 };
+
+const shouldActivate = (advice: DroughtGateInput): boolean => evaluateDroughtGate(advice).passed;
 
 const summarizeFamily = (
   family: DroughtEvidenceGovernorFamily,
@@ -232,6 +275,7 @@ const summarizeFamily = (
   carryOverNumbers: eligibleNumbers.filter((number) => carryOverSet.has(number)),
   reason: advice.reason,
   gatePassed: shouldActivate(advice),
+  gateVerdict: evaluateDroughtGate(advice),
   allowedNumbers: [],
   oneToThreeHitRate: advice.oneToThreeHitRate,
   expectedRandomOneToThreeHitRate: advice.expectedRandomOneToThreeHitRate,
@@ -380,7 +424,7 @@ export function buildDroughtEvidenceGovernorProfile(
     : `${modeLabel} · no boost applied`;
   const formatSelection = (buckets: MonthlyBucketKey[]) => buckets.map((key) => BUCKET_LABELS[key]).join(", ") || "none";
   const gates = familySummaries.map((family) =>
-    `${family.family} gate ${family.gatePassed ? "passed" : "not passed"} [${family.sourceLabel}; ${family.trials} trials; 1-3 hits ${(family.oneToThreeHitRate * 100).toFixed(1)}% vs ${(family.expectedRandomOneToThreeHitRate * 100).toFixed(1)}% random; lift ${formatPp(family.oneToThreeLift)}; average ${family.averageHits.toFixed(2)} vs ${family.expectedRandomAverageHits.toFixed(2)}; ${family.boostedNumbers.length}/${family.eligibleNumbers.length} weighted]`,
+    `${family.family} gate ${family.gatePassed ? `passed on ${GATE_ARM_LABELS[family.gateVerdict.arm ?? "averageHits"]}` : "not passed"} [${family.sourceLabel}; ${family.trials} trials; 1-3 hits ${(family.oneToThreeHitRate * 100).toFixed(1)}% vs ${(family.expectedRandomOneToThreeHitRate * 100).toFixed(1)}% random, lift ${formatPp(family.oneToThreeLift)} (${formatSigma(family.gateVerdict.oneToThreeSigma)}); average ${family.averageHits.toFixed(2)} vs ${family.expectedRandomAverageHits.toFixed(2)}, lift ${formatSignedFixed(family.averageHitLift)} (${formatSigma(family.gateVerdict.averageHitSigma)}); needs one arm over its floor (${formatPp(MIN_ONE_TO_THREE_LIFT)} / ${formatSignedFixed(MIN_AVERAGE_HIT_LIFT)}) and past ${MIN_LIFT_SIGMA.toFixed(1)}sd; ${family.boostedNumbers.length}/${family.eligibleNumbers.length} weighted]`,
   ).join("; ");
   const weights = numberDetails.map((detail) =>
     `${detail.number}x${detail.multiplier.toFixed(2)}(${detail.bucketLabel}, ${detail.weightSource})`,

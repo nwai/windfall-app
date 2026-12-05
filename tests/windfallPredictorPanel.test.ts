@@ -77,6 +77,40 @@ describe("Windfall Predictor interface", () => {
     expect(button("Save to journal").disabled).toBe(false);
     expect(container.querySelector('[aria-label^="Windfall Predictor receipt"]')).not.toBeNull();
   });
+  it("lists the composition constraints before the checkbox is ticked, so none has to be remembered", async () => {
+    const compositionInput: PredictorCompositionInput = { history, ratios: ["4:4"], linked: false,
+      shapes: { enabled: true, allocationBasis: "equal", selectedShapes: ["2+2+1+1+1+1"], shapeOptions: [] },
+      runs: { enabled: true, mode: "requireAll", selectedRuns: ["1-2"], runOptions: [] } };
+    await act(async () => root.render(React.createElement(WindfallPredictorPanel,
+      { history, targetDate: target, forced: [], excluded: [], compositionInput, onSave: vi.fn(), onViewJournal: vi.fn() })));
+
+    const optIn = container.querySelector<HTMLInputElement>('fieldset input[type="checkbox"]')!;
+    expect(optIn.checked).toBe(false);
+    const list = container.querySelector<HTMLElement>('[aria-label="Composition constraints currently selected"]')!;
+    // The whole point: readable while the plan does not exist, because the plan is only built
+    // once the checkbox is on.
+    expect(list).toBeTruthy();
+    expect(container.textContent).toContain("Off · four games without composition quotas");
+    expect(list.textContent).toContain("would apply 3 of 3 constraint families");
+    expect(list.textContent).toContain("Allowed ratios: 4:4.");
+    expect(list.textContent).toContain("Allowed shapes: 2+2+1+1+1+1.");
+    expect(list.textContent).toContain("Every game must contain all of: 1-2.");
+    // And it says what it is not, since the Predictor ignores every other generator control.
+    expect(list.textContent).toContain("Other generator controls are not used by the Predictor");
+  });
+
+  it("says plainly when nothing is selected, instead of showing an empty list", async () => {
+    const compositionInput: PredictorCompositionInput = { history, ratios: [], linked: false,
+      shapes: { enabled: false, selectedShapes: [], shapeOptions: [] },
+      runs: { enabled: false, mode: "allocation", selectedRuns: [], runOptions: [] } };
+    await act(async () => root.render(React.createElement(WindfallPredictorPanel,
+      { history, targetDate: target, forced: [], excluded: [], compositionInput, onSave: vi.fn(), onViewJournal: vi.fn() })));
+
+    const list = container.querySelector<HTMLElement>('[aria-label="Composition constraints currently selected"]')!;
+    expect(list.textContent).toContain("No composition constraint is currently selected, so this checkbox would restrict nothing.");
+    expect(list.textContent).toContain("any odd/even ratio is allowed");
+  });
+
   it("keeps four by default, requires explicit count adoption and resets adoption after shared settings change", async () => {
     vi.stubGlobal("Worker",RealModelWorker);
     const compositionInput: PredictorCompositionInput = {history,ratios:[],linked:false,

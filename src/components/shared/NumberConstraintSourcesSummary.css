@@ -39,3 +39,22 @@
   .windfall-number-constraint-sources .windfall-info-help__button { min-height: 44px; }
   .windfall-number-constraint-sources .windfall-info-help__button { min-width: 44px; }
 }
+
+.windfall-number-constraint-sources__line-reset {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e6ecf4;
+}
+
+.windfall-number-constraint-sources__also {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 1.4;
+}

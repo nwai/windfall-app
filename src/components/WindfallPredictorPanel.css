@@ -42,3 +42,28 @@
   .windfall-predictor .windfall-hig-button, .windfall-predictor__composition label, .windfall-predictor__actions label, .windfall-predictor__seed-control input[type="number"], .windfall-predictor details > summary, .windfall-predictor .windfall-info-help__button { min-height: 44px; }
   .windfall-predictor .windfall-info-help__button { min-width: 44px; }
 }
+
+.windfall-predictor__composition-selections {
+  margin: 6px 0 2px;
+  padding: 7px 9px;
+  border: 1px solid #dfe5ee;
+  border-left: 3px solid #8aa4c4;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.windfall-predictor__composition-selections-lead { margin: 0 0 5px; font-weight: 700; font-size: 12px; color: #334155; }
+
+.windfall-predictor__composition-selections dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.windfall-predictor__composition-selections dt { font-weight: 700; color: #475569; }
+.windfall-predictor__composition-selections dt[data-applies="true"] { color: #166534; }
+.windfall-predictor__composition-selections dd { margin: 0; color: #475569; }
+.windfall-predictor__composition-selections .windfall-predictor__fine { margin: 6px 0 0; }

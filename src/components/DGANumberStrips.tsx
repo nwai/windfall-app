@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { ForcedInclusionSummary } from "./shared/ForcedInclusionSummary";
+import { ForcedInclusionSummary, type ForcedInclusionPullControl } from "./shared/ForcedInclusionSummary";
 
 import type { DgaSuppSuggestion } from "../lib/dgaSuppSuggestion";
 import type { MonthlyBucketSets } from "../lib/monthlyDrawSummary";
@@ -76,6 +76,8 @@ export interface DGASimulateStripProps {
   excludedNumbers?: number[];
   forcedNumbers?: number[];
   onReviewForcedInclusions?: () => void;
+  /** Adds the panels' forced picks to this strip's own selection; hidden when there is nothing to add. */
+  pullForcedInclusions?: ForcedInclusionPullControl;
   hoveredNumber?: number | null;
   onHoverNumber?: (value: number | null) => void;
   includeHeaderSpacer?: boolean;
@@ -93,6 +95,7 @@ export const DGASimulateStrip: React.FC<DGASimulateStripProps> = ({
   excludedNumbers = [],
   forcedNumbers = [],
   onReviewForcedInclusions,
+  pullForcedInclusions,
   hoveredNumber,
   onHoverNumber,
   includeHeaderSpacer = true,
@@ -238,7 +241,8 @@ export const DGASimulateStrip: React.FC<DGASimulateStripProps> = ({
             </tbody>
           </table>
         </div>
-        <ForcedInclusionSummary numbers={forcedNumbers} onReview={onReviewForcedInclusions} compact />
+        <ForcedInclusionSummary numbers={forcedNumbers} onReview={onReviewForcedInclusions}
+          pull={pullForcedInclusions} compact />
         {selectedNumbers.length > 0 && (
           <button
             type="button"

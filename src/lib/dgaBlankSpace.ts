@@ -4,7 +4,11 @@ import { deriveNextScheduledDrawDateAfterCutoff } from "./nextDrawEvidenceEnsemb
 import { countScheduledDrawsInMonth, parseDrawDateParts } from "./planningDrawContext";
 
 export const BLANK_SPACE_VERSION = "DBSP-1";
-export const BLANK_SPACE_HORIZONS = [1, 3, 5] as const;
+// Every horizon is replayed on each run, so the list sets the analysis cost: seven horizons
+// across the full real history is roughly 60ms in the worker. Values past 8 are offered for
+// inspection rather than evidence; see the panel note on why a longer span is not a stronger
+// test. 26 matches the deepest contour option.
+export const BLANK_SPACE_HORIZONS = [1, 3, 5, 8, 13, 20, 26] as const;
 export type BlankSpaceHorizon = typeof BLANK_SPACE_HORIZONS[number];
 export type BlankSpaceDepth = 6 | 13 | 26;
 interface Gap { low: number; high: number }

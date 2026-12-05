@@ -1,5 +1,6 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import SupplementaryAppearancePanel from "../src/components/SupplementaryAppearancePanel";
@@ -126,7 +127,64 @@ describe("Supplementary Appearance Rankings panel", () => {
     expect(panelCanProvideIndependentPortfolioEvidence(id)).toBe(false);
     expect(PANEL_HELP[id].manualAnchor).toBe(id);
     const app = readFileSync("src/App.tsx", "utf8");
-    expect(app).toContain('<SupplementaryAppearancePanel history={history} windowHistory={realFilteredHistory} windowLabel={historyWindowName} auditReviewRequest={supplementaryRoleAuditRequest} />');
+    // Asserted prop by prop rather than as one literal line, so reformatting the call does not
+    // fail the test while a genuinely dropped prop still does.
+    for (const wiring of [
+      "<SupplementaryAppearancePanel",
+      "history={history}",
+      "windowHistory={realFilteredHistory}",
+      "windowLabel={historyWindowName}",
+      "auditReviewRequest={supplementaryRoleAuditRequest}",
+      // The supp-only bar is a manual control, so the panel must receive both the current set
+      // and the toggle; without the toggle the column does not render at all.
+      "suppExcludedNumbers={suppExcludedNumbers}",
+      "onToggleSuppExcluded={toggleSuppExcludedNumber}",
+    ]) {
+      expect(app).toContain(wiring);
+    }
     expect(readFileSync("public/user-manual.html", "utf8")).toContain(`id="${id}"`);
+  });
+});
+
+describe("supplementary-only bar control", () => {
+  const history: Draw[] = [
+    { date: "11/02/26", main: [1, 11, 21, 31, 41, 2], supp: [12, 22] },
+    { date: "11/04/26", main: [3, 13, 23, 33, 43, 4], supp: [12, 24] },
+  ];
+
+  const render = (props: Partial<React.ComponentProps<typeof SupplementaryAppearancePanel>> = {}) =>
+    renderToStaticMarkup(React.createElement(SupplementaryAppearancePanel, {
+      history, windowHistory: history, windowLabel: "test window", ...props,
+    }));
+
+  it("offers no bar control at all unless a toggle handler is supplied", () => {
+    const html = render();
+    expect(html).not.toContain("supp-appearance-bar");
+    expect(html).not.toContain("Bar as supp");
+  });
+
+  it("adds the column only to Selected Month, leaving the other scopes read-only", () => {
+    const html = render({ suppExcludedNumbers: [], onToggleSuppExcluded: () => {} });
+    // One ranking table gains the control; All History and WFMQYH stay as they were.
+    expect(html.split("Bar as supp").length - 1).toBe(1);
+  });
+
+  it("marks a barred number and says the bar carries no claim", () => {
+    const html = render({ suppExcludedNumbers: [12], onToggleSuppExcluded: () => {} });
+    expect(html).toContain('data-supp-barred="true"');
+    expect(html).toContain("Bar number 12 from supplementary slots");
+    expect(html).toContain("it carries no claim about what is drawn next");
+    // The help text states the arithmetic rather than implying the bar improves anything.
+    expect(html).toContain("chance 2 in 45 in");
+    expect(html).toContain("does not");
+    expect(html).toContain("leaving it fully available to the six you play");
+  });
+
+  it("checks exactly the barred numbers and leaves the rest allowed", () => {
+    const html = render({ suppExcludedNumbers: [12], onToggleSuppExcluded: () => {} });
+    const barred = (html.match(/data-supp-barred="true"/g) ?? []).length;
+    expect(barred).toBe(1);
+    expect((html.match(/>barred</g) ?? []).length).toBe(1);
+    expect((html.match(/>allow</g) ?? []).length).toBeGreaterThan(0);
   });
 });

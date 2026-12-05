@@ -21,7 +21,73 @@ function Harness() {
   return React.createElement(DroughtEvidenceGovernorControls, { profile, onModeChange: setMode, onSettingsChange: setSettings });
 }
 
+const advice = (over: Record<string, unknown>) => ({
+  shouldApplyQuota: true, recommendedMinCount: 1, confidence: "moderate" as const,
+  source: "draw-ordinal" as const, sourceLabel: "All D7 rows", reason: "r", traceLabel: "t",
+  trials: 20, averageHits: 1.42, expectedRandomAverageHits: 1.42,
+  // Standard errors of a twenty-trial slice against an eight-number shortlist.
+  averageHitStandardError: 0.991637 / Math.sqrt(20), oneToThreeStandardError: 0.401985 / Math.sqrt(20),
+  oneToThreeHitRate: 0.797, expectedRandomOneToThreeHitRate: 0.797, oneToThreeLift: 0,
+  zeroHitRate: 0.1, expectedRandomZeroHitRate: 0.1,
+  distribution: { "0": 2, "1": 10, "2": 6, "3": 2, "4+": 0 }, countSummaries: [],
+  ...over,
+});
+
+// The panel renders a fieldset per family, and the empirical family in this harness
+// has no trials, so it always reads "not passed". Scope assertions to the strict
+// fieldset or they pass on the other family's label.
+const strictText = (host: HTMLElement): string => {
+  const fieldset = [...host.querySelectorAll("fieldset")]
+    .find((node) => node.querySelector("legend")?.textContent?.startsWith("Strict"));
+  if (!fieldset) throw new Error("strict family fieldset not rendered");
+  return fieldset.textContent ?? "";
+};
+
+function GateHarness({ strict }: { strict: Record<string, unknown> }) {
+  const profile = buildDroughtEvidenceGovernorProfile({ mode: "auto",
+    settings: normalizeDroughtEvidenceGovernorSettings(),
+    strictAdvice: advice(strict) as Parameters<typeof buildDroughtEvidenceGovernorProfile>[0]["strictAdvice"],
+    empiricalAdvice: buildEmpiricalDroughtQuotaAdvice([]),
+    strictShortlist: { topK: 8, threshold: 6, numbers: [7, 21], rows: [], rankMultipliers: { 7: 1, 21: 1 } },
+    empiricalShortlist: { topK: 8, numbers: [21], rows: [], rankMultipliers: {} },
+    strictEligibleNumbers: [7, 21], empiricalEligibleNumbers: [21],
+    monthlyBuckets: { undrawn: new Set([7, 21]), times1: new Set(), times2: new Set(), times3: new Set(), times4: new Set(), times5: new Set(), times6: new Set(), times7: new Set(), times8: new Set() },
+    targetMonthLabel: "2026-09", targetMonthExpectedDrawCount: 13, targetDrawOrdinal: 7,
+  });
+  return React.createElement(DroughtEvidenceGovernorControls, { profile, onModeChange: () => {}, onSettingsChange: () => {} });
+}
+
 describe("Drought Evidence Governor controls", () => {
+  // The panel must never print "passed" without saying what carried it, nor a gap
+  // without how far from chance it sits. Before the standard-error requirement this
+  // slice read "Auto gate: passed" beside a 1-3 hit rate below chance.
+  it("names the arm that carried the gate and shows each gap's distance from chance", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    // A wide slice: the average-hit gap is well clear of chance, the 1-3 gap is below it.
+    await act(async () => { root.render(React.createElement(GateHarness, { strict: {
+      trials: 400, averageHits: 1.72, averageHitStandardError: 0.991637 / Math.sqrt(400),
+      oneToThreeStandardError: 0.401985 / Math.sqrt(400),
+      oneToThreeHitRate: 0.75, oneToThreeLift: -0.047,
+    } })); });
+    expect(strictText(host)).toContain("Auto gate: passed on average hits");
+    expect(strictText(host)).toContain("1-3 hits -2.3sd");
+    expect(strictText(host)).toContain("average +6.1sd");
+    expect(strictText(host)).toContain("gate needs +2.0sd");
+
+    // The same gaps on a twenty-trial slice are inside the noise, so the gate holds.
+    await act(async () => { root.render(React.createElement(GateHarness, { strict: {
+      trials: 20, averageHits: 1.72, oneToThreeHitRate: 0.75, oneToThreeLift: -0.047,
+    } })); });
+    expect(strictText(host)).toContain("Auto gate: not passed");
+    expect(strictText(host)).not.toContain("Auto gate: passed");
+    expect(strictText(host)).toContain("average +1.4sd");
+
+    await act(async () => { root.unmount(); });
+    host.remove();
+  });
+
   it("switches modes exclusively and updates applied weights, masks and carry-over state", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

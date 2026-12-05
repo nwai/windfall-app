@@ -137,3 +137,195 @@ describe("terminal run quota controls",()=>{
     }
   });
 });
+
+describe("the forceability trade-off list", () => {
+  const field = Array.from({ length: 45 }, (_, index) => index + 1);
+  const mount = async (selectedRuns: string[], available = field) => {
+    const onChange = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const previous = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await act(async () => root.render(React.createElement(TerminalRunQuotaControls, {
+      options: { ...options, enabled: true, allocationBasis: "equal" as const, selectedRuns },
+      sourceDraws: 15, requested: 10, bypassed: false, onChange, onAllObservedChange: () => undefined,
+      choiceContext: { available, forced: [] },
+    })));
+    const plan = container.querySelector(".terminal-run-quotas__forceable-plan");
+    const cleanup = async () => {
+      await act(async () => root.unmount());
+      container.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = previous;
+    };
+    return { container, plan, onChange, cleanup };
+  };
+
+  it("offers the subsets worth taking, marks the current one, and applies only the runs it names", async () => {
+    // Six runs between them close nine of the ten endings, which is the state that leaves a
+    // forced number with almost nowhere to go.
+    const { plan, onChange, cleanup } = await mount(["1-2", "3-4", "5-6", "7-8", "9-0", "2-3"]);
+
+    expect(plan).not.toBeNull();
+    const rows = [...plan!.querySelectorAll("li")];
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows[0].getAttribute("data-current")).toBe("true");
+    expect(rows[0].textContent).toContain("Now: keep 6 of 6");
+    // The current row is the only one without an apply button: there is nothing to change.
+    expect(rows[0].querySelector("button")).toBeNull();
+    expect(rows.slice(1).every((row) => row.querySelector("button") !== null)).toBe(true);
+    // Later rows keep fewer runs and leave more forceable, which is the whole point of the list.
+    expect(rows[1].textContent).toContain("gives up");
+
+    const last = rows[rows.length - 1];
+    const label = last.querySelector("span")?.textContent ?? "";
+    const named = /gives up ([^·]+)$/.exec(label)?.[1]?.trim().split(", ") ?? [];
+    expect(named.length).toBeGreaterThan(0);
+    (last.querySelector("button") as HTMLButtonElement).click();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const applied = onChange.mock.calls[0][0].selectedRuns as string[];
+    expect(applied.length).toBeGreaterThan(0);
+    // What it applies is exactly the selection minus the runs the row said it gives up.
+    expect([...applied, ...named].sort()).toEqual(["1-2", "2-3", "3-4", "5-6", "7-8", "9-0"]);
+    expect(applied.some((run) => named.includes(run))).toBe(false);
+
+    await cleanup();
+  });
+
+  it("says nothing when one run already leaves every ending but its own two open", async () => {
+    const { plan, cleanup } = await mount(["4-5-6"]);
+
+    // A single run closes two endings and there is no subset worth proposing, so the list
+    // stays out of the way rather than suggesting the rule be abandoned.
+    expect(plan).toBeNull();
+    await cleanup();
+  });
+
+  it("names a run the eligible pool cannot satisfy, since it blocks generation on its own", async () => {
+    const available = field.filter((number) => ![6, 16, 26, 36].includes(number));
+    const { container, cleanup } = await mount(["1-2-3", "5-6-7"], available);
+
+    expect(container.textContent).toContain("No eligible number for part of 5-6-7");
+    expect(container.textContent).toContain("generation is refused");
+    await cleanup();
+  });
+});
+
+describe("sorting the run evidence table", () => {
+  // Occurrence % tracks the count, as it does in real evidence. Exact random % is set to the
+  // reverse order, so a sort on one column can never be mistaken for a sort on the other.
+  const runOptions = [
+    { run: "0-1-2", digits: [0, 1, 2], count: 1, percent: 10, expectedPercent: 50 },
+    { run: "1-2-3", digits: [1, 2, 3], count: 2, percent: 20, expectedPercent: 40 },
+    { run: "2-3-4", digits: [2, 3, 4], count: 3, percent: 30, expectedPercent: 30 },
+    { run: "3-4-5", digits: [3, 4, 5], count: 4, percent: 40, expectedPercent: 20 },
+    { run: "4-5-6", digits: [4, 5, 6], count: 5, percent: 50, expectedPercent: 10 },
+  ];
+  const mount = async (selectedRuns: string[] = [], extraRunOptions: typeof runOptions = []) => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const previous = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await act(async () => root.render(React.createElement(TerminalRunQuotaControls, {
+      options: { ...options, enabled: true, allocationBasis: "equal" as const, selectedRuns,
+        runOptions: [...runOptions, ...extraRunOptions] },
+      sourceDraws: 15, requested: 10, bypassed: false,
+      onChange: () => undefined, onAllObservedChange: () => undefined,
+    })));
+    const order = () => Array.from(container.querySelectorAll('tbody th[scope="row"]')).map(cell => cell.textContent);
+    const heading = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(node => node.getAttribute("aria-label") === label)!;
+    const ariaSort = (label: string) => heading(label).closest("th")?.getAttribute("aria-sort");
+    const press = async (label: string) => { await act(async () => heading(label).click()); };
+    const cleanup = async () => {
+      await act(async () => root.unmount());
+      container.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = previous;
+    };
+    return { order, ariaSort, press, cleanup };
+  };
+  const OCCURRENCE = "Sort by occurrence percent";
+  const RANDOM = "Sort by exact random percent";
+  const LATEST = "Sort latest occurrence by draw number";
+
+  it("sorts Occurrence % highest first, then reverses on a second press", async () => {
+    const { order, ariaSort, press, cleanup } = await mount();
+
+    expect(ariaSort(OCCURRENCE)).toBe("none");
+    await press(OCCURRENCE);
+    expect(ariaSort(OCCURRENCE)).toBe("descending");
+    expect(order()).toEqual(["4-5-6", "3-4-5", "2-3-4", "1-2-3", "0-1-2"]);
+
+    await press(OCCURRENCE);
+    expect(ariaSort(OCCURRENCE)).toBe("ascending");
+    expect(order()).toEqual(["0-1-2", "1-2-3", "2-3-4", "3-4-5", "4-5-6"]);
+
+    await cleanup();
+  });
+
+  it("sorts Exact random % on its own column, not on the occurrence figures", async () => {
+    const { order, ariaSort, press, cleanup } = await mount();
+
+    await press(RANDOM);
+    expect(ariaSort(RANDOM)).toBe("descending");
+    // The reverse of the occurrence order, which is the point of the fixture.
+    expect(order()).toEqual(["0-1-2", "1-2-3", "2-3-4", "3-4-5", "4-5-6"]);
+
+    await press(RANDOM);
+    expect(order()).toEqual(["4-5-6", "3-4-5", "2-3-4", "1-2-3", "0-1-2"]);
+
+    await cleanup();
+  });
+
+  it("moves the sort to whichever heading is pressed, leaving one column sorted at a time", async () => {
+    const { ariaSort, order, press, cleanup } = await mount();
+
+    await press(OCCURRENCE);
+    expect([ariaSort(OCCURRENCE), ariaSort(RANDOM), ariaSort(LATEST)]).toEqual(["descending", "none", "none"]);
+
+    await press(RANDOM);
+    // The previous column must give up its marker, or two columns would both claim the order.
+    expect([ariaSort(OCCURRENCE), ariaSort(RANDOM), ariaSort(LATEST)]).toEqual(["none", "descending", "none"]);
+    expect(order()).toEqual(["0-1-2", "1-2-3", "2-3-4", "3-4-5", "4-5-6"]);
+
+    await press(LATEST);
+    expect([ariaSort(OCCURRENCE), ariaSort(RANDOM), ariaSort(LATEST)]).toEqual(["none", "none", "descending"]);
+
+    await cleanup();
+  });
+
+  it("keeps selected runs grouped above the rest under either new sort", async () => {
+    const { order, press, cleanup } = await mount(["0-1-2", "1-2-3"]);
+
+    // 0-1-2 and 1-2-3 hold the lowest occurrence of all five, so an unpinned descending sort would
+    // put them last.
+    await press(OCCURRENCE);
+    expect(order()).toEqual(["1-2-3", "0-1-2", "4-5-6", "3-4-5", "2-3-4"]);
+
+    await press(RANDOM);
+    expect(order()).toEqual(["0-1-2", "1-2-3", "2-3-4", "3-4-5", "4-5-6"]);
+    expect(order().slice(0, 2).sort()).toEqual(["0-1-2", "1-2-3"]);
+
+    await cleanup();
+  });
+
+  it("leaves tied rows in the default order rather than reshuffling them", async () => {
+    // Two runs with the same Exact random %: the sort must fall through to the default order,
+    // highest count first, so pressing the heading twice does not swap them about.
+    const tied = [
+      { run: "5-6-7", digits: [5, 6, 7], count: 9, percent: 90, expectedPercent: 30 },
+      { run: "6-7-8", digits: [6, 7, 8], count: 8, percent: 80, expectedPercent: 30 },
+    ];
+    const { order, press, cleanup } = await mount([], tied);
+
+    await press(RANDOM);
+    const descending = order();
+    expect(descending.indexOf("5-6-7")).toBeLessThan(descending.indexOf("6-7-8"));
+    await press(RANDOM);
+    const ascending = order();
+    expect(ascending.indexOf("5-6-7")).toBeLessThan(ascending.indexOf("6-7-8"));
+
+    await cleanup();
+  });
+});

@@ -9,6 +9,10 @@ import type { CandidateSet, Draw } from "../types";
 import { strictValidateDraws } from "./strictDrawValidation";
 import { isScheduledDrawDate, parseDrawDateParts } from "./planningDrawContext";
 import { normalizePredictionSelectionReasons, type PredictionJournalSelectionReason } from "./predictionSelectionReasons";
+import {
+  attributePredictionNumbers, normalizePredictionNumberSourceRecord,
+  type PredictionNumberSourceInput, type PredictionNumberSourceRecord,
+} from "./predictionNumberSources";
 
 export const PREDICTION_CAPTURE_FORMAT = "windfall-prediction-capture";
 export const PREDICTION_CAPTURE_VERSION = 1;
@@ -80,6 +84,12 @@ export interface PredictionCapturePlayedGame {
   inputSources: PredictionCaptureInputSource[];
   /** Absent means inherit the batch reasons; an empty list explicitly means none. */
   selectionReasonOverride?: PredictionJournalSelectionReason[];
+  /**
+   * Which panel held each of this line's numbers when it was saved. Absent for a line saved
+   * before the record existed, or saved with no panel sources supplied. Where a number was
+   * picked, not why it was picked.
+   */
+  numberSources?: PredictionNumberSourceRecord;
   provenance: {
     status: "matched" | "external";
     rowIds: string[];
@@ -375,6 +385,11 @@ interface BuildPredictionCaptureBatchOptions {
   externalInputSource?: "pasted" | "manual";
   now?: string;
   unitCostCents?: number;
+  /**
+   * The panels holding numbers at save time, for the per-number record. Omit it and no record
+   * is written, which is honest: an absent record and an empty one would mean different things.
+   */
+  numberSources?: readonly PredictionNumberSourceInput[];
 }
 
 export const buildPredictionCaptureBatch = (
@@ -435,6 +450,9 @@ export const buildPredictionCaptureBatch = (
       mainKey,
       quantity: value.quantity,
       inputSources: [...value.inputSources],
+      ...(options.numberSources
+        ? { numberSources: attributePredictionNumbers(value.numbers, options.numberSources) }
+        : {}),
       provenance: matched
         ? { status: "matched", rowIds: matched.rowIds.slice(), runIds: matched.runIds.slice() }
         : { status: "external", rowIds: [], runIds: [] },
@@ -605,9 +623,15 @@ export const clonePredictionCaptureBatch = (
   if (!batch || !isPredictionCaptureBatch(batch)) return undefined;
   const copy = JSON.parse(JSON.stringify(batch)) as PredictionCaptureBatch;
   if (Array.isArray(copy.selectionReasons)) copy.selectionReasons = normalizePredictionSelectionReasons(copy.selectionReasons);
-  copy.games = copy.games.map(game => ({ ...game,
-    ...(Array.isArray(game.selectionReasonOverride) ? { selectionReasonOverride: normalizePredictionSelectionReasons(game.selectionReasonOverride) } : {}),
-  }));
+  copy.games = copy.games.map(game => {
+    // Recompute the record's counts from its own numbers, so a hand-edited or older backup
+    // cannot overstate how many of a line a source held.
+    const numberSources = normalizePredictionNumberSourceRecord(game.numberSources);
+    return { ...game,
+      ...(Array.isArray(game.selectionReasonOverride) ? { selectionReasonOverride: normalizePredictionSelectionReasons(game.selectionReasonOverride) } : {}),
+      ...(numberSources ? { numberSources } : {}),
+    };
+  });
   return copy;
 };
 

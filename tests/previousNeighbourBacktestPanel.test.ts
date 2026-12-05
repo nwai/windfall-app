@@ -28,8 +28,8 @@ describe("PreviousNeighbourBacktestPanel", () => {
       atlasAnalysis: analyzePreviousNeighbourCountShapeAtlas(draws),
       scope: "mains-plus-supps",
       onScopeChange: () => undefined,
-      directionalLookback: 1,
-      onDirectionalLookbackChange: () => undefined,
+      rulesEnabled: true,
+      onRulesEnabledChange: () => undefined,
       atlasHistorySource: "baseline",
       onAtlasHistorySourceChange: () => undefined,
     }));
@@ -84,8 +84,8 @@ describe("PreviousNeighbourBacktestPanel", () => {
       atlasAnalysis: analyzePreviousNeighbourCountShapeAtlas(draws),
       scope: "mains-plus-supps",
       onScopeChange: () => undefined,
-      directionalLookback: 1,
-      onDirectionalLookbackChange: () => undefined,
+      rulesEnabled: true,
+      onRulesEnabledChange: () => undefined,
       atlasHistorySource: "wfmqyh",
       onAtlasHistorySourceChange: () => undefined,
       planningTargetDate: "2026-11-02",
@@ -99,12 +99,10 @@ describe("PreviousNeighbourBacktestPanel", () => {
     expect(html).not.toContain("Planning ordinal unavailable");
     expect(html).toContain("D12/13");
     expect(html).toContain("D13/13");
+    // The cloud is now always the immediately preceding draw. The two-draw option is gone, so
+    // the audit and the rules can no longer be measuring different things.
     expect(html).toContain("Previous 1 draw · 0 of 2 tested draws");
-    const twoDrawHtml = renderToStaticMarkup(React.createElement(PreviousNeighbourBacktestPanel, {
-      ...props,
-      directionalLookback: 2,
-      atlasAnalysis: analyzePreviousNeighbourCountShapeAtlas(draws, { lookbackDraws: 2 }),
-    }));
-    expect(twoDrawHtml).toContain("Previous 2 draws · 0 of 1 tested draws");
+    expect(html).not.toContain("Previous 2 draws");
+    expect(html).not.toContain("±1/±2 lookback");
   });
 });

@@ -52,6 +52,7 @@ import type { MonthlyBucketTransitionGovernorProfile } from "../../lib/monthlyBu
 import { TransitionWatchCard } from "./TransitionWatchCard";
 import { MonthlyTransitionInfluenceSummary } from "../MonthlyTransitionInfluenceSummary";
 import { PredictionCaptureCard } from "./PredictionCaptureCard";
+import type { PredictionNumberSourceInput } from "../../lib/predictionNumberSources";
 import type {
   PredictionCaptureAction,
   PredictionCaptureBatch,
@@ -179,6 +180,8 @@ export interface GeneratedCandidatesPanelProps {
   predictionCaptureSession?: PredictionCaptureSession | null;
   predictionCaptureStorageState?: "loading" | "ready" | "error";
   predictionCaptureStorageMessage?: string;
+  /** Panels holding numbers now, recorded per number on each line saved from this panel. */
+  lineNumberSources?: readonly PredictionNumberSourceInput[];
   onStartPredictionCapture?: () => void;
   onEndPredictionCapture?: () => void;
   onClearPredictionCapture?: () => void;
@@ -326,6 +329,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   predictionCaptureSession = null,
   predictionCaptureStorageState = "ready",
   predictionCaptureStorageMessage,
+  lineNumberSources,
   onStartPredictionCapture,
   onEndPredictionCapture,
   onClearPredictionCapture,
@@ -2192,6 +2196,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
          && onReplacePredictionCapture
          && onSavePredictionCapture ? (
            <PredictionCaptureCard
+             numberSources={lineNumberSources}
              session={predictionCaptureSession}
              storageState={predictionCaptureStorageState}
              storageMessage={predictionCaptureStorageMessage}

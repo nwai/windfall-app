@@ -21,6 +21,16 @@ const buckets = (): MonthlyBucketSets => ({
   times8: new Set([]),
 });
 
+// Standard errors for a replay slice of `trials` draws against an eight-number
+// shortlist, from the engine's own null: per trial the hit count has sd 0.991637 and
+// the 1-3 band indicator has sd 0.401985 (p = 0.797334). A fixture that states a lift
+// must state the slice width that goes with it, or it would be claiming evidence a
+// slice that thin cannot carry.
+const sliceStandardErrors = (trials: number) => ({
+  averageHitStandardError: 0.991637 / Math.sqrt(trials),
+  oneToThreeStandardError: 0.401985 / Math.sqrt(trials),
+});
+
 const strictAdvice = (overrides: Partial<StrictDroughtQuotaAdvice> = {}): StrictDroughtQuotaAdvice => ({
   shouldApplyQuota: true,
   recommendedMinCount: 1,
@@ -29,7 +39,8 @@ const strictAdvice = (overrides: Partial<StrictDroughtQuotaAdvice> = {}): Strict
   sourceLabel: "All D4 rows",
   reason: "Positive no-lookahead strict replay.",
   traceLabel: "Strict drought quota advice",
-  trials: 24,
+  trials: 120,
+  ...sliceStandardErrors(120),
   averageHits: 1.7,
   expectedRandomAverageHits: 1.42,
   oneToThreeHitRate: 0.88,
@@ -51,6 +62,7 @@ const empiricalAdvice = (overrides: Partial<EmpiricalDroughtQuotaAdvice> = {}): 
   reason: "Positive no-lookahead empirical replay.",
   traceLabel: "Empirical drought quota advice",
   trials: 90,
+  ...sliceStandardErrors(90),
   averageHits: 1.65,
   expectedRandomAverageHits: 1.42,
   oneToThreeHitRate: 0.84,
@@ -271,5 +283,53 @@ describe("Drought Evidence Governor", () => {
       numberOverrides: { 0: 1.2, 7: 9, 21: -1, 22: NaN, 46: 1.2, 33: 1.234, 34: "1.2" } });
     expect(settings).toEqual({ strictBuckets: [], empiricalBuckets: ["times1"], strictMultiplier: 1,
       empiricalMultiplier: 1.45, carryOverEnabled: false, numberOverrides: { 7: 1.45, 21: 1, 33: 1.23 } });
+  });
+
+  // A lift over the fixed floor is an effect size, not evidence. Before the standard-error
+  // requirement, this exact slice activated and weighted eight numbers: the average-hit arm
+  // cleared its 0.1 floor on twenty trials, where that floor sits 0.45 standard errors from
+  // chance, while the 1-3 arm — the primary metric — was 4.7pp *below* chance. A shortlist
+  // carrying no information cleared the old gate about 52% of the time at this slice width.
+  it("refuses a lift that a replay slice this thin cannot distinguish from chance", () => {
+    const thin = strictAdvice({
+      trials: 20,
+      ...sliceStandardErrors(20),
+      averageHits: 1.75,
+      oneToThreeHitRate: 0.75,
+      expectedRandomOneToThreeHitRate: 0.797,
+      oneToThreeLift: -0.047,
+    });
+    const profile = build({ strictAdvice: thin });
+    const strict = profile.familySummaries[0];
+
+    expect(strict.averageHitLift).toBeCloseTo(0.33, 2);
+    expect(strict.gateVerdict.averageHitSigma).toBeCloseTo(1.49, 2);
+    expect(strict.gatePassed).toBe(false);
+    expect(strict.gateVerdict.arm).toBeNull();
+    expect(strict.boostedNumbers).toEqual([]);
+    expect(profile.activeFamilies).toEqual(["empirical"]);
+    expect(profile.traceLabel).toContain("strict gate not passed");
+  });
+
+  it("reports which arm carried a gate it passed, and every lift's distance from chance", () => {
+    const trace = build().traceLabel;
+
+    // Strict carries on its primary metric: +8.0pp over 120 trials is 2.2 standard errors.
+    expect(trace).toContain("strict gate passed on the 1-3 hit rate");
+    expect(trace).toContain("lift 8.0pp (+2.2sd)");
+    // Empirical's 1-3 lift is inside the noise, so the average-hit arm is what carries it.
+    expect(trace).toContain("empirical gate passed on average hits");
+    expect(trace).toContain("lift 4.0pp (+0.9sd)");
+    expect(trace).toContain("lift +0.23 (+2.2sd)");
+    expect(trace).toContain("needs one arm over its floor (2.0pp / +0.10) and past 2.0sd");
+  });
+
+  it("treats a slice with no stated standard error as carrying no evidence", () => {
+    const unmeasured = strictAdvice({ averageHitStandardError: 0, oneToThreeStandardError: 0 });
+    const strict = build({ strictAdvice: unmeasured }).familySummaries[0];
+
+    expect(strict.oneToThreeLift).toBe(0.08);
+    expect(strict.gateVerdict.oneToThreeSigma).toBe(0);
+    expect(strict.gatePassed).toBe(false);
   });
 });

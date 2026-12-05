@@ -19,6 +19,10 @@ interface Props {
 const weightOptions = Array.from({ length: Math.round((DROUGHT_GOVERNOR_MAX_MULTIPLIER - 1) * 100) + 1 }, (_, index) => 1 + index / 100);
 const bucketKeys = Object.keys(DROUGHT_GOVERNOR_BUCKET_LABELS) as MonthlyBucketKey[];
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
+// How far a gap sits from chance, in units of the amount chance alone moves that
+// figure around on a slice this wide. Signed, so a gap below chance reads as negative
+// rather than as a small positive one.
+const formatSd = (value: number) => `${value >= 0 ? "+" : ""}${value.toFixed(1)}sd`;
 
 function WeightSelect({ value, onChange, disabled, label }: {
   value: number;
@@ -74,19 +78,25 @@ export function DroughtEvidenceGovernorControls({ profile, onModeChange, onSetti
           <legend>{name} buckets</legend>
           <p>{strict ? "Strict drought 6+: numbers absent for at least six real draws, ordered by the strict shortlist ranking." : "Empirical hazard: numbers ranked by the smoothed historical hit rate for their current drought length. These can have shorter droughts."}</p>
           <div className="windfall-drought-governor__heading">
-            <strong>Auto gate: {family.gatePassed ? "passed" : "not passed"}</strong>
+            <strong>Auto gate: {family.gatePassed ? `passed on ${family.gateVerdict.arm === "oneToThree" ? "the 1-3 hit rate" : "average hits"}` : "not passed"}</strong>
             <InfoHelp label={`How the ${family.family} evidence gate works`}>
               {strict
                 ? "Strict replay first tries the same month length and draw ordinal (at least 6 trials), then the same ordinal (12), then all eligible baseline trials (24). Replay advice requires a 1-3-hit lift of at least 2 percentage points, or an average hit lift of at least 0.12."
                 : "Empirical replay uses all eligible baseline transitions. Replay advice requires a positive-count observed rate of at least 15% and a lift of at least 2 percentage points above random for at least one shortlist hit."}
-              {" "}The governor additionally requires positive replay advice, at least one trial, and a 1-3-hit lift of at least 2 percentage points or an average hit lift of at least 0.10.
-              Each historical shortlist uses earlier draws only. Passing these heuristic thresholds is not proof of predictive accuracy.
+              {" "}The governor then needs positive replay advice and one of its two measures to beat chance twice over: by a set margin (2 percentage points on the 1-3 hit rate, or 0.10 on average hits)
+              and by more than twice the amount that chance alone moves that measure around on a slice this many trials wide. The second requirement is what the sd figures below report.
+              A margin on its own is not evidence: on a twenty-trial slice the 0.10 average-hit margin sits less than half of one sd from chance, and a shortlist holding no information at all would clear it about a third of the time.
+              Each historical shortlist uses earlier draws only. Clearing both requirements still is not proof of predictive accuracy.
             </InfoHelp>
           </div>
           <p>{family.sourceLabel} · {family.trials} trials</p>
           <dl className="windfall-drought-governor__evidence">
             <dt>Draws with 1-3 shortlist hits</dt><dd>{family.trials ? `${percent(family.oneToThreeHitRate)} vs ${percent(family.expectedRandomOneToThreeHitRate)} random` : "Unavailable"}</dd>
             <dt>Average shortlist hits</dt><dd>{family.trials ? `${family.averageHits.toFixed(2)} vs ${family.expectedRandomAverageHits.toFixed(2)} random` : "Unavailable"}</dd>
+            <dt>Distance from chance</dt>
+            <dd>{family.trials
+              ? `1-3 hits ${formatSd(family.gateVerdict.oneToThreeSigma)} · average ${formatSd(family.gateVerdict.averageHitSigma)} · gate needs +2.0sd`
+              : "Unavailable"}</dd>
           </dl>
           <p>{family.eligibleNumbers.length} eligible · {family.allowedNumbers.length} allowed by these controls · {family.boostedNumbers.length} weighted now</p>
           <div className="windfall-drought-governor__buckets">

@@ -259,7 +259,8 @@ button.neighbour-cloud-map__swatch:focus-visible { outline: 2px solid var(--wf-p
 
 @media (forced-colors: active) {
   .neighbour-cloud-map__drift-band { fill: Canvas; stroke: GrayText; }
-  .neighbour-cloud-map__drift-path { stroke: CanvasText; }
+  .neighbour-cloud-map__drift-path,
+  .neighbour-cloud-map__drift-path[data-slope] { stroke: CanvasText; }
   .neighbour-cloud-map__drift-end { fill: CanvasText; }
 }
 
@@ -270,3 +271,14 @@ button.neighbour-cloud-map__swatch:focus-visible { outline: 2px solid var(--wf-p
   .neighbour-cloud-map__drift-dot { fill: Canvas; stroke: CanvasText; }
   .neighbour-cloud-map__drift-tick { stroke: GrayText; }
 }
+
+/* Direction of travel across the month: blue rising, red falling, matching the closing dot's
+   ahead/behind colours. Depth of shade is the move measured against a fair process's own wander,
+   so a line that stays inside the funnel never reaches the strong tone. */
+.neighbour-cloud-map__drift-path[data-slope="level"] { stroke: #8b98a8; }
+.neighbour-cloud-map__drift-path[data-slope="up-soft"] { stroke: #93c5fd; }
+.neighbour-cloud-map__drift-path[data-slope="up-mid"] { stroke: #3b82f6; }
+.neighbour-cloud-map__drift-path[data-slope="up-strong"] { stroke: #1d4ed8; }
+.neighbour-cloud-map__drift-path[data-slope="down-soft"] { stroke: #fca5a5; }
+.neighbour-cloud-map__drift-path[data-slope="down-mid"] { stroke: #ef4444; }
+.neighbour-cloud-map__drift-path[data-slope="down-strong"] { stroke: #a52b22; }

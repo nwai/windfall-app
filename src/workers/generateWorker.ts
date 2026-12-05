@@ -146,6 +146,8 @@ export interface GenerateWorkerArgs {
   terminalRunRuleOptions?: TerminalRunRuleOptions;
   selectedTerminalRule?: SelectedTerminalRule;
   terminalDigitBoost?: TerminalDigitSelectionBoost;
+  /** Numbers barred from the two supplementary slots only; still available to the played six. */
+  suppExcludedNumbers?: readonly number[];
 }
 
 function deserializeMonthlyBuckets(
@@ -275,6 +277,7 @@ ctx.addEventListener("message", (e: MessageEvent) => {
       undefined,
       args.selectedTerminalRule,
       args.terminalDigitBoost,
+      args.suppExcludedNumbers,
     );
 
     ctx.postMessage({ type: "result", id, result });

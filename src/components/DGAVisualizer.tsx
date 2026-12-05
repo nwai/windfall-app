@@ -51,6 +51,8 @@ type Diamond = BaseDiamond & {
 // Locally guaranteed id (used for UI + selector)
 type DiamondWithId = BaseDiamond & {
   id: string;
+  /** True for a diamond the detector found, false for one the user drew or imported. */
+  found?: boolean;
   rawRadius?: number;
   clipped?: boolean;
   clipMode?: 'partial' | 'shrunk';
@@ -315,6 +317,10 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   const [diamondEdgeDefault, setDiamondEdgeDefault] = useState(DEFAULT_DIAMOND_EDGE);
   const [diamondMessage, setDiamondMessage] = useState('');
   const [showDiamonds, setShowDiamonds] = useState(true);
+  // Auto-found diamonds are off by default. Across the full real history the detector finds
+  // none at all, so one appearing on the grid means a simulated pick completed it rather than
+  // the draws producing it, which is not what the highlight looks like it is saying.
+  const [showFoundDiamonds, setShowFoundDiamonds] = useState(false);
 
   /* Per-diamond recolor UI */
   const [editingDiamondIndex, setEditingDiamondIndex] = useState<number | null>(null);
@@ -326,12 +332,24 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
 
   /* Prepare diamonds list with ids */
 const allDiamonds = useMemo<DiamondWithId[]>(() => {
+  // The id scheme runs across the merged list, so it is kept exactly as it was; only each
+  // diamond's origin is recorded alongside it.
   return [...diamonds, ...customDiamonds].map((d, i) => {
     // guarantee id is a string
     const id = d.id ?? `d${i}`;
-    return { ...d, id } as DiamondWithId;
+    return { ...d, id, found: i < diamonds.length } as DiamondWithId;
   });
 }, [diamonds, customDiamonds]);
+
+// One filtered list for every grid pass, so the cells, their borders and their tooltips cannot
+// disagree about which diamonds are on screen.
+const renderedDiamonds = useMemo(
+  () => allDiamonds.filter(d => !d.hidden && (showFoundDiamonds || !d.found)),
+  [allDiamonds, showFoundDiamonds],
+);
+// The predicted-number marks come only from found diamonds, so they follow the same switch
+// rather than being left on the grid with nothing visible to explain them.
+const showPredictionMarks = showDiamonds && showFoundDiamonds;
 
 const diamondOptions = useMemo(
   () =>
@@ -1220,6 +1238,16 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
             />
             Show diamonds
           </label>
+          <label style={{ fontSize: 12 }} title="A found diamond is a plus of five filled cells the detector located on its own. Off by default: across the full real history the detector finds none, so one appearing means a simulated pick in the Next column completed it rather than the draws producing it. The predicted-number marks come only from found diamonds and follow this switch. Diamonds you draw or import are unaffected.">
+            <input
+              type="checkbox"
+              checked={showFoundDiamonds}
+              disabled={!showDiamonds}
+              onChange={e => setShowFoundDiamonds(e.target.checked)}
+              style={{ marginRight: 6 }}
+            />
+            Include auto-found diamonds
+          </label>
         </div>
       </div>
 
@@ -1813,8 +1841,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
           let usedDiamond: Diamond | undefined;
           let diamondBoundary = false;
           if (showDiamonds) {
-            for (const d of allDiamonds) {
-              if (d.hidden) continue;
+            for (const d of renderedDiamonds) {
               const info = diamondCellMembership(d, rIdx, cIdx);
               if (info.inside) {
                 if (!usedDiamond) usedDiamond = d;
@@ -1859,7 +1886,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
             symbol = isSimulatedCol ? <span style={{ color: '#2e7d32' }}>◯</span> : '◯';
             cellType = 'Supp';
           }
-          const isPred = predictions && predictions.includes(rIdx + 1) && cIdx === (grid[0]?.length || 1) - 1;
+          const isPred = showPredictionMarks && predictions && predictions.includes(rIdx + 1) && cIdx === (grid[0]?.length || 1) - 1;
           if (isPred) cellType = cellType ? `${cellType}, Prediction` : 'Prediction';
           const isSticky = isStickyWfmqyhColumn(cIdx);
 
@@ -1877,8 +1904,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
           }
           if (showDiamonds) {
             const diamondsHere: string[] = [];
-            for (const d of allDiamonds) {
-              if (d.hidden) continue;
+            for (const d of renderedDiamonds) {
               const info = diamondCellMembership(d, rIdx, cIdx);
               if (info.inside) {
                 const clipTag = d.clipMode === 'partial' ? ' (partial)' : d.clipMode === 'shrunk' ? ' (shrunk)' : '';
@@ -1944,8 +1970,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               let usedDiamond: Diamond | undefined;
               let diamondBoundary = false;
               if (showDiamonds) {
-                for (const d of allDiamonds) {
-                  if (d.hidden) continue;
+                for (const d of renderedDiamonds) {
                   const info = diamondCellMembership(d, rIdx, cIdx);
                   if (info.inside) {
                     if (!usedDiamond) usedDiamond = d;
@@ -2015,8 +2040,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               }
               if (showDiamonds) {
                 const ds: string[] = [];
-                for (const d of allDiamonds) {
-                  if (d.hidden) continue;
+                for (const d of renderedDiamonds) {
                   const info = diamondCellMembership(d, rIdx, cIdx);
                   if (info.inside) {
                     const clipTag = d.clipMode === 'partial' ? ' (partial)' : d.clipMode === 'shrunk' ? ' (shrunk)' : '';
@@ -2031,7 +2055,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 }
                 if (ds.length > 0) tt += '\nDiamonds: ' + ds.join('; ');
               }
-              const isPred = predictions && predictions.includes(rIdx + 1);
+              const isPred = showPredictionMarks && predictions && predictions.includes(rIdx + 1);
               if (isPred) tt += '\nType: Prediction';
               if (showAtlasOverlay && atlasOverlaySet.has(rIdx + 1)) {
                 tt += `\nNeighbour Atlas: ${atlasOverlayLabels[rIdx + 1] || 'current cloud target'}; observe-only next-draw overlay`;
@@ -2046,7 +2070,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 ? <span style={{ color: '#c62828' }}>⬢</span>
                 : nextCell === 2
                   ? <span style={{ color: '#2e7d32' }}>◯</span>
-                  : predictions && predictions.includes(rIdx + 1)
+                  : showPredictionMarks && predictions && predictions.includes(rIdx + 1)
                     ? '•'
                     : '';
               const isAtlasTarget = showAtlasOverlay && atlasOverlaySet.has(rIdx + 1);

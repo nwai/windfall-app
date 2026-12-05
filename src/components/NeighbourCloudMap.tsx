@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import type { Draw } from "../types";
 import { InfoHelp } from "./shared/HigControls";
+import { countScheduledDrawsInMonth } from "../lib/planningDrawContext";
 import {
   buildNeighbourProfileCloud,
   describeNeighbourSources,
@@ -77,12 +78,19 @@ const DRIFT_HEIGHT = 46;
  * goes on. A path that stays inside it moved only as much as chance moves things, which is what
  * makes the funnel the honest companion to the line: without it, every wander looks like a trend.
  */
-function DriftSpark({ row, dates }: { row: TerminalDigitMonthRow; dates: readonly string[] }) {
+function DriftSpark({ row, dates, scheduledDraws }: {
+  row: TerminalDigitMonthRow; dates: readonly string[]; scheduledDraws: number;
+}) {
   const points = row.drift.length;
   if (points < 2) return null;
   const band = row.driftSd.map((sd) => sd * 2);
   const reach = Math.max(...band, ...row.drift.map(Math.abs), 1) * 1.08;
-  const x = (index: number) => (index / (points - 1)) * (DRIFT_WIDTH - 2) + 1;
+  // Lay the draws out across the month's full scheduled length rather than stretching the ones
+  // so far over the whole width. Two draws then read as a short early segment instead of a steep
+  // diagonal that looks like a month's worth of movement. Nothing is drawn past the last real
+  // draw: the space to its right is the month not yet run, not a projection.
+  const span = Math.max(points, Math.round(scheduledDraws) || points);
+  const x = (index: number) => (index / Math.max(span - 1, 1)) * (DRIFT_WIDTH - 2) + 1;
   const y = (value: number) => DRIFT_HEIGHT / 2 - (value / reach) * (DRIFT_HEIGHT / 2 - 1);
   const envelope = [
     ...band.map((value, index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`),
@@ -90,6 +98,16 @@ function DriftSpark({ row, dates }: { row: TerminalDigitMonthRow; dates: readonl
   ].join(" ");
   const path = row.drift.map((value, index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`).join(" ");
   const last = row.drift[points - 1];
+  // Hue is the direction of travel, which is what "strengthening" and "weakening" mean here, and
+  // is a different question from whether the family currently sits ahead of or behind fair; the
+  // closing dot still answers that. Depth of shade is the move measured against the wander a fair
+  // process shows over the same draws, so a steep-looking line that stays well inside the funnel
+  // keeps the palest shade instead of shouting.
+  const travel = last - row.drift[0];
+  const reference = band[points - 1] || 1;
+  const strength = Math.abs(travel) / reference;
+  const slope = Math.abs(travel) < 1e-9 ? "level"
+    : `${travel > 0 ? "up" : "down"}-${strength >= 0.6 ? "strong" : strength >= 0.25 ? "mid" : "soft"}`;
   const inset = 1.6;
   return (
     <svg
@@ -106,7 +124,7 @@ function DriftSpark({ row, dates }: { row: TerminalDigitMonthRow; dates: readonl
         className="neighbour-cloud-map__drift-zero"
         x1={1} y1={DRIFT_HEIGHT / 2} x2={DRIFT_WIDTH - 1} y2={DRIFT_HEIGHT / 2}
       />
-      <polyline className="neighbour-cloud-map__drift-path" points={path} />
+      <polyline className="neighbour-cloud-map__drift-path" points={path} data-slope={slope} />
       {/* One tick and one dot per draw, because a month is a run of separate draws rather than a
           continuous curve. Hovering a dot names the draw it stands for. */}
       {row.drift.map((value, index) => (
@@ -128,7 +146,8 @@ function DriftSpark({ row, dates }: { row: TerminalDigitMonthRow; dates: readonl
             <title>
               {`${dates[index] ?? `draw ${index + 1}`}: `
                 + `${value >= 0 ? "+" : "\u2212"}${Math.abs(value).toFixed(1)} against fair`
-                + `${row.perDraw[index] > 0 ? ` (${row.perDraw[index]} this draw)` : " (absent)"}`}
+                + `${row.perDraw[index] > 0 ? ` (${row.perDraw[index]} this draw)` : " (absent)"}`
+                + `${closing ? `; ${travel > 0 ? "rising" : travel < 0 ? "falling" : "level"} across the month so far` : ""}`}
             </title>
           </circle>
         );
@@ -151,6 +170,11 @@ export default function NeighbourCloudMap(props: NeighbourCloudMapProps) {
   const monthFacts = useMemo(
     () => (props.history && props.history.length > 0 ? buildTerminalDigitMonthFacts(props.history) : null),
     [props.history],
+  );
+  // How many draws the month holds in total, so a part-run month is drawn across its real width.
+  const scheduledMonthDraws = useMemo(
+    () => (monthFacts ? countScheduledDrawsInMonth(monthFacts.monthLabel) || monthFacts.drawCount : 0),
+    [monthFacts],
   );
   const mainSet = useMemo(() => new Set(latestDraw?.main ?? []), [latestDraw]);
   const suppSet = useMemo(() => new Set(latestDraw?.supp ?? []), [latestDraw]);
@@ -363,7 +387,7 @@ export default function NeighbourCloudMap(props: NeighbourCloudMapProps) {
                     <td className="neighbour-cloud-map__month-seen">{row.appearances}</td>
                     <td className="neighbour-cloud-map__month-fair">{row.fairShare.toFixed(1)}</td>
                     <td className="neighbour-cloud-map__month-drift">
-                      <DriftSpark row={row} dates={monthFacts.drawDates} />
+                      <DriftSpark row={row} dates={monthFacts.drawDates} scheduledDraws={scheduledMonthDraws} />
                     </td>
                     <td className="neighbour-cloud-map__month-sd" data-outside={Math.abs(row.driftZ) > 2 ? "true" : undefined}>
                       {row.driftZ >= 0 ? "+" : "\u2212"}{Math.abs(row.driftZ).toFixed(2)}

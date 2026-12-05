@@ -9,6 +9,7 @@ import {
   type PredictionCaptureSession,
 } from "../../lib/predictionCapture";
 import { HigButton, InfoHelp } from "../shared/HigControls";
+import type { PredictionNumberSourceInput } from "../../lib/predictionNumberSources";
 
 export interface PredictionCaptureCardProps {
   session: PredictionCaptureSession | null;
@@ -19,6 +20,8 @@ export interface PredictionCaptureCardProps {
   onClear: () => void;
   onReplaceSession: (session: PredictionCaptureSession) => void;
   onSaveAsPrediction: (batch: PredictionCaptureBatch) => void;
+  /** Panels holding numbers now, recorded per number on each saved line. */
+  numberSources?: readonly PredictionNumberSourceInput[];
 }
 
 const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
@@ -37,6 +40,7 @@ export const PredictionCaptureCard: React.FC<PredictionCaptureCardProps> = ({
   session,
   storageState,
   storageMessage,
+  numberSources,
   onStart,
   onEnd,
   onClear,
@@ -82,7 +86,8 @@ export const PredictionCaptureCard: React.FC<PredictionCaptureCardProps> = ({
     externalInputSource,
     quantityByGameKey: quantityByKey,
     includeAnalyticalForecasts: includeForecasts,
-  }), [externalInputSource, includeForecasts, quantityByKey, selectedKeys, session, validExternalRows]);
+    numberSources,
+  }), [externalInputSource, includeForecasts, numberSources, quantityByKey, selectedKeys, session, validExternalRows]);
 
   const selectedLineCount = draftBatch.sourceSummary.purchasedLines;
   const isActive = session?.status === "active";

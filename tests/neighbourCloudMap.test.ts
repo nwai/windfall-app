@@ -263,7 +263,9 @@ describe("NeighbourCloudMap monthly terminal record", () => {
     // Each dot names its own draw, the gap at that point, and what the family did in it.
     const titles = [...first.querySelectorAll("circle title")].map(n => n.textContent);
     expect(titles[0]).toBe("2026-11-02: +1.1 against fair (2 this draw)");
-    expect(titles[1]).toBe("2026-11-04: +3.2 against fair (3 this draw)");
+    // The closing dot also names the direction, so the line's colour is never the only way to
+    // read whether the family is strengthening or weakening.
+    expect(titles[1]).toBe("2026-11-04: +3.2 against fair (3 this draw); rising across the month so far");
     const absent = [...sparks[7].querySelectorAll("circle title")].map(n => n.textContent);
     expect(absent[0]).toBe("2026-11-02: \u22120.7 against fair (absent)");
     // The band widens left to right, because a fair process wanders further as draws accumulate.
@@ -272,6 +274,43 @@ describe("NeighbourCloudMap monthly terminal record", () => {
     expect(yOf(band[1])).toBeLessThan(yOf(band[0]));
     // The decoration is hidden from screen readers; the row header carries the words instead.
     expect(first.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("colours the line by direction of travel, and by how far it moved against fair wander", async () => {
+    const month = await mountMonth();
+    const sparks = [...month.querySelectorAll("svg.neighbour-cloud-map__drift")];
+    const slopeOf = (index: number) =>
+      sparks[index].querySelector("polyline.neighbour-cloud-map__drift-path")!.getAttribute("data-slope");
+
+    const slopes = sparks.map((_, index) => slopeOf(index)).filter(Boolean) as string[];
+    expect(slopes.length).toBeGreaterThan(0);
+    // Every line declares one of the three directions, never nothing.
+    expect(slopes.every(value => /^(up|down)-(soft|mid|strong)$|^level$/.test(value))).toBe(true);
+    // A family that gained ground reads up, one that lost ground reads down.
+    expect(slopeOf(0)).toMatch(/^up-/);
+    expect(slopes.some(value => value.startsWith("down-"))).toBe(true);
+    // Depth of shade is the move against the funnel, so the strong tone is not handed out for
+    // a line that only wandered as much as chance does.
+    expect(slopes.some(value => value.endsWith("-soft") || value.endsWith("-mid"))).toBe(true);
+  });
+
+  it("draws a part-run month across its real width instead of stretching it", async () => {
+    const month = await mountMonth();
+    const sparks = [...month.querySelectorAll("svg.neighbour-cloud-map__drift")];
+    const first = sparks[0];
+    const points = (first.querySelector("polyline.neighbour-cloud-map__drift-path")!.getAttribute("points") ?? "")
+      .trim().split(/\s+/).map(point => Number(point.split(",")[0]));
+
+    // Two draws of a thirteen-draw month occupy the left edge. Stretching them over the full
+    // width made a single segment look like a month's worth of movement.
+    expect(points).toHaveLength(2);
+    expect(points[0]).toBeCloseTo(1, 1);
+    expect(points[1]).toBeLessThan(40);
+    // And nothing is drawn past the last real draw: the space to its right is the month still
+    // to run, not a projection of it.
+    const band = (first.querySelector("polygon")!.getAttribute("points") ?? "")
+      .trim().split(/\s+/).map(point => Number(point.split(",")[0]));
+    expect(Math.max(...band)).toBeCloseTo(Math.max(...points), 1);
   });
 
   it("states the closing gap in standard deviations and flags one that is genuinely extreme", async () => {

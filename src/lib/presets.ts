@@ -361,6 +361,7 @@ export interface AppPresetSnapshot {
   latestNeighbourCountSettings?: LatestNeighbourCountSettings;
   latestNeighbourProfileQuotasEnabled?: boolean;
   latestNeighbourCountScope?: "mains" | "all8";
+  suppExcludedNumbers?: number[];
   strictDroughtQuotaMode?: "off" | "manual" | "advised";
   strictDroughtQuotaManualMin?: number;
   strictDroughtQuotaEffectiveMin?: number;
@@ -633,6 +634,7 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
     latestNeighbourSupportEnabled: !!snapshot.latestNeighbourSupportEnabled,
     latestNeighbourSupportMode: snapshot.latestNeighbourSupportMode === "pm1pm2" ? "pm1pm2" : "pm1",
     latestNeighbourCountSettings: normalizeLatestNeighbourCountSettings(snapshot.latestNeighbourCountSettings),
+    suppExcludedNumbers: normalizeWeightedTargetNumbers(snapshot.suppExcludedNumbers),
     latestNeighbourProfileQuotasEnabled: !!snapshot.latestNeighbourProfileQuotasEnabled,
     latestNeighbourCountScope: snapshot.latestNeighbourCountScope === "all8" ? "all8" : "mains",
     strictDroughtQuotaMode: snapshot.strictDroughtQuotaMode === "manual" || snapshot.strictDroughtQuotaMode === "advised"

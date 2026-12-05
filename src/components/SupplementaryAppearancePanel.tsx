@@ -10,6 +10,10 @@ interface Props {
   windowHistory: readonly Draw[];
   windowLabel: string;
   auditReviewRequest?: number;
+  /** Numbers currently barred from the two supplementary slots only. */
+  suppExcludedNumbers?: readonly number[];
+  /** Omit to render the tables read-only, with no supp-exclusion control. */
+  onToggleSuppExcluded?: (value: number) => void;
 }
 
 type SortKey = "rank" | "number" | "count" | "drawShare" | "latestDate";
@@ -23,8 +27,9 @@ const monthLabel = (month: string) => new Intl.DateTimeFormat("en-AU", { month: 
   .format(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1));
 const shareLabel = (share: number | null) => share == null ? "-" : `${Number((share * 100).toFixed(1))}%`;
 
-function RankingTable({ title, detail, scope, showZero }: {
+function RankingTable({ title, detail, scope, showZero, suppExcluded, onToggleSuppExcluded }: {
   title: string; detail: string; scope: SupplementaryAppearanceScope; showZero: boolean;
+  suppExcluded?: readonly number[]; onToggleSuppExcluded?: (value: number) => void;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; ascending: boolean }>({ key: "rank", ascending: true });
   const [expandedNumbers, setExpandedNumbers] = useState<number[]>([]);
@@ -35,6 +40,8 @@ function RankingTable({ title, detail, scope, showZero }: {
     const comparison = typeof left === "string" ? left.localeCompare(String(right)) : left - Number(right);
     return (sort.ascending ? comparison : -comparison) || a.number - b.number;
   }), [scope, showZero, sort]);
+  const excludedSet = useMemo(() => new Set(suppExcluded ?? []), [suppExcluded]);
+  const offersExclusion = typeof onToggleSuppExcluded === "function";
   const changeSort = (key: SortKey) => setSort(current => ({
     key, ascending: current.key === key ? !current.ascending : key === "number" || key === "rank",
   }));
@@ -47,7 +54,17 @@ function RankingTable({ title, detail, scope, showZero }: {
     </header>
     <div className="supp-appearance-scroll" tabIndex={0} role="region" aria-label={`${title} ranking table, scrollable`}>
       <table aria-label={`${title} supplementary appearances`}>
-        <thead><tr>{columns.map(({ key, label }) => <th key={key} scope="col"
+        <thead><tr>{offersExclusion && <th scope="col" className="supp-appearance-bar-head">
+          Bar as supp
+          <InfoHelp label="About barring a number from supplementary slots">
+            Barring a number keeps it out of the two supplementary slots of generated candidates
+            while leaving it fully available to the six you play. It is your choice and the app
+            attaches no claim to it: a number is drawn as a supplementary with chance 2 in 45 in
+            every draw, whatever it did earlier in the month, so a high count this month does not
+            make it less likely next time. Barring saves checking generated rows against this table
+            by hand, and lets you try the idea deliberately rather than by eye.
+          </InfoHelp>
+        </th>}{columns.map(({ key, label }) => <th key={key} scope="col"
           aria-sort={sort.key === key ? sort.ascending ? "ascending" : "descending" : "none"}>
           <HigButton size="compact" variant="quiet" className="windfall-table-sort-button"
             aria-label={`Sort ${title} by ${label}`} onClick={() => changeSort(key)}>
@@ -58,7 +75,19 @@ function RankingTable({ title, detail, scope, showZero }: {
           const expanded = expandedNumbers.includes(row.number);
           const latestCompanion = row.occurrences[0]?.companion;
           const numberLabel = <><span className="supp-appearance-number">{row.number}</span>{latestCompanion != null && <span className="supp-appearance-companion"> ({latestCompanion})</span>}</>;
-          return <React.Fragment key={row.number}><tr data-number={row.number}>
+          const barred = excludedSet.has(row.number);
+          return <React.Fragment key={row.number}><tr data-number={row.number} data-supp-barred={barred ? "true" : undefined}>
+          {offersExclusion && <td className="supp-appearance-bar-cell">
+            <label className="supp-appearance-bar">
+              <input
+                type="checkbox"
+                checked={barred}
+                aria-label={`Bar number ${row.number} from supplementary slots. ${row.count} supplementary appearance${row.count === 1 ? "" : "s"} in ${title}. Your choice; it carries no claim about what is drawn next.`}
+                onChange={() => onToggleSuppExcluded?.(row.number)}
+              />
+              <span aria-hidden="true">{barred ? "barred" : "allow"}</span>
+            </label>
+          </td>}
           <td>{row.rank ?? "-"}</td>
           <th scope="row">{row.count ? <HigButton variant="quiet" size="compact" className="supp-appearance-number-button"
             aria-label={`Number ${row.number}: ${row.count} supplementary appearances in ${title}; latest other supp ${latestCompanion}. ${expanded ? "Hide" : "Show"} draw pairings`}
@@ -68,7 +97,7 @@ function RankingTable({ title, detail, scope, showZero }: {
           </HigButton> : numberLabel}</th>
           <td>{row.count}</td><td>{shareLabel(row.drawShare)}</td>
           <td>{row.latestDate ? <time dateTime={row.latestDate}>{dateLabel(row.latestDate)}</time> : "-"}</td>
-        </tr>{expanded && row.count > 0 && <tr className="supp-appearance-detail-row"><td colSpan={5}>
+        </tr>{expanded && row.count > 0 && <tr className="supp-appearance-detail-row"><td colSpan={offersExclusion ? 6 : 5}>
           <div id={`${detailId}-${row.number}`} className="supp-appearance-pairings" role="region" tabIndex={0} aria-label={`${title} draw pairings for number ${row.number}`}>
             <p><strong>Number <span className="supp-appearance-number">{row.number}</span></strong> · {row.count} supplementary appearance{row.count === 1 ? "" : "s"} · newest first</p>
             <dl>{row.occurrences.map(occurrence => <div key={occurrence.date}>
@@ -85,7 +114,9 @@ function RankingTable({ title, detail, scope, showZero }: {
   </section>;
 }
 
-export default function SupplementaryAppearancePanel({ history, windowHistory, windowLabel, auditReviewRequest = 0 }: Props) {
+export default function SupplementaryAppearancePanel({
+  history, windowHistory, windowLabel, auditReviewRequest = 0, suppExcludedNumbers, onToggleSuppExcluded,
+}: Props) {
   const evidence = useMemo(() => analyzeSupplementaryAppearances(history, windowHistory), [history, windowHistory]);
   const [selectedMonth, setSelectedMonth] = useState("");
   const [showZero, setShowZero] = useState(false);
@@ -118,7 +149,8 @@ export default function SupplementaryAppearancePanel({ history, windowHistory, w
     <div className="supp-appearance-grid">
       <RankingTable title="All History" detail="All eligible recorded draws, including the opening partial month" scope={evidence.allHistory} showZero={showZero} />
       <RankingTable title="WFMQYH" detail={windowLabel} scope={evidence.window} showZero={showZero} />
-      <RankingTable title="Selected Month" detail={month ? monthLabel(month.month) : "No recorded month"} scope={month ?? evidence.allHistory} showZero={showZero} />
+      <RankingTable title="Selected Month" detail={month ? monthLabel(month.month) : "No recorded month"} scope={month ?? evidence.allHistory} showZero={showZero}
+        suppExcluded={suppExcludedNumbers} onToggleSuppExcluded={onToggleSuppExcluded} />
     </div>
     <p className="supp-appearance-note">Source check: {evidence.allHistory.draws}/{evidence.loadedRows} loaded rows qualify for All History; {evidence.window.draws}/{evidence.windowRows} for WFMQYH. Months use recorded results only, including incomplete months; no missing draws are filled.</p>
     {!!warnings.length && <details className="supp-appearance-quality"><summary>Excluded history rows ({warnings.length} notices)</summary>

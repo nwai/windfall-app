@@ -873,3 +873,633 @@ rather than flooded and that neither reverts to white text.
 
 Verification: tsc clean, 2075 tests across 368 files passing, eslint clean on every touched file,
 production build clean.
+
+---
+
+## Addendum 2026-11-30 — supplementary-only exclusions, and the monthly supp-count claim
+
+The user observed four numbers at two supplementary appearances each in November and asked how
+often a number exceeds two in a month, proposing that numbers above the threshold be treated as
+automatic forced exclusions for supplementary slots.
+
+### The rarity claim is correct; the inference from it is not
+
+Across 31 months and 1,395 number-month pairs:
+
+| supp appearances in a month | observed | expected if fair |
+|---|---|---|
+| 0 | 766 (54.9%) | 782 (56.1%) |
+| 1 | 483 (34.6%) | 461 (33.1%) |
+| 2 | 131 (9.4%) | 127 (9.1%) |
+| 3 | 13 (0.93%) | 21.7 (1.55%) |
+| 4 | 2 (0.14%) | 2.5 (0.18%) |
+
+Three or more has happened **15 times in 31 months**, about once every two months, against 24.4
+expected — rare, and slightly rarer than chance. The user's November reading of four numbers at
+exactly two matches the 4.2 per month the distribution predicts.
+
+The direct test of the proposed rule looked supportive: numbers already at 2+ supps in a month
+appeared as supps at 2.77% per draw against 4.50% for everyone else, chance being 4.44%. The
+shuffle check cleared the measurement of bias (shuffled difference -0.09 points, sd 0.83) and left
+a real-order difference of -1.73 points, **z = -1.99**, with 1.8% of 2,000 shuffles at least that
+negative.
+
+Rejected as noise, on three grounds: it is weaker than the ±1/±2 deficit (z = -2.55) and the
+terminal cooling correlation (z = -2.35), both of which this audit already treated as noise; the
+whole effect is 17 events against 27 expected; and draws are independent with the machine tested
+fair (chi-square p = 0.405 and 0.527), so a number is a supplementary with chance 2/45 in every
+draw whatever it did earlier. No automatic rule was built.
+
+### Built instead: a manual bar, on request
+
+The user then asked for a manual click-to-bar control rather than an automatic rule, for voluntary
+testing and to save checking generated rows against the panel by hand. That is a user-controlled
+constraint carrying no claim, so it was built.
+
+A "Bar as supp" checkbox column on the **Selected Month** ranking table only; the other scopes stay
+read-only. State lives in `App` as `suppExcludedNumbers`, persists through presets, and reaches the
+generator as a new trailing parameter (index 60).
+
+Implementation note worth keeping: `suppBasePool` could NOT be filtered, despite the name. It
+doubles as the general availability pool for `terminalRunAvailabilityError`,
+`compositionFeasibleCount` and `buildLatestNeighbourExactCountPlan`, where a barred number is still
+perfectly eligible. A separate `suppDrawPool` is applied at the three places supps are actually
+drawn, plus a final guard for the exact-count neighbour branch, which fills all eight slots together
+and splits them afterwards so the restricted pool cannot catch it there.
+
+### Two honest limits, stated in the panel and the trace
+
+Barring applies to the two slots a standard entry does not buy, so it does not directly change the
+six played numbers. It is not a pure no-op either: the odd/even ratio quotas, terminal shape and
+terminal run rules still measure all eight numbers, so changing which number fills a supp slot can
+change whether a row passes those filters and therefore which mains survive. That coupling is
+incidental rather than purposeful, and is a consequence of those filters remaining on the 8-number
+basis.
+
+Combining the bar with the exact-count neighbour mode costs rows: a probe with eight barred numbers
+produced 4 of 6 requested with 2 rejections, reported in the trace rather than left to be inferred
+from a short result.
+
+### A false pass caught
+
+The first run of the generator test passed four of six assertions while the new argument was being
+ignored entirely: the positional index was written as 61 when the parameter sits at 60. The two
+failures that did appear were what exposed it. The exact-count guard assertion was also conditional
+at first and so could have passed vacuously; it is now asserted unconditionally against a seed where
+the guard verifiably fires.
+
+Verification: tsc clean, 2085 tests across 369 files passing, eslint on `generateCandidates.ts`
+identical to HEAD (2 pre-existing errors), production build clean.
+
+---
+
+## Addendum 2026-11-30 (later) — generation blocked by the over-generation pool, not by the request
+
+The user pressed Apply Simple Setup, pressed Generate, and got zero candidates with "Joint odd/even
+and terminal run/shape quotas are structurally incompatible for 8000 candidates (7959/8000
+feasible)". Asked what he was doing wrong. Nothing: it was a pre-existing bug.
+
+### Cause
+
+`generateCandidates` ran its joint composition feasibility guard over
+`new Set([num, finalRequested])` and blocked whenever `feasible < requested` for either value.
+`num` is not the user's request; it is the request multiplied by the over-generation factor. A
+request of 4 at 2000x asks for a pool of 8000, the joint odd/even x terminal-run composition space
+holds 7959 slots, and the run aborted entirely.
+
+Reproduced exactly, same 7959/8000, and the dependence is purely on pool size:
+
+| pool | outcome, final request fixed at 4 |
+|---|---|
+| 4 | ok |
+| 40 | ok |
+| 400 | blocked, 398/400 feasible |
+| 4000 | blocked, 3980/4000 feasible |
+| 8000 | blocked, 7959/8000 feasible |
+
+### Not caused by this session's work, but surfaced by it
+
+The feasibility path is untouched: `terminalRunQuotas.ts` and `terminalShapeQuotas.ts` show no diff
+against 41b603e, `buildOddEvenRatioQuotas` is unchanged, and the guard block itself is unchanged.
+
+It was however made reachable by this session. The Apply Simple Setup button was disabled from
+startup until the 2026-11-28 fix; clicking it is what puts the planner into allocation mode on an
+equal basis with several selected runs, which is the configuration that trips the guard. The bug
+was always there and nobody could get to it.
+
+### Fix
+
+Only the count the user actually asked for is treated as a hard requirement. A pool larger than the
+composition space is capped, traced, and sampled:
+
+    Over-generation pool capped by the composition space: ... (7959/8000 feasible). The requested
+    4 candidates are unaffected; only the internal pool is smaller than the 8000 requested by the
+    over-generation factor.
+
+Same treatment for the run-allocation check beside it. A genuinely infeasible request still blocks:
+a real request of 8000 returns no candidates, sets the quota warning and records zero attempts, and
+a test asserts that so the guard cannot be hollowed out.
+
+On the user's configuration the run now yields 1906 pool rows for a request of 4, where it produced
+0 before.
+
+Verification: tsc clean, 2089 tests across 370 files passing, eslint on `generateCandidates.ts`
+identical to HEAD (2 pre-existing errors), production build clean. The new test was confirmed to
+fail on a revert of the fix.
+
+---
+
+## Addendum 2026-12-01 — Generate disabled by a forced number, and a stale warning that misdirected it
+
+The user reported that selecting any user number disabled Generate, and quoted a red message about
+odd/even quotas and attempt multipliers. Deselecting the user numbers restored generation.
+
+### The quoted message was not the cause
+
+It was a leftover `quotaWarning` from an earlier successful run (pool 398/400, 8:0 short by 2).
+Once the pre-flight blocks, Generate is disabled, so `handleGenerate` can never run to replace or
+clear that text; the stale red error then sits beside a live `GenerationConflictSummary` describing
+a completely different cause, and the red one reads as the authoritative explanation.
+
+Fixed: an effect clears `quotaWarning` whenever pre-flight blockers exist, leaving the conflict
+summary as the single explanation. The block itself is unchanged and still disables the button.
+
+### The real cause: exact terminal runs versus forced endings
+
+Apply Simple Setup had left six runs selected: 4-5-6, 0-1-2, 1-2-3, 5-6-7, 9-0-1, 2-3-4. "Exact
+maximal run" means the digits must form exactly that sequence, so a forced number whose ending sits
+adjacent to a selected run lengthens it and the exact run is destroyed. Measured by forcing each
+number in turn:
+
+| forced ending | outcome |
+|---|---|
+| 1, 2, 3, 4, 5, 7, 8, 9, 0 | blocked — the ending extends at least one selected run |
+| 6 | allowed |
+
+**41 of the 45 numbers block; only 6, 16, 26 and 36 are forceable.** Confirmed as a run-rule
+effect alone: removing the 8:0 ratio changes nothing, and turning the run rules off clears the
+block for all 45.
+
+The run logic is correct — an adjacent ending really does destroy an exact maximal run — so nothing
+was changed there. The usability problem is that six selected runs span nine of the ten endings, and
+Apply Simple Setup is what selected them, so the app put the user into a state where almost no
+forced number is compatible without saying so.
+
+Verification: tsc clean, 2094 tests across 371 files passing, eslint on `App.tsx` identical to HEAD
+(49 problems), production build clean. Tests pin the cause (a forced ending extending a run), the
+ratio-independence, the exact allowed set [6, 16, 26, 36], and the stale-warning clear.
+
+## Addendum — the Drought Evidence Governor's Auto gate accepted chance as evidence (2026-12-01)
+
+### What was reported
+
+A live trace read:
+
+```
+strict gate passed [13D month D4; 20 trials; 1-3 hits 75.0% vs 79.7% random; lift -4.7pp;
+average 1.75 vs 1.42; 8/8 weighted]
+```
+
+"Passed" beside a lift of **minus** 4.7pp, boosting eight numbers.
+
+### The mechanism
+
+`shouldActivate` in `src/lib/droughtEvidenceGovernor.ts` required positive replay
+advice, `trials > 0`, and **either** a 1-3 hit-rate lift of 2pp **or** an average-hit
+lift of 0.1. The strict family failed the first arm (−4.7pp) and cleared the second
+(1.75 − 1.42 = +0.33). The logic was internally consistent: it passed on the average
+arm. The empirical family, with +0.3pp and 0.00, failed both. Nothing was
+miscomputed.
+
+### The defect
+
+Both thresholds are floors on **effect size**. Neither says anything about whether an
+effect that size is distinguishable from chance on the slice it was measured on, and
+the only sample-size requirement was `trials > 0`. `MIN_EXACT_STAGE_TRIALS` is 6, so a
+family could activate on six trials.
+
+Under chance, an eight-number shortlist against an eight-number draw from 45 has
+per-trial sd 0.9916 on the hit count and 0.4020 on the 1-3 band indicator. So the
+0.1 average-hit floor sits:
+
+| trials | 0.02 floor at | 0.1 floor at |
+|---|---|---|
+| 6 | 0.12 sd | 0.25 sd |
+| 20 | 0.22 sd | 0.45 sd |
+| 366 | 0.95 sd | 1.93 sd |
+| 1000 | 1.57 sd | 3.19 sd |
+
+Simulating 40,000 chance-only replay slices per row (`shortlist carries no
+information`) gives the gate's false-pass rate:
+
+| trials | old gate | with the sd requirement |
+|---|---|---|
+| 6 | **71.1%** | 2.5% |
+| 12 | 63.5% | 3.5% |
+| 20 | **52.0%** | 3.4% |
+| 100 | 39.6% | 4.2% |
+| 366 | 17.0% | 3.9% |
+| 1000 | 5.7% | 2.3% |
+
+The thresholds were defensible for a long replay and were being applied to a slice
+twenty draws wide. On the reported slice the +0.33 average-hit lift is 1.48 sd,
+two-sided p = 0.139 — not distinguishable from chance.
+
+### The fix
+
+`src/lib/strictDroughtQuotaAdvice.ts` now reports, on both advice types, the standard
+error of each measure under chance for the exact slice the trials came from. The
+per-trial variances are summed rather than scaled from one shortlist size, because the
+shortlist size can differ per trial and the per-trial expectations already allow for
+that. Verified against the closed form on the real 396-draw history: engine 0.2217,
+closed form 0.2217 for a 20-trial slice.
+
+`evaluateDroughtGate` (exported, replacing the private `shouldActivate`) keeps both
+effect-size floors and additionally requires the arm that carries the gate to clear
+`MIN_LIFT_SIGMA = 2` standard errors of its own lift. It returns which arm carried it.
+The false-pass rate is then flat at roughly 3% across every trial count the replay
+produces, instead of varying from 71% to 6% with slice width.
+
+### The display
+
+The trace could print "passed" next to a negative lift with no indication of which
+criterion carried it. It now reads:
+
+```
+strict gate not passed [13D month D4; 20 trials; 1-3 hits 85.0% vs 79.7% random,
+lift 5.3pp (+0.6sd); average 1.30 vs 1.42, lift -0.12 (-0.5sd); needs one arm over
+its floor (2.0pp / +0.10) and past 2.0sd; 0/8 weighted]
+```
+
+and on a pass, `gate passed on average hits` / `gate passed on the 1-3 hit rate`. The
+panel gained a **Distance from chance** row with the same figures, and its InfoHelp no
+longer states the superseded rule.
+
+### Effect on the live app
+
+On the current 396-draw history **no family passes the Auto gate at any draw
+ordinal**:
+
+| family | slice | 1-3 lift | average lift | verdict |
+|---|---|---|---|---|
+| strict D1 | 20 trials | +10.3pp (1.14 sd) | +0.18 (0.80 sd) | not passed |
+| strict D4 | 20 trials | +5.3pp (0.59 sd) | −0.12 (−0.55 sd) | not passed |
+| strict D7 | 20 trials | +5.3pp (0.59 sd) | +0.13 (0.58 sd) | not passed |
+| empirical | 372 trials | +0.1pp (0.05 sd) | +0.03 (0.62 sd) | not passed (advice already negative) |
+
+Strict D1's +10.3pp is the clearest illustration: a lift five times the 2pp floor,
+still 1.14 sd from chance because twenty trials cannot resolve it. Auto mode therefore
+applies no boost until a slice is wide enough, or a lift large enough, to show one.
+Manual mode is unchanged and still labels itself as not claiming evidence support.
+
+Consistent with every other measurement in this audit: the ±1/±2 deficit (z = −2.55),
+terminal-digit monthly cooling (z = +0.03) and the monthly supplementary repeat
+deficit (z = −1.99) were all called noise. A 1.48 sd average-hit lift cannot be
+treated as a finding when stronger ones were not.
+
+### Guards
+
+- `src/lib/droughtEvidenceGovernor.test.ts` — refuses a thin-slice lift (the reported
+  slice exactly), reports the carrying arm and every lift's distance from chance,
+  treats a zero standard error as no evidence. All three verified to fail with
+  `MIN_LIFT_SIGMA` set to 0.
+- `tests/droughtEvidenceGovernorControls.test.ts` — the panel names the carrying arm
+  and shows the distances, scoped to the strict fieldset. Verified to fail with
+  `MIN_LIFT_SIGMA` set to 0.
+- The governor's own fixtures previously described 24-trial slices carrying 0.08
+  lifts (0.97 sd). They now state the standard errors that go with their trial counts,
+  and the strict fixture's slice was widened to 120 trials so that the scenario its
+  name claims — "both replays beat the baseline gate" — is one that actually does.
+
+Verification: tsc clean, 2103 tests across 372 files passing, eslint clean on every
+touched file, production build clean.
+
+## Addendum — a feasibility-aware way out of a run selection that blocks forcing (2026-12-01)
+
+### The problem
+
+Selecting a user number disabled Generate. An exact maximal run is destroyed by a number
+whose ending sits immediately before its first digit or immediately after its last, so each
+selected run closes two endings, and `terminalRunAvailabilityError` refuses generation when a
+forced number's ending would lengthen **any** selected run. Selections overlap, so the cost
+stacks faster than it looks.
+
+Reproduced from the real 396-draw run options: six observed consecutive pairs
+
+```
+0-1, 1-2, 2-3, 3-4, 4-5, 5-6
+```
+
+close nine of the ten endings (0,1,2,3,4,5,6,7,9) and leave **4 of 45** numbers forceable —
+8, 18, 28, 38. That is the reported 41-of-45-blocked state exactly.
+
+`Apply simple setup` cannot help: it normalises mode, allocation basis and linking, and
+deliberately keeps the run choices (`apply(selectedTerminalRuns)`).
+
+### What was built
+
+`terminalRunForceabilityPlan(options, available)` in `src/lib/terminalDigitRuns.ts` returns the
+trade-off between runs kept and numbers left forceable. The search is **exact, not greedy**: the
+forceable count depends only on which of the ten endings end up closed, so for each of the 1024
+possible closed sets every selected run whose own pair falls inside that set can be kept at no
+extra cost, which yields the largest valid subset for that set directly. Candidate subsets are
+validated with the app's own `terminalRunSelectionError`, so Require-all merges are never
+proposed, and runs the eligible pool cannot satisfy at all are reported separately rather than
+planned around.
+
+The result is a Pareto frontier: each entry keeps strictly fewer runs and leaves strictly more
+numbers forceable than the one above, so no entry asks for a run in exchange for nothing. For
+the selection above:
+
+| keep | runs | forceable | gives up |
+|---|---|---|---|
+| 6 of 6 | 0-1, 1-2, 2-3, 3-4, 4-5, 5-6 | 4 | nothing |
+| 5 of 6 | 0-1, 1-2, 2-3, 4-5, 5-6 | 9 | 3-4 |
+| 4 of 6 | 1-2, 2-3, 4-5, 5-6 | 18 | 0-1, 3-4 |
+| 3 of 6 | 1-2, 4-5, 5-6 | 23 | 0-1, 2-3, 3-4 |
+| 2 of 6 | 1-2, 4-5 | 32 | 0-1, 2-3, 3-4, 5-6 |
+| 1 of 6 | 1-2 | 36 | 0-1, 2-3, 3-4, 4-5, 5-6 |
+
+`TerminalRunQuotaControls` renders this under the existing forceability notice, one row per
+entry with the current selection marked and an apply button on the rest. The apply button is
+disabled while All observed runs is on, because that selection is derived from WFMQYH and the
+panel's own change handler ignores manual run edits in that mode.
+
+### Deliberately not built
+
+No combination of the diagnostics for predictive gain. The frontier ranks subsets by **how many
+of the user's own runs survive**, never by occurrence counts, drought evidence or consensus
+score. Dropping a run loosens the constraint on candidates; it is not a better prediction, and
+the panel says so. `Apply simple setup` was left alone rather than taught to discard run
+selections silently.
+
+### Verification
+
+- Optimality checked against brute force over all 2^k subsets for a six-run selection: for every
+  frontier entry, no subset keeps more runs at that forceable count, and the best reachable
+  forceable count is on offer.
+- Every frontier entry re-checked against the engine's own functions on the real run options:
+  selection valid, claimed count equal to `terminalRunForceability`, every offered number
+  forceable on its own, and a full eight-number line forceable at once — the 8/45 workflow.
+- The number the full selection refuses (1) becomes forceable on the row that reopens its ending.
+- Panel render tests cover the row contents, the current-row marking, and that applying a row
+  selects exactly the selection minus the runs that row named.
+
+tsc clean, 2113 tests across 372 files passing, eslint clean on every touched file, production
+build clean.
+
+### Still open
+
+The odd/even ratio shortfall seen alongside this (`Odd/even ratio quotas short by 8:0:2`) is a
+separate constraint and is not addressed here: those quotas are computed on the all-eight basis
+while a forced number applies to the played six. That remains on the list with the other
+all-eight-basis scoping items.
+
+## Addendum — joining the two halves of the pick workflow (2026-12-01)
+
+### What was asked for, and what already existed
+
+The request was for per-panel "add" buttons feeding one candidate set, plus a way to clear
+everything for the next one. Most of it was already built:
+
+- `generationForcedNumbers` is assembled from **six** panel sources — Number Trends, the latest
+  draw ±1/±2 builder, Hot vs Cold, Drought-break shortlist, Paste-Weighted and Signal Confluence
+  — each already registered as a `NumberConstraintSource` with its own label, clear and
+  per-number remove.
+- `DGASimulateStrip` is already an eight-number working line with a supplementary suggestion, and
+  already displays the panel picks as forced numbers.
+- `NumberConstraintSourcesSummary` already confirms and clears per source and per kind, each with
+  a stated `clearImpact`.
+
+Three things were genuinely missing.
+
+### 1. The two lists did not meet
+
+`selectedNumbers={dgaStripSelectedNumbers}` comes from `userSelectedNumbers`; `forcedNumbers=
+{generationForcedNumbers}` comes from the panels. A panel pick was therefore *shown* on the strip
+as forced but was not part of its selection, so simulating those numbers meant clicking each one
+again on the strip. The component's own note said as much: "Separate from user-selected numbers;
+no selected-number boost or simulation selection is added."
+
+`planDgaStripPull` in `src/lib/dgaStripPull.ts` works out what adding the panel picks to the
+strip selection would do, and `ForcedInclusionSummary` renders it as an **Add N to strip** button
+on both strips. It is an explicit action, not a sync, for two reasons: an automatic union would
+make every panel click force generation as well, re-creating the conflation behind the blocked
+Generate button; and the strip simulates eight, so a union would silently discard the rest.
+
+The plan reports rather than trims:
+
+- `overflowNumbers` — pulled and held but past the eight the grid simulates. The strip's own badge
+  already reads "9 selected · first 8 simulate" in orange, so neither side hides anything.
+- `blockedByExclusion` — the strip's exclusion list is `allExclusions`, wider than the
+  `effectiveExcludedNumbers` the forced list is filtered against, so a pick can be forced and
+  still unselectable here. Pulling it would be stripped straight back out and look like a failure.
+
+### 2. No single clear
+
+`NumberConstraintLineReset` adds a **Start next line** action to the same summary, clearing the
+strip selection plus every forced-inclusion source in one confirmation that lists each owner and
+its effect. DGA strip mirroring is among those sources, so a cleared ±1/±2 builder cannot refill
+a moment later.
+
+Exclusions are **kept** by default and offered as an explicit tick. An exclusion is usually a
+standing decision rather than part of one line, and dropping it silently would change what the
+next line can contain. Ticking it states that clearing an exclusion does not restore selections
+an earlier exclusion already removed. A cancelled tick is forgotten rather than carried forward.
+
+Untouched either way: quota shares, run and shape selections, weighting, saved candidates,
+history, presets, and anything already in the journal. The trace records which way the tick went.
+
+### 3. Provenance stopped at the live state
+
+The journal records one `PredictionJournalSelectionReason` per line; `inputSources` on a played
+game is only how it arrived ("captured" / "pasted" / "manual"). Which panel each *number* came
+from was nowhere.
+
+`src/lib/predictionNumberSources.ts` records it per number on each saved line, and the journal
+scorecard shows it under the line's reasons. Three limits are stated in the module and in the
+rendered line itself:
+
+- It records **where** a number was held at save time, not **why** it was picked.
+- A number held by two panels lists both; there is no way to tell which prompted the pick, so
+  neither is favoured.
+- A source cleared before saving leaves its numbers unattributed, as does a number picked
+  straight onto the strip. The record cannot distinguish those two and does not pretend to.
+
+The strip is deliberately **not** counted as a source: counting it would attribute every number
+to it and leave nothing unattributed, destroying the one distinction worth recording.
+
+Stored records are re-derived on load — `clonePredictionCaptureBatch` recomputes `labelCounts` and
+`unattributedNumbers` from the record's own numbers, so an edited backup cannot overstate how much
+of a line a source held. And re-opening a journal entry keeps the **original** record rather than
+restamping it with whatever the panels hold today; a line saved before the record existed does not
+acquire one retrospectively.
+
+### Deliberately not built
+
+No measurement of which source does better. The record makes that measurable for the first time,
+but the standard set earlier in this audit applies: on a journal of twenty-odd played lines it
+would be indistinguishable from chance, exactly as the drought governor's twenty trials were. The
+record is worth having because it is the user's own process and the record is honest, not because
+a source is expected to win. Nothing in the module ranks a source.
+
+### Verification
+
+- `planDgaStripPull`: overflow held and named, excluded picks refused and named, excluded numbers
+  already in the selection dropped, off-field values and duplicates ignored, limit fallback.
+- Wiring guards verified to fail when broken: removing the prop from one strip, removing the
+  reopened-line carry-over, and counting the strip as a provenance source each fail a test.
+- `Start next line`: clears selection plus inclusions and keeps exclusions; clears exclusions only
+  on the tick; forgets a cancelled tick; disabled while generating; disabled when the line holds
+  nothing; hidden entirely when nothing at all is held. Verified to fail if exclusions are swept
+  in by default.
+- One pre-existing assertion sliced App source from `inclusionResetSources` to the next function
+  and asserted it does not clear user selections. The line reset now lives in that span and clears
+  the strip selection on purpose, so the slice was narrowed to the two per-kind arrays where that
+  claim belongs, and a separate assertion covers the line reset.
+- The reopened-line guard is a source-level assertion, not a render-level one, because the logic
+  is inline in the draft component.
+- User manual updated: `Start next line` documented in the forced-number section.
+
+tsc clean, 2144 tests across 376 files passing, eslint clean on every new file and unchanged on
+App.tsx (49 pre-existing) and `predictionCapture.ts` (1 pre-existing `no-useless-escape`),
+production build clean.
+
+## Addendum — the month-end pocket hypothesis, pre-registered (2026-12-02)
+
+### The claim
+
+Kono's, stated from reading the grid: a blank pocket still alive at the last draw of a month is
+likely to be terminated at the first draw of the next month.
+
+### What the history says
+
+Of 112 cutoff draws carrying a complete one-draw check, 52.7% had every live pocket terminated by
+the next draw. Of the **9** that sit at a month-end, **8** did. Shuffling — drawing 9 cutoffs at
+random from the 112, 200,000 times — produces 8-or-better **2.6%** of the time.
+
+That is the only measurement in this audit that has not landed at chance. It is still not a
+finding, for four reasons:
+
+1. **It fails the gate installed this morning.** 2.6% one-sided is ≈1.94 standard errors; the
+   Drought Evidence Governor now requires 2.0. A 20-trial claim was rejected earlier the same
+   day; 9 trials at 1.94 cannot be accepted on the same day.
+2. **One draw carries it.** Had one more month-end survived (7 of 9), the shuffle figure goes
+   from 2.6% to **12%**. The 2026-10-30 outcome is the whole result.
+3. **Post-hoc, among many looks.** The shuffle answers whether this arrangement is unusual, not
+   how many hypotheses preceded it. Counting this session alone — ±1/±2, terminal cooling, supp
+   repeats, the governor, diamonds, gap-width shape, blank-space horizons, bucket structure —
+   one result near 2.6% is close to what the number of looks predicts.
+4. **No mechanism.** The first draw of a month is not physically distinct. Terminal cooling had
+   no mechanism either and measured z = +0.03.
+
+Also worth recording: if real, the effect is an **inclusion** signal, not the exclusion use the
+blank spaces were being considered for. "Terminated" means numbers inside the pocket were drawn.
+And the base rate is already high — pockets are hit ~59% of the time by chance on a ~5-number
+window — so the claim is 59% → 90%, not a needle from 45.
+
+### What was built
+
+`src/lib/monthEndPocketTrials.ts` counts the hypothesis as it accumulates, and the Blank-Space
+lab shows it as a standing section. The design point is the split:
+
+- **Before 2026-12-02** — the 9 month-ends that produced the idea. Displayed, labelled "produced
+  the idea, so not evidence for it", and never pooled into the test.
+- **Since 2026-12-02** — the only trials that can test it. Currently 0.
+- **Baseline** — cutoffs away from a month end, 49.5% on the current history.
+
+One month-end is one trial however many pockets were alive there, because a single draw decides
+them all; counting per pocket would inflate the sample, which is how the 10-check figure in the
+first pass overstated a 9-trial result. A month-end with no live pocket is not a trial. The
+post-registration tail is an exact binomial against the baseline, and nothing is called settled
+above 2.28% — the one-sided two-standard-error mark this app uses elsewhere.
+
+A guard verifies that pooling the pre-registration run in as evidence fails three tests.
+
+Also: `DgaBlankSpacePanel.tsx` was the only component in the codebase not importing React, which
+is why it alone carried 141 `react/react-in-jsx-scope` errors. Adding the import brings it in
+line with its siblings and clears all of them.
+
+### Related, from the same conversation
+
+- **The pink diamond.** The DGA diamond detector finds **zero** diamonds in all 397 real draws;
+  shuffled grids with the same 8 cells per column average 2.31. A highlighted diamond therefore
+  cannot come from history alone. The one observed had four of its five cells supplied by
+  11/30/26 (which drew 25, 26 and 27) and 11/27/26 (which drew 26); picking **26** on the
+  simulate strip supplied the fifth. Of all 45 numbers, only 26 completes a diamond against the
+  current grid. `getPredictedNumbers` then reports 25, 26, 27 as "predicted": 26 only because the
+  user picked it, and 25 and 27 are historical cells in the previous column, not the prediction
+  column — the function computes the column position and never uses it. Display-only; it does not
+  reach generation. Not yet fixed.
+- **The shape of the empty spaces is arithmetic, not the lottery.** Real gap widths against
+  random 8-from-45: mean 4.91 vs 5.01, and the width histogram matches within about a point at
+  every width from 1 to 9+. The consistency is a property of placing 8 marks among 45 slots.
+- **D6/D7 is real.** Across 30 complete months, the spread of numbers across appearance groups
+  (0x/1x/2x/3x+) climbs steeply to D6 and flattens after: the gain from D5→D6 is twice that of
+  D7→D8, and it peaks at D9 before collapsing as everything piles into 3x+. D6/D7 is both the
+  first point where all four groups are populated enough to read and the first point where the
+  layout is stable enough to persist to the next draw. The same conditions maximise the
+  readability of coincidental structure.
+
+tsc clean, 2170 tests across 377 files passing, eslint clean on every touched file, production
+build clean.
+
+## Addendum — one switch for the ±1/±2 rules, and what the counts actually show (2026-12-05)
+
+### Measurements requested before building
+
+**Are there ±1/±2 neighbours in most draws, and what is the average count?** Yes, and the counts
+are high — but they match chance, because the clouds from eight numbers already cover about 24 of
+the 45.
+
+| counting the six played mains, 397 transitions | observed | chance |
+|---|---|---|
+| mean ±1 per draw | 1.53 | 1.61 |
+| mean ±2 per draw | 1.55 | 1.57 |
+| combined | 3.08 | 3.19 |
+| draws holding at least one | 98.2% | — |
+
+Counting all eight: ±1 2.12 vs 2.15, ±2 2.04 vs 2.10, 99.2% holding at least one.
+
+**Does the count vary with draw position in the month?** No usable variation.
+
+- Correlation with ordinal: −0.0967, reached by **5.1%** of shuffles; ordinal explains under 1%
+  of variance, about a tenth of a neighbour across a whole month.
+- Spread across D1–D13: 0.67 neighbours, reached by **50.5%** of shuffles.
+
+Two tests of one question, the weaker-looking one the only one near significance, neither clearing
+the 2.28% mark this app uses.
+
+**So forced inclusion by neighbour count was not built.** The count matches chance and the
+position effect is absent, so forcing a count would not improve any division's odds while eating
+feasibility headroom. The honest form of the same idea already exists: observed-profile matching
+constructs candidates to the observed joint counts and shows the allocation.
+
+### What was built
+
+- **One switch**, in Previous ±1/±2 Neighbour Diagnostics between the field map and the Scope
+  selector, default **on**. `handleNeighbourRulesEnabled` sets the eligibility screen, the 3x
+  sampling boost and observed-profile matching together, and writes a trace line.
+- **The three are no longer separately settable.** Each is disabled and points back at the one
+  switch, so there is a single place to turn the behaviour on or off.
+- **The cloud is the immediately preceding draw only.** The one-or-two-draw selector is gone, in
+  the panel and in App. A two-draw cloud covers most of the field and answers a different question
+  from the one the rules act on, so the audit and the rules can no longer disagree.
+- **`src/lib/neighbourUsageFacts.ts`** measures the counts from the full real history and reports
+  the chance figure beside every observed one. `describeNeighbourUsageFacts` states both halves in
+  one sentence, which is rendered at the switch: a count shown alone would read as an affinity the
+  comparison does not support.
+
+### Guards
+
+Verified to fail when broken: dropping one of the three from the cascade; the panel ordering
+(map → switch → scope); the lookback selector reappearing. Plus unit tests that the facts count
+only the preceding draw, never count a repeat as its own neighbour, honour the six/eight scope,
+and derive chance from the same clouds.
+
+One existing test asserted the two-draw lookback rendering. Its intent — that the panel reflects
+the cloud width it is using — was kept by asserting the one-draw line and that no two-draw option
+remains.
+
+tsc clean, 2186 tests across 380 files passing, eslint clean on every touched file and unchanged
+on App.tsx, production build clean.

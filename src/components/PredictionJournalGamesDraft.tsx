@@ -3,8 +3,9 @@ import type { Draw } from "../types";
 import type { PredictionJournalInputs, PredictionJournalReviewStatus } from "../lib/predictionJournal";
 import {
   buildPredictionCaptureBatch, parsePredictionCaptureRows, predictionCaptureGameReasons,
-  type PredictionCaptureBatch, type PredictionCaptureSession,
+  type PredictionCaptureBatch, type PredictionCapturePlayedGame, type PredictionCaptureSession,
 } from "../lib/predictionCapture";
+import type { PredictionNumberSourceInput } from "../lib/predictionNumberSources";
 import { formatPredictionSelectionReasons, getPredictionSelectionReasons, type PredictionJournalSelectionReason } from "../lib/predictionSelectionReasons";
 import { PredictionSelectionReasonOptions } from "./PredictionSelectionReasonOptions";
 import { PredictionGameHistoryOverview, PredictionGameInspection } from "./PredictionGameInspection";
@@ -32,10 +33,12 @@ export const PredictionJournalGamesDraft: React.FC<{
   initialReviewStatus?: PredictionJournalReviewStatus;
   initialGamePrizeReports?: JournalGamePrizeReports;
   now: () => string;
+  /** Panels holding numbers now, recorded per number on lines saved from this draft. */
+  numberSources?: readonly PredictionNumberSourceInput[];
   onSave: (value: PlayedGamesDraftValue) => string | null;
   onCancel: () => void;
   onSimulateGame?: (numbers: number[]) => void;
-}> = ({ latestDraw, history, targetDate, initialText, session, initialBatch, initialInputs = {}, initialReviewStatus = "notReviewed", initialGamePrizeReports = {}, now, onSave, onCancel, onSimulateGame }) => {
+}> = ({ latestDraw, history, targetDate, initialText, session, initialBatch, initialInputs = {}, initialReviewStatus = "notReviewed", initialGamePrizeReports = {}, now, numberSources, onSave, onCancel, onSimulateGame }) => {
   const [draftDate] = useState(now);
   const [text, setText] = useState(() => initialText ?? initialBatch?.games.flatMap(game => Array.from({ length: game.quantity }, () => game.numbers.join(", "))).join("\n") ?? "");
   const [reasons, setReasons] = useState(() => initialBatch?.selectionReasons ?? getPredictionSelectionReasons(initialInputs));
@@ -49,14 +52,24 @@ export const PredictionJournalGamesDraft: React.FC<{
   const rows = useMemo(() => parsePredictionCaptureRows(text, { playedOnly: true }), [text]);
   const errors = rows.filter(row => row.error);
   const batch = useMemo(() => {
-    const result = buildPredictionCaptureBatch({ session, externalRows: rows, includeAnalyticalForecasts: false, now: draftDate });
+    const result = buildPredictionCaptureBatch({ session, externalRows: rows, includeAnalyticalForecasts: false, now: draftDate, numberSources });
     const order = new Map<string, number>();
     rows.forEach((row, index) => { if (row.game) { const key = row.game.slice().sort((a, b) => a - b).join("-"); if (!order.has(key)) order.set(key, index); } });
     result.games.sort((a, b) => (order.get(a.mainKey) ?? 0) - (order.get(b.mainKey) ?? 0));
     result.games = result.games.map(game => {
       const saved = initialBatch?.games.find(item => item.mainKey === game.mainKey);
-      return { ...game, ...(saved ? { id: saved.id, provenance: saved.provenance, inputSources: saved.inputSources } : {}),
+      const next: PredictionCapturePlayedGame = { ...game,
         ...(overrides[game.mainKey] !== undefined ? { selectionReasonOverride: overrides[game.mainKey] } : {}) };
+      if (!saved) return next;
+      next.id = saved.id;
+      next.provenance = saved.provenance;
+      next.inputSources = saved.inputSources;
+      // The per-number record belongs to the moment the line was saved. Re-opening a draft must
+      // not restamp it with whatever the panels happen to hold today, and a line saved before
+      // the record existed does not acquire one after the fact.
+      if (saved.numberSources) next.numberSources = saved.numberSources;
+      else delete next.numberSources;
+      return next;
     });
     const runIds = new Set(result.games.flatMap(game => game.provenance.runIds));
     result.runSnapshots = [...new Map([...(initialBatch?.runSnapshots ?? []), ...result.runSnapshots].filter(run => runIds.has(run.id)).map(run => [run.id, run])).values()];

@@ -60,6 +60,58 @@ export function freezePredictorComposition(input: PredictorCompositionInput): Pr
     ratios, ratioOptions: [...counts].map(([ratio, count]) => ({ ratio, count })), shapes, runs, linked };
 }
 
+export interface PredictorCompositionConstraintRow {
+  family: "Odd/even" | "Terminal shape" | "Terminal run";
+  /** Whether this family would restrict the games, as freezePredictorComposition decides it. */
+  applies: boolean;
+  detail: string;
+}
+
+/**
+ * What the composition checkbox would actually apply, readable before it is switched on.
+ *
+ * Mirrors `freezePredictorComposition`'s own rules rather than restating the user's selections:
+ * a ratio list is its own switch, shapes are forced on by linking, and linking only counts while
+ * the run rule is on. It reports a family that is selected but switched off as not applying,
+ * because listing it would overstate what the Predictor does.
+ *
+ * It deliberately does not name the shapes that linking will derive. Those come from the matching
+ * run history, which needs the composition source; the allocation table shows them once the
+ * constraints are on, and guessing them here would be inventing a selection the user never made.
+ *
+ * These three families are all this checkbox applies. Other generator controls are not used by
+ * the Predictor at all, so their absence from this list is not an omission.
+ */
+export function describePredictorCompositionSelections(
+  input: Pick<PredictorCompositionInput, "ratios" | "shapes" | "runs" | "linked"> | null | undefined,
+): PredictorCompositionConstraintRow[] {
+  if (!input) return [];
+  const ratios = unique(input.ratios ?? []);
+  const runsOn = !!input.runs?.enabled;
+  const selectedRuns = unique(input.runs?.selectedRuns ?? []);
+  const linked = !!input.linked && runsOn;
+  const shapesOn = linked || !!input.shapes?.enabled;
+  const selectedShapes = unique(input.shapes?.selectedShapes ?? []);
+  const runBasis = input.runs?.allocationBasis === "equal" ? "an equal manual split" : "real WFMQYH counts";
+
+  return [
+    { family: "Odd/even", applies: ratios.length > 0,
+      detail: ratios.length ? `Allowed ratios: ${ratios.join(", ")}.` : "No ratios selected, so any odd/even ratio is allowed." },
+    { family: "Terminal shape", applies: shapesOn,
+      detail: linked
+        ? "Linked to the selected runs: the shapes come from matching draws in the composition source and are listed in the table once the constraints are on."
+        : !shapesOn ? "Off, so any terminal repetition shape is allowed."
+          : selectedShapes.length ? `Allowed shapes: ${selectedShapes.join(", ")}.`
+            : "On with no shapes selected, which stops the planner rather than allowing everything." },
+    { family: "Terminal run", applies: runsOn,
+      detail: !runsOn ? "Off, so any run structure is allowed."
+        : !selectedRuns.length ? "On with no runs selected, which stops the planner rather than allowing everything."
+          : input.runs?.mode === "requireAll"
+            ? `Every game must contain all of: ${selectedRuns.join(", ")}.`
+            : `Each game must contain at least one of: ${selectedRuns.join(", ")} · split by ${runBasis}.` },
+  ];
+}
+
 export function predictorCompositionTargets(settings: PredictorCompositionSettings, count: number): PredictorCompositionTargets {
   return { ratios: buildOddEvenRatioQuotas(count, settings.ratios, settings.ratioOptions),
     shapes: buildTerminalShapeQuotas(count, settings.shapes), runs: buildTerminalRunQuotas(count, settings.runs) };

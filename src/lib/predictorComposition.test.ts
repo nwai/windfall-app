@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Draw } from "../types";
 import { parseCSVorJSON } from "../parseCSVorJSON";
 import { portfolioIsoDate, preparePortfolioHistory } from "./evidencePortfolio";
-import { compositionRowsMatch, freezePredictorComposition, previewPredictorComposition, predictorCompositionTargets, predictorCompositionSlots, type PredictorCompositionInput } from "./predictorComposition";
+import { compositionRowsMatch, describePredictorCompositionSelections, freezePredictorComposition, previewPredictorComposition, predictorCompositionTargets, predictorCompositionSlots, type PredictorCompositionInput } from "./predictorComposition";
 import { buildWindfallPredictor, isWindfallPredictorSnapshot, scoreWindfallPredictor } from "./windfallPredictor";
 import { createWindfallPredictorEntry, auditSavedWindfallPredictors } from "./windfallPredictorJournal";
 import { parsePredictionJournalBackup, serializePredictionJournalBackup, scorePredictionJournalEntry } from "./predictionJournal";
@@ -120,5 +120,99 @@ describe("Predictor variable-sized receipts and matched controls", () => {
     expect(audit.rows).toHaveLength(1); expect(audit.rows[0].gameCount).toBe(5);
     expect(audit.meanMainHits).toBeGreaterThanOrEqual(0); expect(audit.meanMainHits).toBeLessThanOrEqual(6);
     expect(audit.groups[0].key).toContain("5 games");
+  });
+});
+
+describe("reading the composition constraints before switching them on", () => {
+  const input = (over: Partial<PredictorCompositionInput> = {}): PredictorCompositionInput => ({
+    history: [], ratios: [], linked: false,
+    shapes: { enabled: false, selectedShapes: [], shapeOptions: [] },
+    runs: { enabled: false, mode: "allocation", selectedRuns: [], runOptions: [] },
+    ...over,
+  });
+  const row = (rows: ReturnType<typeof describePredictorCompositionSelections>, family: string) =>
+    rows.find(entry => entry.family === family)!;
+
+  it("reports nothing selected as restricting nothing, rather than as an empty list", () => {
+    const rows = describePredictorCompositionSelections(input());
+
+    expect(rows.map(entry => entry.family)).toEqual(["Odd/even", "Terminal shape", "Terminal run"]);
+    expect(rows.every(entry => !entry.applies)).toBe(true);
+    expect(row(rows, "Odd/even").detail).toContain("any odd/even ratio is allowed");
+    expect(row(rows, "Terminal shape").detail).toContain("any terminal repetition shape is allowed");
+    expect(row(rows, "Terminal run").detail).toContain("any run structure is allowed");
+    expect(describePredictorCompositionSelections(null)).toEqual([]);
+  });
+
+  it("treats a ratio selection as its own switch, since the planner has no separate flag for it", () => {
+    const rows = describePredictorCompositionSelections(input({ ratios: ["4:4", "5:3", "4:4"] }));
+
+    expect(row(rows, "Odd/even").applies).toBe(true);
+    expect(row(rows, "Odd/even").detail).toBe("Allowed ratios: 4:4, 5:3.");
+  });
+
+  it("distinguishes the two run modes and the share basis, because they mean different things", () => {
+    const all = describePredictorCompositionSelections(input({
+      runs: { enabled: true, mode: "requireAll", selectedRuns: ["1-2", "5-6"], runOptions: [] },
+    }));
+    expect(row(all, "Terminal run").applies).toBe(true);
+    expect(row(all, "Terminal run").detail).toBe("Every game must contain all of: 1-2, 5-6.");
+
+    const split = describePredictorCompositionSelections(input({
+      runs: { enabled: true, mode: "allocation", allocationBasis: "equal", selectedRuns: ["1-2", "5-6"], runOptions: [] },
+    }));
+    expect(row(split, "Terminal run").detail)
+      .toBe("Each game must contain at least one of: 1-2, 5-6 · split by an equal manual split.");
+
+    const counted = describePredictorCompositionSelections(input({
+      runs: { enabled: true, mode: "allocation", selectedRuns: ["1-2"], runOptions: [] },
+    }));
+    expect(row(counted, "Terminal run").detail).toContain("split by real WFMQYH counts");
+  });
+
+  it("says a switched-on family with nothing selected stops the planner, not that it allows everything", () => {
+    const rows = describePredictorCompositionSelections(input({
+      shapes: { enabled: true, selectedShapes: [], shapeOptions: [] },
+      runs: { enabled: true, mode: "allocation", selectedRuns: [], runOptions: [] },
+    }));
+
+    // freezePredictorComposition throws on both of these, so reading them as "no restriction"
+    // would be the opposite of the truth.
+    expect(row(rows, "Terminal shape").applies).toBe(true);
+    expect(row(rows, "Terminal shape").detail).toContain("stops the planner");
+    expect(row(rows, "Terminal run").detail).toContain("stops the planner");
+  });
+
+  it("follows the planner's own linking rule and does not invent the shapes linking will derive", () => {
+    // shapes.enabled = linked || input.shapes.enabled, and linked = input.linked && runs.enabled.
+    const linked = describePredictorCompositionSelections(input({
+      linked: true,
+      shapes: { enabled: false, selectedShapes: ["2+2+1+1+1+1"], shapeOptions: [] },
+      runs: { enabled: true, mode: "allocation", selectedRuns: ["1-2"], runOptions: [] },
+    }));
+    expect(row(linked, "Terminal shape").applies).toBe(true);
+    expect(row(linked, "Terminal shape").detail).toContain("come from matching draws in the composition source");
+    // The user's own shape list is replaced by the linked history, so quoting it would be a lie.
+    expect(row(linked, "Terminal shape").detail).not.toContain("2+2+1+1+1+1");
+
+    // Linking only counts while the run rule is on; otherwise shapes follow their own switch.
+    const linkWithRunsOff = describePredictorCompositionSelections(input({
+      linked: true,
+      shapes: { enabled: false, selectedShapes: ["2+2+1+1+1+1"], shapeOptions: [] },
+      runs: { enabled: false, mode: "allocation", selectedRuns: ["1-2"], runOptions: [] },
+    }));
+    expect(row(linkWithRunsOff, "Terminal shape").applies).toBe(false);
+    expect(row(linkWithRunsOff, "Terminal shape").detail).toContain("any terminal repetition shape is allowed");
+  });
+
+  it("matches what freezing the same input actually turns on", () => {
+    // The description must not drift from the planner. Freeze a real input and compare.
+    const frozen = freezePredictorComposition(fiveShapeInput());
+    const rows = describePredictorCompositionSelections(fiveShapeInput());
+
+    expect(row(rows, "Terminal shape").applies).toBe(frozen.shapes.enabled);
+    expect(row(rows, "Terminal run").applies).toBe(frozen.runs.enabled);
+    expect(row(rows, "Odd/even").applies).toBe(frozen.ratios.length > 0);
+    for (const shape of frozen.shapes.selectedShapes) expect(row(rows, "Terminal shape").detail).toContain(shape);
   });
 });

@@ -111,17 +111,142 @@ describe("forced number source controls", () => {
     expect(container.textContent).toContain("Ordinary selection: 4");
   });
 
+  const lineReset = (overrides: Partial<NumberConstraintSourcesSummaryProps["lineReset"] & object> = {}) => ({
+    label: "Start next line",
+    selectionSources: [source("DGA strip selection", [4, 9, 11])],
+    onCleared: vi.fn(),
+    ...overrides,
+  });
+
+  it("clears the hand-assembled selection and every inclusion owner in one action, keeping exclusions", async () => {
+    const reset = lineReset();
+    const inclusions = [source("Trends", [1, 3]), source("Drought", [3])];
+    const exclusions = [source("Manual", [8])];
+    await render({ inclusionSources: inclusions, exclusionSources: exclusions, lineReset: reset });
+
+    // The count is unique numbers across the line: 4, 9, 11 selected plus 1 and 3 forced.
+    expect(container.textContent).toContain("Clears the 5 numbers held for this line across 3 sources");
+    await click("Start next line");
+    expect(dialog().textContent).toContain("Start next line?");
+    expect(dialog().textContent).toContain("5 unique included numbers: 1, 3, 4, 9, 11.");
+    expect(dialog().textContent).toContain("DGA strip selection");
+    expect(dialog().textContent).toContain("Exclusions are kept");
+    expect(dialog().textContent).toContain("Quota shares, run and shape selections, weights, saved candidates, history, journal entries and presets stay unchanged");
+
+    await click("Start next line", dialog());
+    expect((reset.selectionSources[0].onClear as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
+    expect(inclusions[0].onClear as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(inclusions[1].onClear as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    // The standing exclusion survives, which is the whole reason it is not in the action.
+    expect(exclusions[0].onClear as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+    expect(reset.onCleared).toHaveBeenCalledTimes(1);
+    expect(reset.onCleared.mock.calls[0][1]).toBe(false);
+    expect(reset.onCleared.mock.calls[0][0].map((entry: { label: string }) => entry.label))
+      .toEqual(["DGA strip selection", "Trends", "Drought"]);
+  });
+
+  it("clears exclusions too only when the confirmation's own tick is set", async () => {
+    const reset = lineReset();
+    const exclusions = [source("Manual", [8]), source("Hot vs Cold", [12])];
+    await render({ inclusionSources: [source("Trends", [1])], exclusionSources: exclusions, lineReset: reset });
+
+    await click("Start next line");
+    const tick = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(tick.checked).toBe(false);
+    expect(dialog().textContent).toContain("Also clear the 2 exclusion sources (2 numbers)");
+    await act(async () => tick.click());
+    expect(tick.checked).toBe(true);
+    expect(dialog().textContent).toContain("does not restore selections an earlier exclusion already removed");
+
+    await click("Start next line", dialog());
+    expect(exclusions[0].onClear as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(exclusions[1].onClear as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(reset.onCleared.mock.calls[0][1]).toBe(true);
+  });
+
+  it("forgets a cancelled exclusion tick rather than carrying it into the next confirmation", async () => {
+    const reset = lineReset();
+    const exclusions = [source("Manual", [8])];
+    await render({ inclusionSources: [source("Trends", [1])], exclusionSources: exclusions, lineReset: reset });
+
+    await click("Start next line");
+    const tick = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => tick.click());
+    await click("Cancel", dialog());
+    expect(exclusions[0].onClear as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+
+    await click("Start next line");
+    expect(dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+    expect(dialog().textContent).toContain("Exclusions are kept");
+  });
+
+  it("offers the action for a selection alone, and disables it when the line holds nothing", async () => {
+    // A line can be eight hand-picked numbers with no panel picks at all; the summary used to
+    // render nothing in that case, which would have hidden the clear.
+    await render({ inclusionSources: [], exclusionSources: [], lineReset: lineReset() });
+    expect(container.textContent).toContain("Start next line");
+    expect(container.textContent).toContain("Clears the 3 numbers held for this line across 1 source");
+
+    // Standing exclusions but nothing picked yet: the panel still shows, the action is dead.
+    await render({ inclusionSources: [], exclusionSources: [source("Manual", [8])],
+      lineReset: lineReset({ selectionSources: [source("DGA strip selection", [])] }) });
+    expect(container.textContent).toContain("Nothing is held for a line right now.");
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find(node => node.textContent === "Start next line")!;
+    expect(button.disabled).toBe(true);
+  });
+
+  it("shows nothing at all when no line, inclusion or exclusion is held", async () => {
+    await render({ inclusionSources: [], exclusionSources: [],
+      lineReset: lineReset({ selectionSources: [source("DGA strip selection", [])] }) });
+    expect(container.textContent).toBe("");
+  });
+
+  it("will not start a new line while generation is running", async () => {
+    const reset = lineReset();
+    await render({ inclusionSources: [source("Trends", [1])], exclusionSources: [], lineReset: reset, busy: true });
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find(node => node.textContent === "Start next line")!;
+    expect(button.disabled).toBe(true);
+    expect(reset.onCleared).not.toHaveBeenCalled();
+  });
+
   it("wires all source owners and source summaries without clearing ordinary user selections or recorded data", () => {
     const app = readFileSync("src/App.tsx", "utf8");
     const owners = app.slice(app.indexOf("const forcedInclusionSources = useMemo"), app.indexOf("const previousNeighbourConstraintNumberSet"));
     for (const name of ["TrendSelectedNumbers", "PreviousNeighbourConstraintNumbers", "HotColdForcedNumbers", "DroughtBreakSelectedNumbers", "PasteWeightedForcedNumbers", "SignalConfluenceForcedNumbers"]) {
       expect(owners).toContain(`clear: () => set${name}([])`);
     }
-    const reset = app.slice(app.indexOf("const inclusionResetSources"), app.indexOf("function buildLatestNeighbourStageMatchCompatibilityLine"));
+    const reset = app.slice(app.indexOf("const inclusionResetSources"), app.indexOf("const handleNumberConstraintsCleared"));
     for (const text of ["setMirrorDgaStripToPreviousNeighbour(false)", "setExcludedNumbers([])", "setHotColdExcludedNumbers([])", "setAutoExcludeUnselected(false)", "enableSDE1: false", "enableHC3: false", "setAcceptanceNeedsHardExclude(false)", "row.setEnabled(false)", 'scope: "generation-only"']) expect(reset).toContain(text);
     for (const text of ["setUserSelectedNumbers(", "setHistory(", "setCandidates(", "setSelectedRatios(", "setAcceptanceNeedsCounts("]) expect(reset).not.toContain(text);
     expect(app.match(/numberConstraintSummary=\{renderNumberConstraintSummary\(\)\}/g)).toHaveLength(2);
     expect(app).toContain("{renderNumberConstraintSummary(true)}");
     expect(readFileSync("public/user-manual.html", "utf8")).toContain('id="forced-number-sources"');
+  });
+
+  it("wires the line reset to the strip selection only, separately from the per-kind clears", () => {
+    const app = readFileSync("src/App.tsx", "utf8");
+
+    // Both summaries get it, and it is the strip selection it carries, not a second copy of
+    // the inclusion owners: the summary adds those itself.
+    expect(app).toContain('lineReset={{ label: "Start next line", selectionSources: lineSelectionSources, onCleared: handleLineReset }}');
+    const selection = app.slice(app.indexOf("const lineSelectionSources"), app.indexOf("const handleLineReset"));
+    expect(selection).toContain("onClear: () => handleDgaStripChange([])");
+    for (const name of ["TrendSelectedNumbers", "HotColdForcedNumbers", "DroughtBreakSelectedNumbers"]) {
+      expect(selection).not.toContain(`set${name}(`);
+    }
+    // Clearing a line must not reach the record or the generator's own configuration.
+    for (const text of ["setHistory(", "setCandidates(", "setSelectedRatios(", "setSelectedTerminalRuns(", "setExcludedNumbers("]) {
+      expect(selection).not.toContain(text);
+    }
+
+    // The trace has to say which way the exclusion tick went, since the two outcomes differ.
+    const trace = app.slice(app.indexOf("const handleLineReset"), app.indexOf("const renderNumberConstraintSummary"));
+    expect(trace).toContain("Exclusion sources were cleared as well");
+    expect(trace).toContain("Exclusions were kept");
+    expect(trace).toContain("history and journal entries were not reset");
+
+    expect(readFileSync("public/user-manual.html", "utf8")).toContain("<strong>Start next line</strong>");
   });
 });

@@ -40,6 +40,8 @@ import { parseCSVorJSON } from "./parseCSVorJSON";
 import { getSDE1FilteredPool } from "./sde1";
 import { buildDrawGrid, findDiamondsAllRadii, getPredictedNumbers } from "./dga";
 import { normalizeDgaSelectedNumbers } from "./lib/dgaSelectedNumbers";
+import { describeDgaStripPull, planDgaStripPull } from "./lib/dgaStripPull";
+import type { PredictionNumberSourceInput } from "./lib/predictionNumberSources";
 import {
   buildDgaSuppSuggestion,
 } from "./lib/dgaSuppSuggestion";
@@ -1615,6 +1617,11 @@ function AppInner(): JSX.Element {
   const [drawBucketPatternInfluenceRows, setDrawBucketPatternInfluenceRows] = useState<DrawBucketPatternGenerationInfluenceRow[]>([]);
   const [mainDecadeBiases, setMainDecadeBiases] = useState<Record<GenerationConstraintDecadeKey, number>>(defaultMainDecadeBiases);
   const [terminalDigitBoost, setTerminalDigitBoost] = useState(() => normalizeTerminalDigitSelectionBoost());
+  // Barred from supplementary slots only; still fully available to the played six. Manual choice.
+  const [suppExcludedNumbers, setSuppExcludedNumbers] = useState<number[]>([]);
+  const toggleSuppExcludedNumber = (value: number) => setSuppExcludedNumbers(current => (
+    current.includes(value) ? current.filter(n => n !== value) : [...current, value].sort((a, b) => a - b)
+  ));
   const [digitWidthConstraintEnabled, setDigitWidthConstraintEnabled] = useState<boolean>(false);
   const [digitWidthSingleDigitPercent, setDigitWidthSingleDigitPercent] = useState<number>(0);
   const [digitWidthConstraintScope, setDigitWidthConstraintScope] = useState<DigitWidthConstraintScope>("main");
@@ -2314,12 +2321,22 @@ function AppInner(): JSX.Element {
   const [maxLastDrawMatchesEnabled, setMaxLastDrawMatchesEnabled] = useState<boolean>(false);
   const [maxLastDrawMatchesValue, setMaxLastDrawMatchesValue] = useState<number>(3);
   const [previousNeighbourConstraintNumbers, setPreviousNeighbourConstraintNumbers] = useState<number[]>([]);
-  const [latestNeighbourSupportEnabled, setLatestNeighbourSupportEnabled] = useState<boolean>(false);
-  const [latestNeighbourBoostEnabled, setLatestNeighbourBoostEnabled] = useState(false);
+  // One switch for every ±1/±2 rule that reaches generation. The three below follow it and are
+  // not separately settable, so there is a single place to turn the behaviour on or off.
+  const [neighbourRulesEnabled, setNeighbourRulesEnabled] = useState<boolean>(true);
+  const [latestNeighbourSupportEnabled, setLatestNeighbourSupportEnabled] = useState<boolean>(true);
+  const [latestNeighbourBoostEnabled, setLatestNeighbourBoostEnabled] = useState(true);
   const [droughtQuotaBoostEnabled, setDroughtQuotaBoostEnabled] = useState(false);
   const [latestNeighbourSupportMode, setLatestNeighbourSupportMode] = useState<LatestNeighbourSupportMode>("pm1");
   const [latestNeighbourCountSettings, setLatestNeighbourCountSettings] = useState(() => normalizeLatestNeighbourCountSettings());
-  const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(false);
+  const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(true);
+  const handleNeighbourRulesEnabled = (enabled: boolean) => {
+    setNeighbourRulesEnabled(enabled);
+    setLatestNeighbourSupportEnabled(enabled);
+    setLatestNeighbourBoostEnabled(enabled);
+    setLatestNeighbourProfileQuotasEnabled(enabled);
+    setTraceMaybe(current => [...current, `[TRACE] ±1/±2 neighbour rules turned ${enabled ? "on" : "off"} from Previous ±1/±2 Neighbour Diagnostics: the eligibility screen, the 3x sampling boost and observed-profile matching all follow this one switch. Cloud source is the immediately preceding draw.`]);
+  };
   const [latestNeighbourCountScope, setLatestNeighbourCountScope] = useState<NeighbourProfileCountScope>("mains");
   const latestNeighbourExactCounts = latestNeighbourSupportEnabled && latestNeighbourCountSettings.enabled ? latestNeighbourCountSettings : undefined;
   const latestNeighbourRuleLabel = latestNeighbourExactCounts ? `LD ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}` : latestNeighbourSupportTraceLabel(latestNeighbourSupportMode);
@@ -3398,7 +3415,10 @@ function AppInner(): JSX.Element {
   const [predictionJournalEntriesRequestId, setPredictionJournalEntriesRequestId] = useState(0);
   const [nextDrawEvidenceResultForConfluence, setNextDrawEvidenceResultForConfluence] = useState<NextDrawEvidenceResult | null>(null);
   const [previousNeighbourAtlasScope, setPreviousNeighbourAtlasScope] = useState<PreviousNeighbourScope>("mains-plus-supps");
-  const [previousNeighbourAtlasLookback, setPreviousNeighbourAtlasLookback] = useState<1 | 2>(1);
+  // The ±1/±2 cloud is built from the immediately preceding draw. It was a user choice of one
+  // or two draws; two covers most of the field and answers a different question from the one the
+  // generator's rules act on.
+  const previousNeighbourAtlasLookback = 1 as const;
   const [previousNeighbourAtlasHistorySource, setPreviousNeighbourAtlasHistorySource] = useState<PreviousNeighbourAtlasHistorySource>("baseline");
   const [showDgaNeighbourAtlasOverlay, setShowDgaNeighbourAtlasOverlay] = useState(false);
   const predictionJournalDraftIdRef = useRef(0);
@@ -3581,10 +3601,13 @@ function AppInner(): JSX.Element {
     });
   }, []);
   const scrollBackToOrigin = useCallback(() => {
-    if (simScrollOriginY !== null) {
-      window.scrollTo({ top: simScrollOriginY, behavior: "smooth" });
-      setSimScrollOriginY(null);
-    }
+    if (simScrollOriginY === null) return;
+    // The page can be shorter than it was when the position was recorded, so clamp instead of
+    // aiming past the end. The return control keeps its place whether or not it is armed, so
+    // clearing the position here no longer removes anything above the grid mid-scroll.
+    const maxTop = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollTo({ top: Math.min(simScrollOriginY, maxTop), behavior: "smooth" });
+    setSimScrollOriginY(null);
   }, [simScrollOriginY]);
   const navigateToActiveSetupProvenanceTarget = useCallback((target: ActiveSetupProvenanceTarget) => {
     const targetId = ACTIVE_SETUP_PROVENANCE_TARGET_IDS[target];
@@ -3701,6 +3724,33 @@ function AppInner(): JSX.Element {
     setSimSource("dga-strip");
     setSimCandidateIdx(null);
   }, [applyDgaStripMirrorToPreviousNeighbour, buildDgaStripSimulationDraw, mirrorDgaStripToPreviousNeighbour, selectionUnavailableNumbers]);
+
+  // The panels' forced picks and the strip's own selection are deliberately separate lists: one
+  // tells the generator what to build around, the other is the line being assembled by hand.
+  // This is the single deliberate crossing, so it is an explicit action rather than a sync, and
+  // it reports what it cannot take instead of trimming to the limit.
+  const dgaStripPullPlan = useMemo(
+    () => planDgaStripPull({
+      selectedNumbers: userSelectedNumbers,
+      forcedNumbers: generationForcedNumbers,
+      excludedNumbers: selectionUnavailableNumbers,
+    }),
+    [generationForcedNumbers, selectionUnavailableNumbers, userSelectedNumbers],
+  );
+  const handlePullForcedIntoDgaStrip = useCallback(() => {
+    if (!dgaStripPullPlan.pullableNumbers.length) return;
+    handleDgaStripChange(dgaStripPullPlan.nextSelection);
+    setTraceMaybe((current) => [...current,
+      `[TRACE] Added forced picks to the DGA strip selection: ${describeDgaStripPull(dgaStripPullPlan)} The panels keep their own forced selections and nothing was cleared, so these numbers are now both forced for generation and selected on the strip.`]);
+  }, [dgaStripPullPlan, handleDgaStripChange]);
+  const dgaStripPullControl = useMemo(
+    () => (dgaStripPullPlan.pullableNumbers.length ? {
+      label: `Add ${dgaStripPullPlan.pullableNumbers.length} to strip`,
+      title: describeDgaStripPull(dgaStripPullPlan),
+      onPull: handlePullForcedIntoDgaStrip,
+    } : undefined),
+    [dgaStripPullPlan, handlePullForcedIntoDgaStrip],
+  );
 
   useEffect(() => {
     if (lastDgaStripSimulationRefreshKeyRef.current === dgaStripSimulationRefreshKey) return;
@@ -4995,9 +5045,38 @@ function AppInner(): JSX.Element {
     setTraceMaybe(current => [...current, `[TRACE] Cleared forced ${kind} sources: ${report.map(source => `${source.label} [${source.numbers.join(", ") || "no current numbers"}] - ${source.clearImpact}`).join(" | ")}. Other candidate filters, weights, user selections, history and journal entries were not reset.`]);
     showToast(`Cleared ${kind} from ${report.length} source${report.length === 1 ? "" : "s"}. Ordinary user selections were kept.`);
   };
+  // What belongs to the line being built rather than to the setup: the hand-assembled strip
+  // selection. The forced-inclusion sources are added by the summary itself, and the live ±1/±2
+  // mirror is among them, so a clear cannot be undone a moment later by the mirror refilling.
+  const lineSelectionSources: NumberConstraintSource[] = [
+    { id: "dga-strip-selection", label: "DGA strip selection",
+      numbers: normalizeDgaSelectedNumbers(userSelectedNumbers),
+      detail: dgaStripSelectedNumbers.length > 8
+        ? `${dgaStripSelectedNumbers.length} selected; the DGA grid simulates the first 8.`
+        : "The numbers you are assembling by hand, and the DGA simulation built from them.",
+      clearImpact: "Clear the user-selected numbers and the DGA strip simulation built from them.",
+      onClear: () => handleDgaStripChange([]),
+      onRemoveNumber: (number: number) => handleDgaStripChange(normalizeDgaSelectedNumbers(userSelectedNumbers).filter((value) => value !== number)) },
+  ];
+  // The panels holding numbers right now, for the per-number record on a saved line. The strip
+  // selection is deliberately not one of them: it is where the line is assembled, so counting it
+  // would attribute every number to it and leave nothing unattributed. A number no panel holds is
+  // one picked straight onto the strip, or one whose panel was cleared before saving, and the
+  // record says exactly that rather than guessing between the two.
+  const lineNumberSources = useMemo<PredictionNumberSourceInput[]>(
+    () => forcedInclusionSources
+      .filter((source) => source.numbers.length > 0)
+      .map((source) => ({ label: source.label, numbers: source.numbers })),
+    [forcedInclusionSources],
+  );
+  const handleLineReset = (report: ClearedNumberConstraintSource[], clearedExclusions: boolean) => {
+    setTraceMaybe(current => [...current, `[TRACE] Started a new line: cleared ${report.map(source => `${source.label} [${source.numbers.join(", ") || "no current numbers"}]`).join(" | ")}.${clearedExclusions ? " Exclusion sources were cleared as well; selections an earlier exclusion already removed were not restored." : " Exclusions were kept, being standing decisions rather than part of one line."} Quota shares, run and shape selections, weights, saved candidates, history and journal entries were not reset.`]);
+    showToast(`Started a new line. Cleared ${report.length} source${report.length === 1 ? "" : "s"}; ${clearedExclusions ? "exclusions cleared too" : "exclusions kept"}.`);
+  };
   const renderNumberConstraintSummary = (expanded = false) => <NumberConstraintSourcesSummary
     inclusionSources={inclusionResetSources} exclusionSources={exclusionResetSources}
-    busy={isGenerating || isBatching || isBatchSessionRunning} defaultExpanded={expanded} onCleared={handleNumberConstraintsCleared} />;
+    busy={isGenerating || isBatching || isBatchSessionRunning} defaultExpanded={expanded} onCleared={handleNumberConstraintsCleared}
+    lineReset={{ label: "Start next line", selectionSources: lineSelectionSources, onCleared: handleLineReset }} />;
 
   function buildLatestNeighbourStageMatchCompatibilityLine(excludedForRun: readonly number[]): string | null {
     if (!latestNeighbourSupportEnabled || latestNeighbourExactCounts) return null;
@@ -5121,7 +5200,9 @@ function AppInner(): JSX.Element {
     latestNeighbourCountScope, numCandidates, realFilteredHistory, monthlyBucketSetsAlways, monthlyConstraintPayload,
     acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, allExclusions]);
 
-  const latestNeighbourProfileDisabledReason = latestNeighbourExactCounts
+  const latestNeighbourProfileDisabledReason = !neighbourRulesEnabled
+    ? "Set by the one ±1/±2 switch in Previous ±1/±2 Neighbour Diagnostics, between the field map and the Scope selector."
+    : latestNeighbourExactCounts
     ? "Separate counts are set, and they name a single profile. Choose another Latest support mode to allocate across observed profiles instead."
     : !latestNeighbourSupportEnabled
       ? "Turn on Latest support to use the observed profile distribution."
@@ -5175,6 +5256,16 @@ function AppInner(): JSX.Element {
     minRecentMatches, maxLastDrawMatchesEnabled, maxLastDrawMatchesValue, previousNeighbourLatestDraw, repeatUnionEnabled, repeatUnionNumbers,
     minFromRecentUnionM, strictDroughtQuotaEffectiveMin, strictDroughtQuotaEligibleNumbers, empiricalDroughtQuotaEffectiveMin, empiricalDroughtQuotaEligibleNumbers,
     terminalShapeQuotaEnabled, terminalRunRuleEnabled, exactConstraintRows, lastDrawOverlapRuleMode, latestNeighbourSupportEnabled, latestNeighbourSupportMode, latestNeighbourExactCounts, latestNeighbourExactPreview, enableOGAForecastBias, ogaForecastBiasOptions]);
+
+  // A red quota warning from an earlier run outlives the settings that produced it. Once the
+  // pre-flight blocks, Generate is disabled, so handleGenerate can never run to replace or clear
+  // the warning, and the stale text sits on screen next to a live conflict summary describing a
+  // different cause. Clearing it leaves the conflict summary as the single explanation.
+  const hasPreflightBlockers = generationPreflight.blockers.length > 0;
+  useEffect(() => {
+    if (hasPreflightBlockers) setQuotaWarning(undefined);
+  }, [hasPreflightBlockers]);
+
 
   function buildGenerationCompatibilityAuditTraceLines(label: string, mode: "standard" | "rwr45" | "batch" = "standard"): string[] {
     if (mode === "rwr45") return [`[TRACE] ${label} compatibility audit · RwR45 selected-number terminal template, active odd/even quotas, hard inclusions/exclusions and enabled constructive Acceptance Needs checked jointly; standard evidence and separate terminal quotas bypassed; ${generationPreflight.blockers.length ? `blockers: ${generationPreflight.blockers.map((issue) => issue.message).join(" | ")}` : "no known conflict detected"}. Readiness/session post-filters can still reduce final rows.`];
@@ -5600,6 +5691,7 @@ function AppInner(): JSX.Element {
     terminalRunRuleOptions: params.terminalRunRuleOptions,
     selectedTerminalRule: selectedTerminalTemplate.rule,
     terminalDigitBoost,
+    suppExcludedNumbers,
   });
 
   const handleGenerate = () => {
@@ -6467,6 +6559,7 @@ function AppInner(): JSX.Element {
       undefined,
       selectedTerminalTemplate.rule,
       terminalDigitBoost,
+      suppExcludedNumbers,
     );
 
     if (monthlyOverride) {
@@ -8297,7 +8390,8 @@ function AppInner(): JSX.Element {
 
       <CollapsibleSection panelId="supplementary-appearance-rankings" title={<b>Supplementary Appearance Rankings</b>}
         summaryHint="Supp counts and ranks · All History, WFMQYH and selected month · observe-only" defaultOpen={false} deferContentWhileCollapsed>
-        <SupplementaryAppearancePanel history={history} windowHistory={realFilteredHistory} windowLabel={historyWindowName} auditReviewRequest={supplementaryRoleAuditRequest} />
+        <SupplementaryAppearancePanel history={history} windowHistory={realFilteredHistory} windowLabel={historyWindowName} auditReviewRequest={supplementaryRoleAuditRequest}
+          suppExcludedNumbers={suppExcludedNumbers} onToggleSuppExcluded={toggleSuppExcludedNumber} />
       </CollapsibleSection>
 
       <CollapsibleSection panelId="survival-analyzer" title={<b>Survival Analyzer</b>} defaultOpen={false} deferContentWhileCollapsed>
@@ -8633,6 +8727,7 @@ function AppInner(): JSX.Element {
           viewEntriesRequestId={predictionJournalEntriesRequestId || undefined}
           captureSession={journalCaptureSession}
           onSimulateGame={handleSimulateJournalGame}
+          lineNumberSources={lineNumberSources}
         />
       </CollapsibleSection>
 
@@ -8645,8 +8740,8 @@ function AppInner(): JSX.Element {
           atlasAnalysis={previousNeighbourAtlasAnalysis}
           scope={previousNeighbourAtlasScope}
           onScopeChange={setPreviousNeighbourAtlasScope}
-          directionalLookback={previousNeighbourAtlasLookback}
-          onDirectionalLookbackChange={setPreviousNeighbourAtlasLookback}
+          rulesEnabled={neighbourRulesEnabled}
+          onRulesEnabledChange={handleNeighbourRulesEnabled}
           atlasHistorySource={previousNeighbourAtlasHistorySource}
           onAtlasHistorySourceChange={setPreviousNeighbourAtlasHistorySource}
           planningTargetDate={planningDrawContext.targetDrawDate}
@@ -10521,9 +10616,12 @@ function AppInner(): JSX.Element {
                         <input
                           type="checkbox"
                           checked={latestNeighbourSupportEnabled}
+                          disabled
+                          title="Set by the one ±1/±2 switch in Previous ±1/±2 Neighbour Diagnostics."
                           onChange={(event) => setLatestNeighbourSupportEnabled(event.target.checked)}
                         />
                         Latest support ({latestNeighbourRuleLabel})
+                        <span style={{ fontSize: 11, fontWeight: 600, color: "#6b7280" }}>· set in Previous ±1/±2 Neighbour Diagnostics</span>
                         <InfoHelp label="Latest draw support help">
                           Default off. Windfall screens the latest real draw's neighbours for exclusions, recent streaks and monthly terminal-family drought. The first two modes require at least one eligible neighbour; Separate counts requires exactly the specified counts. Trace records the mode, eligible targets and rejections.
                         </InfoHelp>
@@ -10571,7 +10669,7 @@ function AppInner(): JSX.Element {
                         Eligible: ±1 {latestNeighbourExactPreview.availability.pm1} · ±2 {latestNeighbourExactPreview.availability.pm2} · both {latestNeighbourExactPreview.availability.both} · neither {latestNeighbourExactPreview.availability.neither}
                       </div>}
                       {latestNeighbourExactPreview?.error && <div role="alert">{latestNeighbourExactPreview.error}</div>}
-                    </> : <label><input type="checkbox" checked={latestNeighbourBoostEnabled} disabled={!latestNeighbourSupportEnabled} onChange={(e) => setLatestNeighbourBoostEnabled(e.target.checked)} /> Add 3x sampling boost to eligible neighbour targets</label>}
+                    </> : <label title="Set by the one ±1/±2 switch in Previous ±1/±2 Neighbour Diagnostics."><input type="checkbox" checked={latestNeighbourBoostEnabled} disabled onChange={(e) => setLatestNeighbourBoostEnabled(e.target.checked)} /> Add 3x sampling boost to eligible neighbour targets</label>}
                     <NeighbourProfileDistributionPanel
                       enabled={latestNeighbourProfileQuotasEnabled}
                       onEnabledChange={setLatestNeighbourProfileQuotasEnabled}
@@ -11131,6 +11229,7 @@ function AppInner(): JSX.Element {
             predictionCaptureSession={predictionCaptureSession}
             predictionCaptureStorageState={predictionCaptureStorageState}
             predictionCaptureStorageMessage={predictionCaptureStorageMessage}
+            lineNumberSources={lineNumberSources}
             onStartPredictionCapture={handleStartPredictionCapture}
             onEndPredictionCapture={handleEndPredictionCapture}
             onClearPredictionCapture={handleClearPredictionCapture}
@@ -11630,6 +11729,7 @@ function AppInner(): JSX.Element {
                   <div style={{ position: "sticky", right: 0, top: 0 }}>
                     <DGASimulateStrip
                       forcedNumbers={generationForcedNumbers}
+                      pullForcedInclusions={dgaStripPullControl}
                       onReviewForcedInclusions={() => navigateToGenerationSetupSummaryTarget("forcedExcluded")}
                       selectedNumbers={dgaStripSelectedNumbers}
                       cellSize={DGA_CELL_SIZE}
@@ -11734,19 +11834,31 @@ function AppInner(): JSX.Element {
                     focusedCol={focusedDgaCol}
                     onColumnClick={(col) => setFocusedDgaCol((prev) => (prev === col ? null : col))}
                     cellSize={DGA_CELL_SIZE}
-                    gridToolbar={simScrollOriginY !== null ? (
-                      <HigButton
-                        size="compact"
-                        variant="secondary"
-                        onClick={scrollBackToOrigin}
-                        title="Return to where you pressed Simulate"
-                      >
-                        ↑ Back
-                      </HigButton>
-                    ) : null}
+                    gridToolbar={(
+                      // A permanent slot directly above the grid. It is disabled rather than
+                      // absent when there is nowhere to return from, because an affordance that
+                      // only sometimes exists cannot tell the user which of the two it is.
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <HigButton
+                          size="compact"
+                          variant="secondary"
+                          disabled={simScrollOriginY === null}
+                          onClick={scrollBackToOrigin}
+                          title={simScrollOriginY === null
+                            ? "Nothing to return from yet. A Simulate in DGA action records where you were and arms this. Scrolling here yourself does not, and a page reload clears it."
+                            : "Return to where you pressed Simulate"}
+                        >
+                          ↑ Back
+                        </HigButton>
+                        {simScrollOriginY === null && <span style={{ fontSize: 11, color: "#64748b", lineHeight: 1.3 }}>
+                          Armed when you Simulate in DGA
+                        </span>}
+                      </div>
+                    )}
                     gridSidecar={(
                       <DGASimulateStrip
                         forcedNumbers={generationForcedNumbers}
+                        pullForcedInclusions={dgaStripPullControl}
                         onReviewForcedInclusions={() => navigateToGenerationSetupSummaryTarget("forcedExcluded")}
                         selectedNumbers={dgaStripSelectedNumbers}
                         cellSize={DGA_CELL_SIZE}
@@ -12074,6 +12186,7 @@ function AppInner(): JSX.Element {
       latestNeighbourCountSettings,
       latestNeighbourProfileQuotasEnabled,
       latestNeighbourCountScope,
+      suppExcludedNumbers,
       strictDroughtQuotaMode,
       strictDroughtQuotaManualMin,
       empiricalDroughtQuotaMode,
@@ -12442,6 +12555,9 @@ function AppInner(): JSX.Element {
     setLatestNeighbourCountSettings(neighbourCounts);
     setLatestNeighbourProfileQuotasEnabled(s.latestNeighbourProfileQuotasEnabled === true);
     setLatestNeighbourCountScope(s.latestNeighbourCountScope === "all8" ? "all8" : "mains");
+    setSuppExcludedNumbers(Array.isArray(s.suppExcludedNumbers)
+      ? s.suppExcludedNumbers.filter(n => Number.isInteger(n) && n >= 1 && n <= 45).sort((a, b) => a - b)
+      : []);
     setLatestNeighbourSupportMode(neighbourCounts.enabled ? "pm1pm2" : normalizeLatestNeighbourSupportMode(s.latestNeighbourSupportMode));
     setStrictDroughtQuotaMode(
       s.strictDroughtQuotaMode === "manual" || s.strictDroughtQuotaMode === "advised"
