@@ -6,6 +6,7 @@ import { sortDrawsChronologically } from "../lib/recentDraws";
 import { strictValidateDraws } from "../lib/strictDrawValidation";
 import { formatIsoDateAsMdyy, normalizeHistoryDate } from "../lib/drawHistoryReview";
 import { HigField, InfoHelp } from "./shared/HigControls";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import { NumberTrendMovementReplay } from "./NumberTrendMovementReplay";
 import { calculateNumberTrendRate, NUMBER_TREND_WEEK_DRAW_WINDOW, NUMBER_TREND_MONTH_DRAW_WINDOW } from "../lib/numberTrendMovement";
 import {
@@ -466,8 +467,8 @@ export function NumberTrendsTable({
           {" "}A ±1 or ±2 marker under a number's status means it sits that far from one of the latest
           draw's eight numbers; ±1 &amp; ±2 means both, from different sources. The marker is
           descriptive. The cloud covers {neighbourCloud.union.size} of the 45 numbers, and drawn numbers land
-          on it at about the rate chance alone predicts, so a marker is not evidence that a number is
-          more likely to be drawn.
+          on it at about the rate chance alone predicts, so{" "}
+          <GuardrailNote>a marker is not evidence that a number is more likely to be drawn.</GuardrailNote>
         </>}
       </div>
       </>}

@@ -8,6 +8,7 @@ import {
 import { assessBatesGuardrails } from "../lib/batesGuardrails";
 import { buildBatesCandidate, uniqueValidNumbers, type BatesCandidate } from "../lib/batesCandidate";
 import { showToast } from "../lib/toastBus";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import { computeBatesDiagnostics, type BatesDiagnostics } from "../lib/batesDiagnostics";
 import { terminalDigitBoostTrace, terminalDigitSelectionFactor, type TerminalDigitSelectionBoost } from "../lib/terminalDigitSelectionBoost";
 
@@ -156,7 +157,8 @@ export const BatesPanel: React.FC<BatesPanelProps> = ({
       <div style={header}>
         <div>
           <p style={subtitle}>
-            Weighted sampling from the current historical signals. It describes the configured distribution; it does not predict future draws.
+            Weighted sampling from the current historical signals. It describes the configured distribution;{" "}
+            <GuardrailNote>it does not predict future draws.</GuardrailNote>
           </p>
         </div>
         <button type="button" onClick={handleGenerate} disabled={!!candidateIssue} style={buttonStyle(!!candidateIssue)}>

@@ -3,6 +3,7 @@ import type { Draw } from "../types";
 import { portfolioHistoryFingerprint, preparePortfolioHistory } from "../lib/evidencePortfolio";
 import { PORTFOLIO_REPLAY_PROTOCOL, summarizePortfolioRemovals, summarizePortfolioReplay, type PortfolioReplayResult } from "../lib/evidencePortfolioReplay";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
+import { GuardrailNote } from "./shared/GuardrailNote";
 
 const decimal = (value: number) => value.toFixed(3);
 const signed = (value: number) => `${value > 0 ? "+" : ""}${decimal(value)}`;
@@ -53,7 +54,7 @@ export const EvidencePortfolioReplayCard: React.FC<{ history: Draw[]; activeDraw
   };
   return <details className="ep-replay">
     <summary>Portfolio comparison replay · EP-1 / EP-R1 / uniform controls</summary>
-    <p>Observe-only · six-main ticket evaluation · no automatic adoption. Historical outcomes come only from real, valid, scheduled CSV draws. Generated comparison rows are not games known to have been played.</p>
+    <p>Observe-only · six-main ticket evaluation · no automatic adoption. Historical outcomes come only from real, valid, scheduled CSV draws. <GuardrailNote>Generated comparison rows are not games known to have been played.</GuardrailNote></p>
     <div className="ep-actions">
       <HigField id="ep-replay-scope" label="Replay evidence window"><select value={expanding ? "expanding" : "fixed"} disabled={running} onChange={event => setExpanding(event.target.value === "expanding")}><option value="fixed">Fixed newest draws</option><option value="expanding">All prior real history</option></select></HigField>
       {!expanding ? <HigField id="ep-replay-window" label="Newest draws per target"><input type="number" min={1} max={10000} step={1} value={windowDraws} disabled={running} onChange={event => setWindowDraws(Number(event.target.value))} /></HigField> : null}

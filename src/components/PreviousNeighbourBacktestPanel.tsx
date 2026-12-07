@@ -28,6 +28,7 @@ import {
 } from "../lib/previousNeighbourAtlasEvidence";
 import type { Draw } from "../types";
 import NeighbourCloudMap from "./NeighbourCloudMap";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import { latestRealDrawNumbers } from "../lib/latestNeighbourProfileQuotas";
 import { buildNeighbourUsageFacts, describeNeighbourUsageFacts } from "../lib/neighbourUsageFacts";
 import type { LatestNeighbourSupportMode } from "../lib/latestNeighbourSupport";
@@ -983,7 +984,8 @@ const PlanningCloudCard: React.FC<{
               ))}
             </div>
             <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.4 }}>
-              Blue identifies a single-path target; gold identifies a duplicated / ambiguous target. Clicking is a deliberate User Selected Numbers action only and does not turn Atlas evidence into an automatic generator rule.
+              Blue identifies a single-path target; gold identifies a duplicated / ambiguous target.{" "}
+              <GuardrailNote block>Clicking is a deliberate User Selected Numbers action only and does not turn Atlas evidence into an automatic generator rule.</GuardrailNote>
             </div>
           </div>
 

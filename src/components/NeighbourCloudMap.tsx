@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import type { Draw } from "../types";
 import { InfoHelp } from "./shared/HigControls";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import { countScheduledDrawsInMonth } from "../lib/planningDrawContext";
 import {
   buildNeighbourProfileCloud,
@@ -430,8 +431,8 @@ export default function NeighbourCloudMap(props: NeighbourCloudMapProps) {
       </div>}
       <div className="neighbour-cloud-map__note">
         Orientation only. {cloud.union.size} of {FIELD_SIZE} numbers carry a marker, and across the
-        recorded history drawn numbers land on the cloud at about the rate chance alone predicts, so
-        a marker is not evidence that a number is more likely or less likely to be drawn.
+        recorded history drawn numbers land on the cloud at about the rate chance alone predicts, so{" "}
+        <GuardrailNote>a marker is not evidence that a number is more likely or less likely to be drawn.</GuardrailNote>
       </div>
     </div>
   );

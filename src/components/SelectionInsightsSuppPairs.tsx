@@ -3,6 +3,7 @@ import type { Draw } from "../types";
 import { buildSupplementaryPairComparison, orderSupplementaryPairRows, type SupplementaryPairChoice, type SupplementaryPairPolicy } from "../lib/supplementaryPairComparison";
 import { normalizeSelectionInsightNumbers } from "../lib/selectionInsights";
 import { HigField, InfoHelp } from "./shared/HigControls";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import "./SelectionInsightsSuppPairs.css";
 
 interface Props {
@@ -52,7 +53,7 @@ export const SelectionInsightsSuppPairs: React.FC<Props> = ({ selected, activeHi
           <p className="supp-pairs-scope">
             {historyWindowName} (WFMQYH): {comparison.windowDrawCount} qualifying real draws · All History: {comparison.fullDrawCount} qualifying real draws · All 28 pairs, including zeros.
           </p>
-          <p><strong>Your eight anchors:</strong> <span className="supp-pairs-anchors">{comparison.selectedNumbers.join(", ")}</span>. Every pair below comes only from these numbers; this panel does not predict the eight.</p>
+          <p><strong>Your eight anchors:</strong> <span className="supp-pairs-anchors">{comparison.selectedNumbers.join(", ")}</span>. Every pair below comes only from these numbers; <GuardrailNote>this panel does not predict the eight.</GuardrailNote></p>
           <p className="supp-pairs-scope-dates">Latest recorded evidence: WFMQYH {comparison.windowLatestDate ?? "none"} · All History {comparison.fullLatestDate ?? "none"}. This live comparison is not a frozen pre-draw prediction; added results enter its counts.</p>
           {comparison.matchingAnchorDrawDates.length ? <p className="supp-pairs-warning" role="note">
             <strong>This exact eight is already in loaded history:</strong> {comparison.matchingAnchorDrawDates.join(", ")}. Those draws are included in this live comparison, so it cannot establish that this set was predicted beforehand.

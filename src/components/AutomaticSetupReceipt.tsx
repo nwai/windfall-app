@@ -4,6 +4,7 @@ import type { PredictionCaptureRunSnapshot } from "../lib/predictionCapture";
 import { setupReceiptRows, type SetupSaveTiming } from "../lib/automaticSetupReceipt";
 import { EffectiveSettings } from "./shared/EffectiveSettings";
 import { HigButton, HigField } from "./shared/HigControls";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import "./AutomaticSetupReceipt.css";
 
 export function AutomaticSetupReceipt({ snapshot, runs = [], savedAt, timing, label = "Automatic setup receipt" }: {
@@ -35,7 +36,7 @@ export function AutomaticSetupReceipt({ snapshot, runs = [], savedAt, timing, la
         </tbody></table></div>
         <details><summary>Coverage and integrity limits</summary><ul>{context.limitations.map(line => <li key={line}>{line}</li>)}</ul></details>
       </> : <p>Missing details are not reconstructed from today's settings. Older entries retain only what was originally recorded.</p>}
-      {snapshot?.generationExecution ? <p>Recorded execution: {snapshot.generationExecution.mode} · Seed {snapshot.generationExecution.randomSeed ?? "not recorded (unseeded run)"}. Candidate sampling is random; this receipt is not evidence of predictive advantage.</p> : null}
+      {snapshot?.generationExecution ? <p>Recorded execution: {snapshot.generationExecution.mode} · Seed {snapshot.generationExecution.randomSeed ?? "not recorded (unseeded run)"}. Candidate sampling is random; <GuardrailNote>this receipt is not evidence of predictive advantage.</GuardrailNote></p> : null}
       {snapshot?.effectiveSettingsLedger ? <EffectiveSettings ledger={snapshot.effectiveSettingsLedger} status="Frozen configured values. RwR45 bypasses standard evidence weights and separate quotas; recorded execution takes precedence." /> : null}
       {snapshot ? <>
         <div className="automatic-setup-receipt__actions">

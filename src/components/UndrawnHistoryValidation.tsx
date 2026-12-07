@@ -1,6 +1,7 @@
 import React from "react";
 import { UNDRAWN_AUDIT_PROTOCOL, type UndrawnHistoryValidation as Validation, type UndrawnNumberEvidence } from "../lib/undrawnForecast";
 import { InfoHelp } from "./shared/HigControls";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import "./UndrawnHistoryValidation.css";
 
 const decimal = (value: number | null) => value === null ? "Unavailable" : value.toFixed(2);
@@ -40,7 +41,7 @@ export function UndrawnHistoryValidation({ result }: { result: Validation }) {
       {" "}{result.warmupTargets} warm-up targets and {result.gapTargets} non-adjacent targets not scored. All valid active real draws are eligible, including the opening partial month; no monthly average is used.</p>
     {result.source.warnings.length ? <ul className="undrawn-validation__warnings">{result.source.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul> : null}
     <div className="undrawn-validation__verdict" role="status"><strong>{verdicts[summary.verdict]}</strong>
-      <span>{summary.targets} real targets across {summary.months} months. A high absence rate alone is not evidence of skill.</span>
+      <span>{summary.targets} real targets across {summary.months} months. <GuardrailNote>A high absence rate alone is not evidence of skill.</GuardrailNote></span>
     </div>
     {!summary.targets ? <p>Replay scores: <strong>Unavailable</strong>. Not enough adjacent real draws after warm-up. Broaden WFMQYH or use a shorter local window. No zero-valued success rate has been substituted.</p> : <>
       <div className="undrawn-validation__metrics">
