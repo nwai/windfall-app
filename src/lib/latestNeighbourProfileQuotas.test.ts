@@ -13,8 +13,10 @@ import {
   neighbourProfileForNumbers,
   neighbourProfileKey,
   neighbourProfileReachability,
+  neighbourProfileRowCounts,
   nextNeighbourProfileTarget,
   parseNeighbourProfileKey,
+  screenNeighbourProfileCloud,
 } from "./latestNeighbourProfileQuotas";
 
 // Previous draw used throughout: all eight of [1,2,3,4,10,20,30,40].
@@ -238,5 +240,159 @@ describe("per-number neighbour badges", () => {
     expect(describeNeighbourSources(9, cloud)).toBe("9 is \u22121 from 10 in the latest draw");
     expect(describeNeighbourSources(3, cloud)).toBe("3 is \u22121 from 4, +1 from 2 and +2 from 1 in the latest draw");
     expect(describeNeighbourSources(7, cloud)).toBeNull();
+  });
+});
+
+
+describe("profile row counting", () => {
+  const cloud = buildNeighbourProfileCloud([...previous.main, ...previous.supp]);
+
+  // Deliberately mixed: 1 and 2 sit in both columns, 9 and 11 in +/-1 only, 6 and 8 in +/-2 only,
+  // and 7, 13, 14, 15 in neither. That exercises the overlap term rather than skipping past it.
+  const smallPool = [1, 2, 6, 7, 8, 9, 11, 13, 14, 15];
+
+  /** Every distinct (eight numbers, two of them supplementary) row the pool can build. */
+  const enumerateRows = (pool: readonly number[], candidateSize = 8, played = 6) => {
+    const tally = new Map<string, number>();
+    const eights: number[][] = [];
+    const pick = (start: number, chosen: number[]) => {
+      if (chosen.length === candidateSize) { eights.push([...chosen]); return; }
+      for (let index = start; index < pool.length; index += 1) {
+        chosen.push(pool[index]); pick(index + 1, chosen); chosen.pop();
+      }
+    };
+    pick(0, []);
+    for (const eight of eights) {
+      for (let a = 0; a < eight.length; a += 1) {
+        for (let b = a + 1; b < eight.length; b += 1) {
+          const supp = [eight[a], eight[b]];
+          const main = eight.filter((number) => !supp.includes(number));
+          expect(main).toHaveLength(played);
+          const key = neighbourProfileKey(neighbourProfileForNumbers(main, cloud));
+          tally.set(key, (tally.get(key) ?? 0) + 1);
+        }
+      }
+    }
+    return tally;
+  };
+
+  it("matches brute-force enumeration on every profile, overlap included", () => {
+    const truth = enumerateRows(smallPool);
+    const profiles = [...truth.keys()].map((key) => parseNeighbourProfileKey(key)!);
+    const counted = neighbourProfileRowCounts(cloud, smallPool, profiles, "mains", 8);
+    expect(profiles.length).toBeGreaterThan(3);   // the fixture really does spread across profiles
+    for (const [key, rows] of truth) {
+      expect(counted.get(key)?.rows, `profile ${key}`).toBe(rows);
+    }
+    // and nothing is counted into a profile the enumeration never produced
+    const total = [...counted.values()].reduce((sum, row) => sum + row.rows, 0);
+    expect(total).toBe([...truth.values()].reduce((sum, rows) => sum + rows, 0));
+  });
+
+  it("gives a profile the pool cannot build a count of zero, not a guess", () => {
+    const counted = neighbourProfileRowCounts(cloud, smallPool, [{ pm1: 6, pm2: 0 }], "mains", 8);
+    expect(counted.get("6/0")?.rows).toBe(0);     // only 4 numbers carry +/-1 at all
+    expect(enumerateRows(smallPool).get("6/0")).toBeUndefined();
+  });
+
+  it("reproduces the 2026-12-09 run exactly", () => {
+    // 34 exclusions left these eleven; the latest draw was 2026-12-07.
+    const pool = [2, 3, 13, 19, 27, 28, 29, 30, 31, 32, 42];
+    const latest = buildNeighbourProfileCloud([7, 11, 16, 17, 21, 23, 34, 41]);
+    const keys = ["0/1", "0/3", "1/2"];
+    const profiles = keys.map((key) => parseNeighbourProfileKey(key)!);
+
+    const raw = neighbourProfileRowCounts(latest, pool, profiles, "mains", 8);
+    // The run's own trace: accepted 0/1:630, 0/3:350, 1/2:1050, filtered 2030.
+    expect(raw.get("0/1")?.rows).toBe(630);
+    expect(raw.get("0/3")?.rows).toBe(350);
+    expect(raw.get("1/2")?.rows).toBe(1050);
+    expect([...raw.values()].reduce((sum, row) => sum + row.rows, 0)).toBe(2030);
+
+    // 42 was the only +/-1 neighbour in the pool and the screen disqualified it for a drought
+    // of 7 against a threshold of 6, so under the screen 1/2 becomes impossible outright.
+    const screened = neighbourProfileRowCounts(
+      screenNeighbourProfileCloud(latest, [13, 19, 32]), pool, profiles, "mains", 8);
+    expect(screened.get("1/2")?.rows).toBe(0);
+    expect(screened.get("0/1")?.rows).toBe(1680);
+    expect(screened.get("0/3")?.rows).toBe(560);
+  });
+});
+
+describe("screening the cloud by the eligibility result", () => {
+  const cloud = buildNeighbourProfileCloud([...previous.main, ...previous.supp]);
+
+  it("keeps only the numbers the screen kept, and recomputes the overlap", () => {
+    const screened = screenNeighbourProfileCloud(cloud, [1, 9, 6, 44]);
+    expect([...screened.pm1].sort((a, b) => a - b)).toEqual([1, 9]);
+    expect([...screened.pm2].sort((a, b) => a - b)).toEqual([1, 6]);
+    expect([...screened.both]).toEqual([1]);
+    expect([...screened.union].sort((a, b) => a - b)).toEqual([1, 6, 9]);
+    expect(screened.sourceNumbers).toEqual(cloud.sourceNumbers);   // the draw itself is untouched
+  });
+
+  it("leaves the cloud alone when no screen result is supplied", () => {
+    expect(screenNeighbourProfileCloud(cloud, null)).toBe(cloud);
+    expect(screenNeighbourProfileCloud(cloud, undefined)).toBe(cloud);
+  });
+
+  it("empties both columns when the screen kept nothing", () => {
+    const screened = screenNeighbourProfileCloud(cloud, []);
+    expect(screened.union.size).toBe(0);
+  });
+});
+
+describe("profile quotas against what the pool actually holds", () => {
+  const history: Draw[] = [
+    { date: "2026-06-01", main: [1, 2, 3, 4, 10, 20], supp: [30, 40] },
+    { date: "2026-06-03", main: [1, 9, 11, 13, 14, 15], supp: [6, 8] },
+    { date: "2026-06-05", main: [2, 9, 11, 13, 14, 15], supp: [7, 8] },
+  ];
+  const pool = [1, 2, 6, 7, 8, 9, 11, 13, 14, 15];
+  const cloud = buildNeighbourProfileCloud([...history[0].main, ...history[0].supp]);
+
+  it("lowers a quota to the rows that exist rather than back-filling from another profile", () => {
+    const plan = buildNeighbourProfileQuotaPlan(500000, history, {
+      cloud, availableNumbers: pool, candidateSize: 8,
+    });
+    expect(plan.totalCapacity).toBeGreaterThan(0);
+    const allocated = Object.values(plan.quotas).reduce((sum, quota) => sum + quota, 0);
+    // every quota is inside its own capacity
+    for (const [key, quota] of Object.entries(plan.quotas)) {
+      expect(quota, `profile ${key}`).toBeLessThanOrEqual(plan.capacity.get(key)!.rows);
+    }
+    // the request was far beyond the pool, so the excess is reported, not moved elsewhere
+    expect(plan.cappedProfiles.size).toBeGreaterThan(0);
+    expect(allocated).toBeLessThan(500000);
+    expect(plan.unallocated).toBe(500000 - allocated);
+    for (const [key, capped] of plan.cappedProfiles) {
+      expect(capped.capacity).toBe(plan.capacity.get(key)?.rows ?? 0);
+      expect(capped.requested).toBeGreaterThan(capped.capacity);
+    }
+  });
+
+  it("caps nothing when the request fits inside the pool", () => {
+    const plan = buildNeighbourProfileQuotaPlan(2, history, {
+      cloud, availableNumbers: pool, candidateSize: 8,
+    });
+    expect(plan.cappedProfiles.size).toBe(0);
+    expect(plan.unallocated).toBe(0);
+  });
+
+  it("drops a profile that only a screened-out number could have satisfied", () => {
+    const unscreened = buildNeighbourProfileQuotaPlan(50, history, {
+      cloud, availableNumbers: pool, candidateSize: 8,
+    });
+    const screened = buildNeighbourProfileQuotaPlan(50, history, {
+      cloud, availableNumbers: pool, candidateSize: 8,
+      eligibleNeighbours: [6, 8],      // the screen kept only two +/-2 numbers
+    });
+    expect(unscreened.screenedByEligibility).toBe(false);
+    expect(screened.screenedByEligibility).toBe(true);
+    // with 9 and 11 screened out, no profile needing a +/-1 number survives
+    for (const key of Object.keys(screened.quotas)) {
+      expect(parseNeighbourProfileKey(key)!.pm1).toBe(0);
+    }
+    expect(screened.summary).toContain("cloud narrowed to screened-eligible numbers");
   });
 });

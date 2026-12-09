@@ -156,6 +156,7 @@ import {
   type GenerateCandidatesResult,
 } from "./generateCandidates";
 import { computeOddEvenRatioOptions } from "./lib/oddEvenRatios";
+import { buildOddEvenRatioFeasibility, describeOddEvenRatioFeasibility } from "./lib/oddEvenRatioFeasibility";
 import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
 import { useGenerateWorker, serializeMonthlyBuckets, serializeTrendMap } from "./hooks/useGenerateWorker";
 import { usePlanningDrawContext } from "./hooks/usePlanningDrawContext";
@@ -5191,10 +5192,17 @@ function AppInner(): JSX.Element {
       ? MONTHLY_FREQUENCY_KEYS.flatMap(key => effectiveMianCounts[key] === 0 ? [...mianBuckets[key]] : []) : [];
     const unavailable = new Set([...allExclusions, ...mianExclusions]);
     const available = Array.from({ length: 45 }, (_, i) => i + 1).filter(number => !unavailable.has(number));
+    // Same eligibility screen the generator applies, so the table the user reads and the quotas
+    // the run enforces are counted against the same neighbours.
+    const screen = analyzeLatestNeighbourSupport(realFilteredHistory, latestNeighbourAnalysisBuckets, {
+      enabled: true, excludedNumbers: [...allExclusions, ...mianExclusions],
+      planningLastDrawOverride: latestNeighbourPlanningLast,
+    });
     return buildNeighbourProfileQuotaPlan(numCandidates, realFilteredHistory, {
       countScope: latestNeighbourCountScope,
       cloud: buildNeighbourProfileCloud(latestNumbers),
       availableNumbers: available,
+      eligibleNeighbours: screen.targetNumbers,
     });
   }, [latestNeighbourSupportEnabled, latestNeighbourProfileQuotasEnabled, latestNeighbourExactCounts,
     latestNeighbourCountScope, numCandidates, realFilteredHistory, monthlyBucketSetsAlways, monthlyConstraintPayload,
@@ -5272,6 +5280,8 @@ function AppInner(): JSX.Element {
     const activeHardGates: string[] = [];
     const blockers: string[] = [];
     const cautions: string[] = [];
+    let ratioFeasibilityLine = "";
+    let oddEvenRowCeiling: number | null = null;
     const mianExclusions = getMianHardExclusions();
     const excludedForAudit = Array.from(new Set([...allExclusions, ...mianExclusions])).sort((a, b) => a - b);
     const excludedSet = new Set(excludedForAudit);
@@ -5290,6 +5300,38 @@ function AppInner(): JSX.Element {
     }
     if (selectedRatios.length > 0 && !useTrickyRule) {
       activeHardGates.push(`odd/even quotas ${selectedRatios.join(", ")}`);
+      // Counted against the pool that exclusions actually leave behind. A ratio needing more
+      // odd numbers than remain can never be filled, however high the attempt multiplier goes,
+      // so it is named here rather than reported afterwards as a shortfall that reads as bad luck.
+      const ratioPool = Array.from({ length: 45 }, (_unused, index) => index + 1)
+        .filter((number) => !excludedSet.has(number));
+      const ratioPoolRequest = Math.max(0, Math.floor(numCandidates * overgenFactor));
+      const ratioFeasibility = buildOddEvenRatioFeasibility(ratioPool, selectedRatios, {
+        candidateSize: 8,
+        supplementarySlots: 2,
+        requestedPool: ratioPoolRequest || null,
+        allocation: ratioPoolRequest > 0
+          ? buildOddEvenRatioQuotas(ratioPoolRequest, selectedRatios, ratioOptions)
+          : null,
+      });
+      ratioFeasibilityLine = describeOddEvenRatioFeasibility(ratioFeasibility);
+      oddEvenRowCeiling = ratioFeasibility.rowCeiling;
+      for (const row of ratioFeasibility.rows) {
+        if (row.reachable) continue;
+        const needs = [row.needs?.odd ? `${row.needs.odd} more odd` : "", row.needs?.even ? `${row.needs.even} more even` : ""]
+          .filter(Boolean).join(" and ");
+        blockers.push(`odd/even ${row.ratio} unreachable from the ${ratioFeasibility.poolSize} eligible numbers (${ratioFeasibility.poolOdd} odd / ${ratioFeasibility.poolEven} even); needs ${needs}, so its whole ${row.allocated ?? 0}-row share stays empty`);
+      }
+      // Reachable but too narrow to carry the share it was given. Reported as its own caution:
+      // the figure is what the odd/even arithmetic alone accounts for, and other active quotas
+      // can push the real shortfall higher, never lower.
+      const narrow = ratioFeasibility.rows.filter((row) => row.reachable && (row.unfillable ?? 0) > 0);
+      if (narrow.length > 0) {
+        cautions.push(`odd/even quotas narrower than their share ${narrow.map((row) => `${row.ratio} holds ${row.sets} set${row.sets === 1 ? "" : "s"} (${row.sets * 28} rows) against ${row.allocated}, short ${row.unfillable}`).join("; ")}`);
+      }
+      if (ratioFeasibility.poolShortfall > 0) {
+        cautions.push(`pool of ${ratioFeasibility.requestedPool} exceeds the ${ratioFeasibility.rowCeiling} distinct rows the odd/even quotas can supply, so ${ratioFeasibility.poolShortfall} of it cannot be built at any multiplier`);
+      }
     }
     if (terminalShapeQuotaEnabled) activeHardGates.push(`terminal shape quotas ${selectedTerminalShapes.join(", ") || "none selected"}`);
     if (terminalRunRuleEnabled) activeHardGates.push(`exact maximal terminal runs ${terminalRunMode}: ${selectedTerminalRuns.join(", ") || "none selected"}`);
@@ -5383,11 +5425,32 @@ function AppInner(): JSX.Element {
     if (digitWidthConstraintTargets.enabled) activeHardGates.push(`digit width ${digitWidthConstraintTargets.singleDigitCount}/${digitWidthConstraintTargets.twoDigitCount}`);
     if (repeatedTerminalFamiliesRule) activeHardGates.push(`repeated terminal families ${repeatedTerminalFamiliesSummary}`);
 
+    // The most pool rows this selection can produce, so an over-large overgeneration request is
+    // named before it spends the whole attempt budget finding out. The generation loop runs until
+    // the pool target is met or the budget is gone, so a target above this ceiling always burns
+    // the budget in full. Each figure is one constraint counted on its own: the true joint
+    // ceiling can be lower, never higher, so the tightest of them is an upper bound.
+    const poolCeilings: { label: string; rows: number }[] = [];
+    if (oddEvenRowCeiling !== null && oddEvenRowCeiling > 0) {
+      poolCeilings.push({ label: "odd/even quotas", rows: oddEvenRowCeiling });
+    }
+    if (latestNeighbourProfilePlan && latestNeighbourProfilePlan.totalCapacity > 0) {
+      poolCeilings.push({ label: "±1/±2 profile quotas", rows: latestNeighbourProfilePlan.totalCapacity });
+    }
+    if (poolCeilings.length > 0) {
+      const tightest = poolCeilings.reduce((lowest, row) => (row.rows < lowest.rows ? row : lowest));
+      const poolRequest = Math.max(0, Math.floor(numCandidates * overgenFactor));
+      if (poolRequest > tightest.rows) {
+        const usableOvergen = Math.max(1, Math.floor(tightest.rows / Math.max(1, numCandidates)));
+        cautions.push(`pool of ${poolRequest} exceeds the ${tightest.rows} rows the ${tightest.label} can supply on their own, so the run will spend its whole attempt budget; about ${usableOvergen}x overgeneration is the most this selection can use, and other active quotas can lower that further`);
+      }
+    }
     const hardGateText = activeHardGates.length ? activeHardGates.join(" · ") : "none beyond uniqueness";
     const blockerText = blockers.length ? blockers.join(" · ") : "none detected";
     const cautionText = cautions.length ? ` · cautions ${cautions.join(" · ")}` : "";
     return [
       `[TRACE] ${label} compatibility audit · active hard gates: ${hardGateText} · blockers: ${blockerText}${cautionText}`,
+      ...(ratioFeasibilityLine ? [`[TRACE] ${label} odd/even reachability · ${ratioFeasibilityLine}`] : []),
     ];
   }
 

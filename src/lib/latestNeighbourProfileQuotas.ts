@@ -1,5 +1,6 @@
 import type { Draw } from "../types";
 import { sortDrawsChronologically } from "./recentDraws";
+import { chooseCount } from "./combinatorics";
 
 /**
  * Joint ±1/±2 neighbour profiles, measured against the previous draw, with the observed
@@ -213,6 +214,90 @@ export function neighbourProfileReachability(
 }
 
 /**
+ * The cloud with its ±1 and ±2 columns narrowed to the numbers the eligibility screen kept.
+ *
+ * Without this the quota system and the eligibility screen disagree about what a neighbour is:
+ * a number the screen disqualified for a long drought could still be the only number able to
+ * satisfy an allocated profile, so the trace would report it as ineligible while the generator
+ * built candidates around it. The screen decides, and the quotas follow.
+ *
+ * The source numbers are left alone; only membership of the two columns narrows.
+ */
+export function screenNeighbourProfileCloud(
+  cloud: NeighbourProfileCloud,
+  eligibleNumbers: readonly number[] | null | undefined,
+): NeighbourProfileCloud {
+  if (!eligibleNumbers) return cloud;
+  const keep = new Set(uniqueValid(eligibleNumbers));
+  const pm1 = new Set([...cloud.pm1].filter((number) => keep.has(number)));
+  const pm2 = new Set([...cloud.pm2].filter((number) => keep.has(number)));
+  return {
+    pm1,
+    pm2,
+    both: new Set([...pm1].filter((number) => pm2.has(number))),
+    union: new Set([...pm1, ...pm2]),
+    sourceNumbers: cloud.sourceNumbers,
+  };
+}
+
+export interface NeighbourProfileCapacity {
+  profile: string;
+  pm1: number;
+  pm2: number;
+  /** Distinct selections of the counted slots at this profile. */
+  countedSets: number;
+  /** Distinct whole rows, once the remaining slots are filled from the rest of the pool. */
+  rows: number;
+}
+
+/**
+ * How many distinct rows each profile can actually supply, counted rather than sampled.
+ *
+ * Knowing a profile is reachable is not enough to allocate to it. A profile with a single
+ * arrangement available will take one row and report the rest as a shortfall, which reads as a
+ * failing generator rather than a full one. At profile (p, q) the counted slots can be filled
+ * C(both, v) x C(pm1 only, p-v) x C(pm2 only, q-v) x C(neither, remaining) ways, summed over the
+ * overlap v, because a number in both columns spends one slot while answering both counts.
+ */
+export function neighbourProfileRowCounts(
+  cloud: NeighbourProfileCloud,
+  availableNumbers: readonly number[],
+  profiles: readonly NeighbourProfile[],
+  scope: NeighbourProfileCountScope = "mains",
+  candidateSize: number = NEIGHBOUR_PROFILE_DRAW_SIZE,
+): Map<string, NeighbourProfileCapacity> {
+  const available = uniqueValid(availableNumbers);
+  const slots = neighbourProfileScopeSize(scope);
+  const inBoth = available.filter((number) => cloud.both.has(number)).length;
+  const onlyPm1 = available.filter((number) => cloud.pm1.has(number) && !cloud.both.has(number)).length;
+  const onlyPm2 = available.filter((number) => cloud.pm2.has(number) && !cloud.both.has(number)).length;
+  const neither = available.filter((number) => !cloud.union.has(number)).length;
+  // Slots the profile does not count are filled from whatever the pool has left over.
+  const spare = chooseCount(Math.max(0, available.length - slots), Math.max(0, candidateSize - slots));
+
+  const counts = new Map<string, NeighbourProfileCapacity>();
+  for (const profile of profiles) {
+    const key = neighbourProfileKey(profile);
+    if (counts.has(key)) continue;
+    const { pm1, pm2 } = profile;
+    let countedSets = 0;
+    const maxOverlap = Math.min(pm1, pm2, inBoth);
+    for (let overlap = Math.max(0, pm1 + pm2 - slots); overlap <= maxOverlap; overlap += 1) {
+      const needPm1Only = pm1 - overlap;
+      const needPm2Only = pm2 - overlap;
+      const used = needPm1Only + needPm2Only + overlap;
+      if (needPm1Only < 0 || needPm2Only < 0 || used > slots) continue;
+      countedSets += chooseCount(inBoth, overlap)
+        * chooseCount(onlyPm1, needPm1Only)
+        * chooseCount(onlyPm2, needPm2Only)
+        * chooseCount(neither, slots - used);
+    }
+    counts.set(key, { profile: key, pm1, pm2, countedSets, rows: countedSets * spare });
+  }
+  return counts;
+}
+
+/**
  * Largest-remainder allocation of `requested` candidates across profiles in proportion to their
  * observed counts. Same method as the odd/even ratio quotas, so the two behave alike.
  */
@@ -256,6 +341,18 @@ export interface NeighbourProfileQuotaPlan {
   droppedProfiles: Map<string, string>;
   /** Candidates that could not be allocated because every observed profile was unreachable. */
   unallocated: number;
+  /** Distinct rows each allocated profile can supply. Counted, not estimated. */
+  capacity: Map<string, NeighbourProfileCapacity>;
+  /**
+   * Profiles whose proportional share exceeded what the pool holds, with the share asked for
+   * and the rows that exist. The quota is lowered to the real figure rather than back-filled
+   * from another profile, which would quietly distort the observed distribution.
+   */
+  cappedProfiles: Map<string, { requested: number; capacity: number }>;
+  /** Rows available across every allocated profile: the most a run can produce. */
+  totalCapacity: number;
+  /** True when the eligibility screen narrowed the cloud the quotas were counted against. */
+  screenedByEligibility: boolean;
   summary: string;
 }
 
@@ -266,33 +363,70 @@ export function buildNeighbourProfileQuotaPlan(
     countScope?: NeighbourProfileCountScope;
     cloud?: NeighbourProfileCloud | null;
     availableNumbers?: readonly number[];
+    /**
+     * Numbers the eligibility screen kept. When given, the cloud is narrowed to these before
+     * anything is counted, so the quotas and the screen agree on what counts as a neighbour.
+     */
+    eligibleNeighbours?: readonly number[] | null;
+    /** Numbers per candidate, for counting the slots a profile does not itself cover. */
+    candidateSize?: number;
   } = {},
 ): NeighbourProfileQuotaPlan {
   const countScope = options.countScope ?? "mains";
   const distribution = buildNeighbourProfileDistribution(history, countScope);
   let rows = distribution.rows;
   const droppedProfiles = new Map<string, string>();
+  const screenedByEligibility = !!options.cloud && !!options.eligibleNeighbours;
+  const cloud = options.cloud
+    ? screenNeighbourProfileCloud(options.cloud, options.eligibleNeighbours)
+    : null;
 
-  if (options.cloud && options.availableNumbers) {
+  let capacity = new Map<string, NeighbourProfileCapacity>();
+  if (cloud && options.availableNumbers) {
     const { reachable, unreachable } = neighbourProfileReachability(
-      options.cloud, options.availableNumbers, rows, countScope,
+      cloud, options.availableNumbers, rows, countScope,
     );
     for (const [key, reason] of unreachable) droppedProfiles.set(key, reason);
     rows = rows.filter((row) => reachable.has(row.profile));
+    capacity = neighbourProfileRowCounts(
+      cloud, options.availableNumbers, rows, countScope,
+      options.candidateSize ?? NEIGHBOUR_PROFILE_DRAW_SIZE,
+    );
   }
 
   const target = Math.max(0, Math.floor(Number.isFinite(requested) ? requested : 0));
-  const quotas = allocateNeighbourProfileQuotas(target, rows);
+  const proportional = allocateNeighbourProfileQuotas(target, rows);
+  // Lowered to what exists rather than back-filled from a profile that has room, which would
+  // move rows away from the observed distribution the quota is there to reproduce.
+  const cappedProfiles = new Map<string, { requested: number; capacity: number }>();
+  const quotas: Record<string, number> = {};
+  for (const [key, share] of Object.entries(proportional)) {
+    const available = capacity.get(key)?.rows;
+    if (available !== undefined && share > available) {
+      cappedProfiles.set(key, { requested: share, capacity: available });
+      if (available > 0) quotas[key] = available;
+    } else {
+      quotas[key] = share;
+    }
+  }
   const allocated = Object.values(quotas).reduce((sum, quota) => sum + quota, 0);
+  const totalCapacity = [...capacity.values()].reduce((sum, row) => sum + row.rows, 0);
   const summary = [
     `profile quotas over ${neighbourProfileScopeLabel(countScope)}`,
     `${distribution.transitions} draw transitions`,
     rows.length ? `${rows.length} observed profiles` : "no observed profiles",
+    screenedByEligibility ? "cloud narrowed to screened-eligible numbers" : null,
     droppedProfiles.size ? `${droppedProfiles.size} unreachable from the current pool` : null,
+    capacity.size ? `${totalCapacity} rows available` : null,
+    cappedProfiles.size ? `${cappedProfiles.size} capped to what the pool holds` : null,
     `allocated ${allocated}/${target}`,
   ].filter(Boolean).join(" · ");
 
-  return { countScope, distribution, quotas, droppedProfiles, unallocated: target - allocated, summary };
+  return {
+    countScope, distribution, quotas, droppedProfiles,
+    unallocated: target - allocated,
+    capacity, cappedProfiles, totalCapacity, screenedByEligibility, summary,
+  };
 }
 
 export interface NeighbourProfileQuotaResult<T> {

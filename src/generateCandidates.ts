@@ -670,6 +670,9 @@ export function generateCandidates(
       countScope: neighbourCountScope,
       cloud: neighbourProfileCloud,
       availableNumbers: mainPool,
+      // The screen decides what counts as a usable neighbour; the quotas follow it rather than
+      // allocating to a profile only a disqualified number could satisfy.
+      eligibleNeighbours: latestNeighbourSupport.enabled ? latestNeighbourSupport.targetNumbers : null,
     })
     : null;
   const neighbourProfileQuotas = neighbourProfilePlan?.quotas ?? {};
@@ -679,6 +682,15 @@ export function generateCandidates(
     traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile allocation: ${summarizeNeighbourProfileQuotas(neighbourProfileQuotas)}.`);
     for (const [, reason] of neighbourProfilePlan.droppedProfiles) {
       traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile dropped: ${reason}.`);
+    }
+    if (neighbourProfilePlan.screenedByEligibility) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile cloud narrowed to the ${latestNeighbourSupport.targetNumbers.length} screened-eligible neighbour${latestNeighbourSupport.targetNumbers.length === 1 ? "" : "s"} [${latestNeighbourSupport.targetNumbers.join(", ") || "none"}], so quotas and eligibility count the same numbers.`);
+    }
+    if (neighbourProfilePlan.capacity.size > 0) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile capacity: ${[...neighbourProfilePlan.capacity.values()].map((row) => `${row.profile}:${row.rows}`).join(", ")} · ${neighbourProfilePlan.totalCapacity} rows in total. Counted from the pool, not sampled; other active quotas can only lower it.`);
+    }
+    for (const [key, capped] of neighbourProfilePlan.cappedProfiles) {
+      traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile capped: ${key} allocated ${capped.requested} by observed share but the pool holds only ${capped.capacity} row${capped.capacity === 1 ? "" : "s"}; lowered to ${capped.capacity} rather than back-filled from another profile.`);
     }
     if (neighbourProfilePlan.unallocated > 0) {
       traceSetter(`[TRACE] ${latestNeighbourTraceTag} profile shortfall: ${neighbourProfilePlan.unallocated} of ${num} could not be allocated to any observed, reachable profile.`);
