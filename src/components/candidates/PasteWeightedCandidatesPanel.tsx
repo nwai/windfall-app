@@ -10,6 +10,8 @@ import {
   type StageIdealDrawState,
 } from "../../lib/monthlyDrawSummary";
 import {
+  MAX_GENERATED_CANDIDATES,
+  MIN_GENERATED_CANDIDATES,
   generatePasteWeightedCandidates,
   normalizeMonthlyAcceptanceNeedsCounts,
   parsePastedCandidateNumbers,
@@ -47,7 +49,6 @@ interface PasteWeightedCandidatesPanelProps {
   onTrace?: (line: string) => void;
 }
 
-const candidateCountOptions = Array.from({ length: 27 }, (_, index) => index + 4);
 const stageBucketCountOptions = Array.from({ length: 7 }, (_, index) => index);
 const lotteryNumbers = Array.from({ length: 45 }, (_, index) => index + 1);
 
@@ -255,6 +256,7 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
   const consumedKeptRowIdsRef = useRef<Set<string>>(new Set());
   const [pasteText, setPasteText] = useState(initialPasteText);
   const [candidateCount, setCandidateCount] = useState(initialCandidateCount);
+  const [candidateCountText, setCandidateCountText] = useState(String(initialCandidateCount));
   const [ending5Mode, setEnding5Mode] = useState<PasteWeightedCandidateConstraintMode>("any");
   const [ending0Mode, setEnding0Mode] = useState<PasteWeightedCandidateConstraintMode>("any");
   const [oddEvenEnabled, setOddEvenEnabled] = useState(false);
@@ -494,15 +496,46 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
         </div>
         <label style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
           Candidate rows
-          <select
-            value={candidateCount}
-            onChange={(event) => setCandidateCount(Number(event.target.value))}
-            style={{ marginLeft: 8, padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1" }}
-          >
-            {candidateCountOptions.map((option) => (
-              <option key={option} value={option}>{option}</option>
-            ))}
-          </select>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={MIN_GENERATED_CANDIDATES}
+            max={MAX_GENERATED_CANDIDATES}
+            step={1}
+            value={candidateCountText}
+            aria-describedby="paste-weighted-candidate-count-range"
+            onChange={(event) => {
+              // Typed freely while editing: a half-typed or empty value is left alone rather
+              // than snapped to a bound, which would fight the keyboard. Only a value inside
+              // the range updates the count the generator will use.
+              const text = event.target.value;
+              setCandidateCountText(text);
+              const parsed = Number(text);
+              if (Number.isInteger(parsed)
+                && parsed >= MIN_GENERATED_CANDIDATES
+                && parsed <= MAX_GENERATED_CANDIDATES) {
+                setCandidateCount(parsed);
+              }
+            }}
+            onBlur={() => {
+              // On leaving the field, show exactly what will be generated, so the number on
+              // screen is never one the generator would quietly override.
+              // Number("") is 0, not NaN, so a cleared field has to be recognised as "nothing
+              // typed" explicitly. Otherwise clearing it and tabbing away would silently reset
+              // the count to the minimum instead of restoring the value that was there.
+              const text = candidateCountText.trim();
+              const parsed = text === "" ? Number.NaN : Number(text);
+              const settled = Number.isFinite(parsed)
+                ? Math.min(MAX_GENERATED_CANDIDATES, Math.max(MIN_GENERATED_CANDIDATES, Math.round(parsed)))
+                : candidateCount;
+              setCandidateCount(settled);
+              setCandidateCountText(String(settled));
+            }}
+            style={{ marginLeft: 8, padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1", width: 72 }}
+          />
+          <span id="paste-weighted-candidate-count-range" style={{ marginLeft: 6, fontWeight: 600, color: "#64748b" }}>
+            ({MIN_GENERATED_CANDIDATES}-{MAX_GENERATED_CANDIDATES})
+          </span>
         </label>
       </div>
 

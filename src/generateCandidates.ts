@@ -62,6 +62,7 @@ import {
   type LatestNeighbourSupportOptions,
 } from "./lib/latestNeighbourSupport";
 import { buildLatestNeighbourExactCountPlan, formatLatestNeighbourExactCounts } from "./lib/latestNeighbourExactCounts";
+import { buildOddEvenRatioFeasibility } from "./lib/oddEvenRatioFeasibility";
 import {
   buildNeighbourProfileCloud,
   buildNeighbourProfileQuotaPlan,
@@ -1164,7 +1165,61 @@ export function generateCandidates(
     }
     if (terminalShapeQuotaOptions?.enabled) traceSetter(`[TRACE] Terminal shape quotas ON: ${Object.entries(shapeQuotas).map(([shape, count]) => `${shape}=${count}`).join(", ")}; all 8 numbers; ${terminalShapeQuotaOptions.allocationBasis === "equal" ? "equal manual shares (not historical support)" : "real WFMQYH count shares"}; jointly allocated with odd/even. Other filters may still cause shortfalls.`);
   }
-  while (acceptedCount() < num && attempts < maxAttempts) {
+  /**
+   * A candidate has to satisfy every active quota system at once, so once ONE system has every
+   * bucket at a limit it cannot pass, nothing further can ever be accepted and the remaining
+   * attempts are spent proving it. Your run on 2026-12-09 spent four million attempts that way.
+   *
+   * Each bucket's limit is the lower of its quota and the rows the pool can actually form at it.
+   * Both are hard: a quota rejects beyond itself, and a count cannot exceed what exists. The row
+   * figures come from counting the pool, and because supplementaries are drawn from a subset of
+   * the main pool they can only ever over-state what is reachable - so this stops a run later
+   * than strictly necessary, never earlier than is safe.
+   *
+   * Deliberately narrow. Only the systems counted in this loop are considered, and only when no
+   * composition collector is in play; that collector runs its own allocation and is left alone.
+   * A run where every system still has room but no candidate can satisfy the combination is a
+   * different problem and still runs to the attempt budget.
+   */
+  const quotaSystemLimits: { label: string; limits: Map<string, number>; counts: Record<string, number> }[] = [];
+  if (!compositionCollector) {
+    if (selectedOddEvenRatios.length > 0 && Object.keys(oddEvenQuotas).length > 0) {
+      const feasibility = buildOddEvenRatioFeasibility(mainPool, Object.keys(oddEvenQuotas), {
+        candidateSize: 8, supplementarySlots: 2,
+      });
+      const capacityByRatio = new Map(feasibility.rows.map((row) => [row.ratio, row.rows]));
+      quotaSystemLimits.push({
+        label: "odd/even ratio quotas",
+        counts: oddEvenQuotaCounts,
+        limits: new Map(Object.entries(oddEvenQuotas).map(([ratio, quota]) => [
+          ratio, Math.min(quota, capacityByRatio.get(ratio) ?? Number.POSITIVE_INFINITY),
+        ])),
+      });
+    }
+    if (neighbourProfilePlan && Object.keys(neighbourProfileQuotas).length > 0) {
+      quotaSystemLimits.push({
+        label: `${latestNeighbourTraceTag} profile quotas`,
+        counts: neighbourProfileQuotaCounts,
+        limits: new Map(Object.entries(neighbourProfileQuotas).map(([key, quota]) => [
+          key, Math.min(quota, neighbourProfilePlan.capacity.get(key)?.rows ?? Number.POSITIVE_INFINITY),
+        ])),
+      });
+    }
+  }
+  const exhaustedQuotaSystem = (): string | null => {
+    for (const system of quotaSystemLimits) {
+      if (system.limits.size === 0) continue;
+      let full = true;
+      for (const [key, limit] of system.limits) {
+        if ((system.counts[key] ?? 0) < limit) { full = false; break; }
+      }
+      if (full) return system.label;
+    }
+    return null;
+  };
+  let exhaustedSystem: string | null = exhaustedQuotaSystem();
+
+  while (acceptedCount() < num && attempts < maxAttempts && exhaustedSystem === null) {
     attempts++;
 
     // Start candidate with forced seeds
@@ -1731,6 +1786,8 @@ export function generateCandidates(
       neighbourProfileQuotaCounts[neighbourProfileRatio] = (neighbourProfileQuotaCounts[neighbourProfileRatio] ?? 0) + 1;
     }
     stats.accepted++;
+    // Only an acceptance moves a bucket count, so this is the one place it can change.
+    exhaustedSystem = exhaustedQuotaSystem();
     maybeEmitProgress();
   }
 
@@ -1762,7 +1819,11 @@ export function generateCandidates(
     traceSetter(`[TRACE] Terminal shape quotas results: kept ${candidates.length}/${num}; ${Object.entries(allocation.shapeCounts).map(([shape, count]) => `${shape}=${count}/${shapeQuotas[shape]}`).join(", ")}; rejects or quota-reserve attempts ${stats.terminalShapes}.`);
   }
 
-  if (candidates.length < num && attempts >= maxAttempts) {
+  if (exhaustedSystem !== null && acceptedCount() < num) {
+    // Said plainly, because stopping early without a reason would look like a silent shortfall.
+    warnings.push(`Stopped at ${acceptedCount()}/${num} after ${attempts} attempts: every ${exhaustedSystem} bucket is at the lower of its quota and the rows this selection can form, so no further candidate could be accepted. Raising the attempt multiplier cannot change this. Widen the number pool, or ask for a smaller over-generation pool.`);
+    traceSetter(`[TRACE] Generation stopped early: every ${exhaustedSystem} bucket is full at ${acceptedCount()}/${num}; ${attempts} attempts used of a ${maxAttempts} budget. A candidate must satisfy every active quota system, so one exhausted system admits nothing further.`);
+  } else if (candidates.length < num && attempts >= maxAttempts) {
      warnings.push(`Stopped after ${attempts} attempts; generated ${candidates.length}/${num}. Consider loosening constraints (e.g., main ending-digit max rules) or increasing attempt multiplier (currently ${effectiveAttemptMultiplier}).`);
    }
   if (selectedOddEvenRatios.length > 0) {

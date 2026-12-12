@@ -53,8 +53,13 @@ describe("PasteWeightedCandidatesPanel", () => {
     expect(html).toContain("10, 20, 30, 40");
     expect(html).toContain("Odd/even mains");
     expect(html).toContain("Mains only");
-    expect(html).toContain("<option value=\"4\">4</option>");
-    expect(html).toContain("<option value=\"30\">30</option>");
+    // The row count is a typed field rather than a 27-entry dropdown, so a value can be entered
+    // straight in. The bounds are the generator's own exported limits, so the field and what it
+    // will actually produce cannot drift apart.
+    const countField = document.querySelector<HTMLInputElement>("input[type='number'][min='4'][max='30']");
+    expect(countField).not.toBeNull();
+    expect(html).toContain("(4-30)");
+    expect(html).not.toContain("<option value=\"30\">30</option>");
     expect(panel?.classList.contains("windfall-ledger-panel")).toBe(true);
     expect(document.querySelector(".windfall-action-band")).not.toBeNull();
     expect(document.querySelector(".windfall-status-strip")).not.toBeNull();
@@ -364,6 +369,87 @@ describe("PasteWeightedCandidatesPanel", () => {
     await act(async () => {
       root.unmount();
     });
+    container.remove();
+  });
+});
+
+
+describe("the candidate rows field", () => {
+  const field = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>("input[type='number'][min='4'][max='30']")!;
+
+  // React replaces the value setter on the DOM node to track changes, so assigning
+  // input.value directly makes React believe nothing changed and onChange never fires - the
+  // assertion would then just read back the value the test set itself. Going through the
+  // native setter is what makes this exercise the component rather than the test.
+  const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  const type = async (input: HTMLInputElement, text: string) => {
+    await act(async () => {
+      nativeValue.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  it("accepts a value typed straight in", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(React.createElement(PasteWeightedCandidatesPanel)); });
+
+    await type(field(container), "17");
+    expect(field(container).value).toBe("17");
+
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it("does not fight the keyboard while a value is half-typed", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(React.createElement(PasteWeightedCandidatesPanel)); });
+
+    // "1" is below the minimum, but snapping it to 4 mid-keystroke would make "12" untypable.
+    await type(field(container), "1");
+    expect(field(container).value).toBe("1");
+    await type(field(container), "12");
+    expect(field(container).value).toBe("12");
+
+    // An emptied field stays empty rather than jumping to a bound.
+    await type(field(container), "");
+    expect(field(container).value).toBe("");
+
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it("settles to a value the generator will honour once the field is left", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(React.createElement(PasteWeightedCandidatesPanel)); });
+
+    const blur = async (text: string) => {
+      const input = field(container);
+      await type(input, text);
+      // React delegates onBlur from focusout, not blur.
+      await act(async () => { input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+      return field(container).value;
+    };
+
+    // Above, below and non-integer all resolve to something inside the generator's own range,
+    // so the number on screen is never one the generator would quietly override.
+    expect(await blur("99")).toBe("30");
+    expect(await blur("2")).toBe("4");
+    expect(await blur("7.6")).toBe("8");
+    // Nothing typed is not a value: clearing the field and leaving restores what was there,
+    // rather than resetting the experiment to the minimum.
+    expect(await blur("")).toBe("8");
+    expect(await blur("   ")).toBe("8");
+    expect(await blur("abc")).toBe("8");
+    expect(await blur("21")).toBe("21");
+
+    await act(async () => { root.unmount(); });
     container.remove();
   });
 });

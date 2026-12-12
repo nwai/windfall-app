@@ -21,8 +21,9 @@ const MIN_NUMBER = 1;
 const MAX_NUMBER = 45;
 const MAIN_COUNT = 6;
 const FULL_CANDIDATE_COUNT = 8;
-const MIN_GENERATED_CANDIDATES = 4;
-const MAX_GENERATED_CANDIDATES = 30;
+/** Exported so the input field and the generator enforce the same range. */
+export const MIN_GENERATED_CANDIDATES = 4;
+export const MAX_GENERATED_CANDIDATES = 30;
 
 export const PASTE_ENDING_5_NUMBERS = [5, 15, 25, 35, 45] as const;
 export const PASTE_ENDING_0_NUMBERS = [10, 20, 30, 40] as const;

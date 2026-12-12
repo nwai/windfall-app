@@ -22,6 +22,8 @@ export interface OddEvenRatioReachability {
   even: number;
   /** Distinct candidate sets the pool can form at this ratio. Exact; 0 when unreachable. */
   sets: number;
+  /** Distinct whole rows, once the supplementary slots are designated. */
+  rows: number;
   reachable: boolean;
   /** How many more odd / even numbers the pool would need. Null when reachable. */
   needs: { odd: number; even: number } | null;
@@ -96,6 +98,7 @@ export function buildOddEvenRatioFeasibility(
       odd: parts.odd,
       even: parts.even,
       sets,
+      rows: sets * perSet,
       reachable,
       needs: reachable ? null : {
         odd: Math.max(0, parts.odd - poolOdd),
