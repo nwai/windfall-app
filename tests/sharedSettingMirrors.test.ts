@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import type { Draw } from "../src/types";
 import { useSavedZoneWeights } from "../src/hooks/useSavedZoneWeights";
 import { getSavedZoneWeights, setSavedZoneWeights } from "../src/lib/zpaStorage";
 import { analyzeHotColdRankingProfile, normalizeHotColdRankingSettings } from "../src/lib/hotColdRanking";
@@ -86,11 +87,21 @@ describe("shared setting ownership", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     const onGeneratedCandidatesChange = vi.fn();
+    // Rows are asked for per odd/even ratio, so the panel needs a window to take its allowances
+    // from and rows allocated from it before anything can be generated.
+    const window: Draw[] = [
+      { date: "", main: [1, 2, 3, 4, 5, 6], supp: [] },
+      { date: "", main: [1, 3, 5, 7, 2, 4], supp: [] },
+      { date: "", main: [2, 4, 6, 8, 10, 1], supp: [] },
+    ];
     const render = (excludedNumbers: number[]) => React.createElement(PasteWeightedCandidatesPanel, {
-      initialPasteText: "1,2,3,4,5,6,7", generationForcedNumbers: [45], excludedNumbers, onGeneratedCandidatesChange,
+      initialPasteText: "1,2,3,4,5,6,7", generationForcedNumbers: [45], excludedNumbers,
+      onGeneratedCandidatesChange, activeHistory: window,
     });
     try {
       await act(async () => root.render(render([])));
+      const fill = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.startsWith("Fill from"))!;
+      await act(async () => fill.click());
       const generate = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Generate paste-weighted candidates")!;
       await act(async () => generate.click());
       expect(onGeneratedCandidatesChange.mock.calls.at(-1)?.[0].length).toBeGreaterThan(0);

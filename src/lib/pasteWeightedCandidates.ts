@@ -22,7 +22,7 @@ const MAX_NUMBER = 45;
 const MAIN_COUNT = 6;
 const FULL_CANDIDATE_COUNT = 8;
 /** Exported so the input field and the generator enforce the same range. */
-export const MIN_GENERATED_CANDIDATES = 4;
+export const MIN_GENERATED_CANDIDATES = 1;
 export const MAX_GENERATED_CANDIDATES = 30;
 
 export const PASTE_ENDING_5_NUMBERS = [5, 15, 25, 35, 45] as const;
@@ -39,6 +39,12 @@ export interface PasteWeightedCandidateConstraints {
     enabled?: boolean;
     selectedRatios?: string[];
     ratioOptions?: OddEvenRatioOption[];
+    /**
+     * Rows per ratio, as chosen rather than derived. When given, these are used exactly as
+     * supplied and the proportional split is not recomputed, so what the user entered is what
+     * the run attempts. Ratios absent from this map, or set to zero, are not generated.
+     */
+    quotas?: Record<string, number>;
   };
   adaptiveShape?: {
     enabled?: boolean;
@@ -678,13 +684,20 @@ export function generatePasteWeightedCandidates(
       ),
     };
   }
-  const oddEvenQuotas = oddEvenConstraint?.enabled
-    ? buildOddEvenRatioQuotas(
-      requestedCount,
-      activeOddEvenRatios,
-      oddEvenConstraint.ratioOptions ?? parsed.oddEvenRatios,
-    )
-    : {};
+  const explicitOddEvenQuotas = oddEvenConstraint?.quotas;
+  const oddEvenQuotas = !oddEvenConstraint?.enabled
+    ? {}
+    : explicitOddEvenQuotas
+      // Honoured as entered. Only ratios still selectable are kept, so a stale entry for a ratio
+      // the window no longer shows cannot quietly reserve rows.
+      ? Object.fromEntries(activeOddEvenRatios
+        .map((ratio) => [ratio, Math.max(0, Math.floor(explicitOddEvenQuotas[ratio] ?? 0))] as const)
+        .filter(([, quota]) => quota > 0))
+      : buildOddEvenRatioQuotas(
+        requestedCount,
+        activeOddEvenRatios,
+        oddEvenConstraint.ratioOptions ?? parsed.oddEvenRatios,
+      );
   const adaptiveShapeQuotas = adaptiveShapeConstraint?.enabled && adaptiveShapeConstraint.mode === "quota"
     ? buildOddEvenRatioQuotas(
       requestedCount,
@@ -734,7 +747,18 @@ export function generatePasteWeightedCandidates(
   const adaptiveShapeQuotaCounts: Record<string, number> = {};
   const rng = options.rng ?? Math.random;
   const maxUniqueCandidates = combinations(fillerNumbers.length, MAIN_COUNT - forcedNumbers.length);
-  const targetCount = Math.min(requestedCount, maxUniqueCandidates);
+  // With rows chosen per ratio, the quotas are the ask. Leaving the target at the overall total
+  // would send the loop hunting to its attempt limit for rows no quota will admit.
+  // Only when the rule is actually on. A caller may pass quotas unconditionally, and with the
+  // rule off oddEvenQuotas is empty, which would otherwise drive the target to zero and generate
+  // nothing at all.
+  const explicitQuotaTotal = oddEvenConstraint?.enabled && explicitOddEvenQuotas
+    ? Object.values(oddEvenQuotas).reduce((sum, quota) => sum + quota, 0)
+    : null;
+  const targetCount = Math.min(
+    explicitQuotaTotal !== null ? Math.min(requestedCount, explicitQuotaTotal) : requestedCount,
+    maxUniqueCandidates,
+  );
   const candidates: CandidateSet[] = [];
   const seenCandidates = new Set<string>();
   const hasQuotaConstraint = !!oddEvenConstraint?.enabled

@@ -9,9 +9,9 @@ import {
   type MonthlyFrequencyConstraints,
   type StageIdealDrawState,
 } from "../../lib/monthlyDrawSummary";
+import { buildWfmqyhRatioAllowances } from "../../lib/wfmqyhRatioAllowances";
 import {
   MAX_GENERATED_CANDIDATES,
-  MIN_GENERATED_CANDIDATES,
   generatePasteWeightedCandidates,
   normalizeMonthlyAcceptanceNeedsCounts,
   parsePastedCandidateNumbers,
@@ -35,7 +35,6 @@ interface PasteWeightedCandidatesPanelProps {
   activeSimulatedKey?: string | null;
   keptGeneratedRows?: readonly KeptGeneratedCandidateRow[];
   initialPasteText?: string;
-  initialCandidateCount?: number;
   fullHistory?: Draw[];
   activeHistory?: Draw[];
   activeWindowLabel?: string;
@@ -240,7 +239,6 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
   activeSimulatedKey = null,
   keptGeneratedRows = [],
   initialPasteText = "",
-  initialCandidateCount = 12,
   fullHistory = [],
   activeHistory = [],
   activeWindowLabel = "WFMQYH",
@@ -255,12 +253,10 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
 }) => {
   const consumedKeptRowIdsRef = useRef<Set<string>>(new Set());
   const [pasteText, setPasteText] = useState(initialPasteText);
-  const [candidateCount, setCandidateCount] = useState(initialCandidateCount);
-  const [candidateCountText, setCandidateCountText] = useState(String(initialCandidateCount));
+
   const [ending5Mode, setEnding5Mode] = useState<PasteWeightedCandidateConstraintMode>("any");
   const [ending0Mode, setEnding0Mode] = useState<PasteWeightedCandidateConstraintMode>("any");
-  const [oddEvenEnabled, setOddEvenEnabled] = useState(false);
-  const [selectedOddEvenRatios, setSelectedOddEvenRatios] = useState<string[]>([]);
+  const [ratioRowCounts, setRatioRowCounts] = useState<Record<string, number>>({});
   const [adaptiveShapeEnabled, setAdaptiveShapeEnabled] = useState(false);
   const [adaptiveShapeMode, setAdaptiveShapeMode] = useState<"observe" | "quota">("observe");
   const [stageIdmEnabled, setStageIdmEnabled] = useState(false);
@@ -322,14 +318,42 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
   const monthlyAcceptanceNeedsTotal = monthlyAcceptanceNeedsCounts.reduce((sum, count) => sum + count, 0);
   const stageIdmAvailable = stageIdealDrawState !== null;
   const monthlyAcceptanceNeedsAvailable = monthlyAcceptanceNeeds !== null && monthlyBucketSets !== null;
-  const availableOddEvenRatioSet = new Set(oddEvenRatioOptions.map((option) => option.ratio));
-  const activeSelectedOddEvenRatios = selectedOddEvenRatios.filter((ratio) => availableOddEvenRatioSet.has(ratio));
+  // The numbers a run may actually draw from: what was pasted, less anything excluded.
+  const pasteEligibleNumbers = useMemo(
+    () => parsed.counts
+      .map((item) => item.number)
+      .filter((number) => !(excludedNumbers ?? []).includes(number)),
+    [parsed.counts, excludedNumbers],
+  );
+  // Shares come from the window; what the pasted numbers can build is counted separately.
+  const wfmqyhAllowances = useMemo(
+    () => buildWfmqyhRatioAllowances(activeHistory, pasteEligibleNumbers),
+    [activeHistory, pasteEligibleNumbers],
+  );
+  const allowanceByRatio = useMemo(
+    () => new Map(wfmqyhAllowances.rows.map((row) => [row.ratio, row])),
+    [wfmqyhAllowances.rows],
+  );
+  const allocatedRatioRows = wfmqyhAllowances.rows
+    .reduce((sum, row) => sum + Math.min(ratioRowCounts[row.ratio] ?? 0, row.usable), 0);
+  // How many rows a run will build: exactly what has been allocated across the ratios.
+  const candidateCount = Math.min(allocatedRatioRows, MAX_GENERATED_CANDIDATES);
+  const ratioRowsRemaining = Math.max(0, MAX_GENERATED_CANDIDATES - allocatedRatioRows);
+  const activeSelectedOddEvenRatios = wfmqyhAllowances.rows
+    .filter((row) => Math.min(ratioRowCounts[row.ratio] ?? 0, row.usable) > 0)
+    .map((row) => row.ratio);
+  const effectiveRatioQuotas: Record<string, number> = Object.fromEntries(
+    wfmqyhAllowances.rows
+      .map((row) => [row.ratio, Math.min(ratioRowCounts[row.ratio] ?? 0, row.usable)] as const)
+      .filter(([, count]) => count > 0),
+  );
   const maxCount = countsForDisplay[0]?.count ?? 0;
   const rowsWithIssues = parsed.rows.filter((row) => (
     row.numbers.length > 0
     && (!row.expectedCandidateNumbers || row.duplicateNumbers.length > 0 || row.outOfRangeNumbers.length > 0)
   ));
-  const needsOddEvenSelection = oddEvenEnabled && activeSelectedOddEvenRatios.length === 0;
+  // Rows are requested per ratio, so having none allocated is the same as asking for nothing.
+  const needsOddEvenSelection = candidateCount === 0;
   const needsStageIdmState = stageIdmEnabled && !stageIdmAvailable;
   const needsStageIdmSixMains = stageIdmEnabled && stageIdmTargetTotal !== 6;
   const needsMonthlyAcceptanceNeedsState = monthlyAcceptanceNeedsEnabled && !monthlyAcceptanceNeedsAvailable;
@@ -374,9 +398,11 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
         ending5: ending5Mode,
         ending0: ending0Mode,
         oddEven: {
-          enabled: oddEvenEnabled,
+          // Always on: rows are requested per ratio, so there is no separate unconstrained mode.
+          enabled: true,
           selectedRatios: activeSelectedOddEvenRatios,
           ratioOptions: oddEvenRatioOptions,
+          quotas: effectiveRatioQuotas,
         },
         adaptiveShape: {
           enabled: adaptiveShapeEnabled && adaptiveShapeEvidence !== null,
@@ -416,20 +442,35 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
     clearResult();
   };
 
-  const updateOddEvenEnabled = (enabled: boolean) => {
-    setOddEvenEnabled(enabled);
-    if (enabled && activeSelectedOddEvenRatios.length === 0) {
-      setSelectedOddEvenRatios(oddEvenRatioOptions.map((option) => option.ratio));
+  const seedRatioRowCountsFromWindow = () => {
+    // The window's own counts, in order, until the overall cap is reached. A starting point that
+    // is a record of real draws rather than a guess, and every change from it is the user's own.
+    let budget = MAX_GENERATED_CANDIDATES;
+    const seeded: Record<string, number> = {};
+    for (const row of wfmqyhAllowances.rows) {
+      const take = Math.min(row.usable, budget);
+      seeded[row.ratio] = take;
+      budget -= take;
     }
+    setRatioRowCounts(seeded);
     clearResult();
   };
 
-  const toggleOddEvenRatio = (ratio: string) => {
-    setSelectedOddEvenRatios((current) => (
-      current.includes(ratio)
-        ? current.filter((item) => item !== ratio)
-        : [...current, ratio]
-    ));
+  const ratioCeiling = (ratio: string): number => {
+    const row = allowanceByRatio.get(ratio);
+    if (!row) return 0;
+    const others = wfmqyhAllowances.rows
+      .filter((other) => other.ratio !== ratio)
+      .reduce((sum, other) => sum + Math.min(ratioRowCounts[other.ratio] ?? 0, other.usable), 0);
+    // Bounded by the window's own count of draws at this ratio, by what the pasted numbers can
+    // build, and by the rows left before the generator's overall cap.
+    return Math.min(row.usable, Math.max(0, MAX_GENERATED_CANDIDATES - others));
+  };
+
+  const setRatioRowCount = (ratio: string, requested: number) => {
+    if (!allowanceByRatio.has(ratio)) return;
+    const next = Math.max(0, Math.min(ratioCeiling(ratio), Math.floor(Number.isFinite(requested) ? requested : 0)));
+    setRatioRowCounts((current) => ({ ...current, [ratio]: next }));
     clearResult();
   };
 
@@ -494,49 +535,12 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
             Paste six-number rows or eight-number candidate rows. All valid values count for weights; generation still creates six-main candidates.
           </div>
         </div>
-        <label style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
-          Candidate rows
-          <input
-            type="number"
-            inputMode="numeric"
-            min={MIN_GENERATED_CANDIDATES}
-            max={MAX_GENERATED_CANDIDATES}
-            step={1}
-            value={candidateCountText}
-            aria-describedby="paste-weighted-candidate-count-range"
-            onChange={(event) => {
-              // Typed freely while editing: a half-typed or empty value is left alone rather
-              // than snapped to a bound, which would fight the keyboard. Only a value inside
-              // the range updates the count the generator will use.
-              const text = event.target.value;
-              setCandidateCountText(text);
-              const parsed = Number(text);
-              if (Number.isInteger(parsed)
-                && parsed >= MIN_GENERATED_CANDIDATES
-                && parsed <= MAX_GENERATED_CANDIDATES) {
-                setCandidateCount(parsed);
-              }
-            }}
-            onBlur={() => {
-              // On leaving the field, show exactly what will be generated, so the number on
-              // screen is never one the generator would quietly override.
-              // Number("") is 0, not NaN, so a cleared field has to be recognised as "nothing
-              // typed" explicitly. Otherwise clearing it and tabbing away would silently reset
-              // the count to the minimum instead of restoring the value that was there.
-              const text = candidateCountText.trim();
-              const parsed = text === "" ? Number.NaN : Number(text);
-              const settled = Number.isFinite(parsed)
-                ? Math.min(MAX_GENERATED_CANDIDATES, Math.max(MIN_GENERATED_CANDIDATES, Math.round(parsed)))
-                : candidateCount;
-              setCandidateCount(settled);
-              setCandidateCountText(String(settled));
-            }}
-            style={{ marginLeft: 8, padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1", width: 72 }}
-          />
-          <span id="paste-weighted-candidate-count-range" style={{ marginLeft: 6, fontWeight: 600, color: "#64748b" }}>
-            ({MIN_GENERATED_CANDIDATES}-{MAX_GENERATED_CANDIDATES})
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+          Candidate rows: <strong>{candidateCount}</strong>
+          <span style={{ marginLeft: 6, fontWeight: 600, color: "#64748b" }}>
+            set per ratio below, up to {MAX_GENERATED_CANDIDATES}
           </span>
-        </label>
+        </div>
       </div>
 
       <label style={{ display: "grid", gap: 6, fontSize: 12, fontWeight: 700, color: "#334155" }}>
@@ -755,41 +759,92 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
             <div style={mutedStyle}>10, 20, 30, 40</div>
           </div>
           <div style={{ ...constraintControlStyle, gridColumn: "1 / -1" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 800, color: "#334155" }}>
-              <input
-                type="checkbox"
-                checked={oddEvenEnabled}
-                onChange={(event) => updateOddEvenEnabled(event.target.checked)}
-              />
-              Odd/even mains
-            </label>
-            <div style={mutedStyle}>Mains only. Six-number rows use all numbers; eight-number rows use the first six numbers as mains.</div>
-            {oddEvenRatioOptions.length > 0 ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {oddEvenRatioOptions.map((option) => (
-                  <label
-                    key={option.ratio}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 5,
-                      opacity: oddEvenEnabled ? 1 : 0.55,
-                      fontSize: 12,
-                      color: "#334155",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={activeSelectedOddEvenRatios.includes(option.ratio)}
-                      disabled={!oddEvenEnabled}
-                      onChange={() => toggleOddEvenRatio(option.ratio)}
-                    />
-                    {option.ratio} ({option.count} row{option.count === 1 ? "" : "s"}, {option.percent ?? 0}%)
-                  </label>
-                ))}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, fontWeight: 800, color: "#334155" }}>Odd/even mains</span>
+              <button
+                type="button"
+                className="windfall-secondary-button"
+                style={{ padding: "4px 9px" }}
+                disabled={wfmqyhAllowances.rows.length === 0}
+                onClick={seedRatioRowCountsFromWindow}
+              >
+                Fill from {activeWindowLabel}
+              </button>
+              <button
+                type="button"
+                className="windfall-secondary-button"
+                style={{ padding: "4px 9px" }}
+                disabled={candidateCount === 0}
+                onClick={() => { setRatioRowCounts({}); clearResult(); }}
+              >
+                Clear rows
+              </button>
+            </div>
+            <div style={mutedStyle}>
+              Mains only. Each ratio allows as many rows as {activeWindowLabel} actually drew at that
+              ratio, so the cap is a count of real draws rather than a figure worked out from a total.
+              A count is not a next-draw chance.
+            </div>
+            {wfmqyhAllowances.rows.length > 0 ? (
+              <div style={{ display: "grid", gap: 4 }}>
+                {wfmqyhAllowances.rows.map((row) => {
+                  const chosen = Math.min(ratioRowCounts[row.ratio] ?? 0, row.usable);
+                  const ceiling = ratioCeiling(row.ratio);
+                  const blocked = row.usable === 0;
+                  const full = !blocked && chosen >= row.usable;
+                  const noRoom = !blocked && chosen >= ceiling && chosen < row.usable;
+                  return (
+                    <div
+                      key={row.ratio}
+                      style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#334155", flexWrap: "wrap" }}
+                    >
+                      <span style={{ fontWeight: 800, minWidth: 34 }}>{row.ratio}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={ceiling}
+                        step={1}
+                        value={chosen}
+                        aria-label={`Rows at ratio ${row.ratio}`}
+                        disabled={blocked || noRoom}
+                        onChange={(event) => setRatioRowCount(row.ratio, Number(event.target.value))}
+                        style={{ width: 64, padding: "3px 6px", borderRadius: 6, border: "1px solid #cbd5e1" }}
+                      />
+                      <span style={{ color: "#64748b" }}>
+                        of {ceiling} · {activeWindowLabel} drew this ratio {row.observed} time{row.observed === 1 ? "" : "s"} ({row.percent.toFixed(1)}% of the window)
+                      </span>
+                      {blocked && (
+                        <strong style={{ color: "#991b1b", fontWeight: 800 }}>
+                          {row.allowance === 0
+                            ? "no share at this total"
+                            : `pasted numbers cannot build this ratio (${row.buildable} rows exist)`}
+                        </strong>
+                      )}
+                      {!blocked && row.limitedByPool && (
+                        <strong style={{ color: "#991b1b", fontWeight: 800 }}>
+                          pasted numbers cap this at {row.buildable} of the {row.allowance} the window drew
+                        </strong>
+                      )}
+                      {full && !row.limitedByPool && <span style={{ color: "#64748b" }}>window count reached</span>}
+                      {noRoom && <span style={{ color: "#64748b" }}>no rows left before the {MAX_GENERATED_CANDIDATES}-row cap</span>}
+                    </div>
+                  );
+                })}
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+                  {candidateCount} row{candidateCount === 1 ? "" : "s"} will be generated
+                  {ratioRowsRemaining > 0
+                    ? ` · ${ratioRowsRemaining} more could be added before the ${MAX_GENERATED_CANDIDATES}-row cap`
+                    : ` · at the ${MAX_GENERATED_CANDIDATES}-row cap`}
+                  {wfmqyhAllowances.unbuildable > 0
+                    && ` · ${wfmqyhAllowances.unbuildable} row${wfmqyhAllowances.unbuildable === 1 ? "" : "s"} the window drew cannot be built from these numbers`}
+                </div>
               </div>
             ) : (
-              <div style={mutedStyle}>Paste valid six- or eight-number rows to reveal mains-only ratios.</div>
+              <div style={mutedStyle}>
+                {activeHistory.length === 0
+                  ? `No ${activeWindowLabel} draws loaded, so no ratio shares can be measured.`
+                  : "Paste valid six- or eight-number rows to reveal which ratios the numbers can build."}
+              </div>
             )}
           </div>
           <div style={{ ...constraintControlStyle, gridColumn: "1 / -1" }}>
@@ -1002,7 +1057,7 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
         {!canGenerate && (
           <span style={mutedStyle}>
             {needsOddEvenSelection
-              ? "Select at least one mains-only odd/even ratio."
+              ? "Set how many rows to build at one or more odd/even ratios."
               : needsStageIdmState
                 ? "Stage IDM is unavailable from Monthly Draws Summary."
                 : needsStageIdmSixMains

@@ -11436,7 +11436,6 @@ function AppInner(): JSX.Element {
             excludedNumbers={allExclusions}
             onToggleForcedNumber={togglePasteWeightedForcedNumber}
             activeSimulatedKey={activeSimulatedMainKey}
-            initialCandidateCount={Math.max(4, Math.min(30, numCandidates || 12))}
             fullHistory={realHistory}
             activeHistory={realFilteredHistory}
             activeWindowLabel={historyWindowName}

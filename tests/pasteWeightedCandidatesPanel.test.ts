@@ -12,6 +12,19 @@ import type { StageIdealDrawState } from "../src/lib/monthlyDrawSummary";
 
 const draw = (main: number[]): Draw => ({ date: "", main, supp: [] });
 
+// Rows are now asked for per odd/even ratio, so a generation test has to supply a window for the
+// allowances to come from and then allocate rows from it before anything can be generated.
+const generationWindow: Draw[] = [
+  draw([1, 2, 3, 4, 5, 6]), draw([1, 2, 3, 4, 5, 7]), draw([8, 9, 10, 11, 12, 13]),
+  draw([2, 4, 6, 8, 10, 1]), draw([3, 5, 7, 9, 11, 2]), draw([12, 14, 16, 18, 20, 1]),
+];
+const fillRowsFromWindow = async (container: HTMLElement) => {
+  const fill = [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => button.textContent?.startsWith("Fill from"));
+  expect(fill, "Fill from <window> button").toBeDefined();
+  await act(async () => { fill!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+};
+
 const stageState = (): StageIdealDrawState => ({
   bucketSets: {
     undrawn: new Set([1, 2, 3, 4, 5, 6, 7, 8]),
@@ -53,12 +66,10 @@ describe("PasteWeightedCandidatesPanel", () => {
     expect(html).toContain("10, 20, 30, 40");
     expect(html).toContain("Odd/even mains");
     expect(html).toContain("Mains only");
-    // The row count is a typed field rather than a 27-entry dropdown, so a value can be entered
-    // straight in. The bounds are the generator's own exported limits, so the field and what it
-    // will actually produce cannot drift apart.
-    const countField = document.querySelector<HTMLInputElement>("input[type='number'][min='4'][max='30']");
-    expect(countField).not.toBeNull();
-    expect(html).toContain("(4-30)");
+    // There is no row-count control of its own any more: rows are asked for per odd/even ratio,
+    // and the header reports the total that follows from them.
+    expect(html).toContain("Candidate rows:");
+    expect(html).toContain("set per ratio below, up to 30");
     expect(html).not.toContain("<option value=\"30\">30</option>");
     expect(panel?.classList.contains("windfall-ledger-panel")).toBe(true);
     expect(document.querySelector(".windfall-action-band")).not.toBeNull();
@@ -66,18 +77,37 @@ describe("PasteWeightedCandidatesPanel", () => {
     expect(html).not.toContain("3,12,14,28,29,30");
   });
 
-  it("renders paste-derived mains-only odd/even ratio choices", () => {
+  it("takes its mains-only ratios and their shares from the window, not from the paste", () => {
+    // The pasted rows below are 3:3, 4:2 and 0:6. The window is deliberately different - two
+    // draws at 3:3 and one at 5:1 - so the ratios on screen show which source is in charge.
     const html = renderToStaticMarkup(React.createElement(PasteWeightedCandidatesPanel, {
       initialPasteText: [
         "1,3,5,2,4,6",
         "1,3,5,7,2,4",
         "2,4,6,8,10,12",
       ].join("\n"),
+      activeHistory: [
+        draw([1, 3, 5, 2, 4, 6]),
+        draw([7, 9, 11, 8, 10, 12]),
+        draw([13, 15, 17, 19, 21, 14]),
+      ],
+      activeWindowLabel: "WFMQYH",
     }));
 
     expect(html).toContain("3:3");
-    expect(html).toContain("4:2");
-    expect(html).toContain("0:6");
+    expect(html).toContain("5:1");
+    // 0:6 is in the paste but never in the window, so it earns no allowance and no row of its own.
+    expect(html).not.toContain("0:6");
+    expect(html).toContain("WFMQYH drew this ratio");
+    expect(html).toContain("will be generated");
+  });
+
+  it("says plainly when there is no window to take shares from", () => {
+    const html = renderToStaticMarkup(React.createElement(PasteWeightedCandidatesPanel, {
+      initialPasteText: "1,3,5,2,4,6",
+    }));
+    expect(html).toContain("No WFMQYH draws loaded, so no ratio shares can be measured.");
+    expect(html).not.toContain("3:3");
   });
 
   it("highlights pasted rows that need attention with line number and reason", () => {
@@ -259,11 +289,12 @@ describe("PasteWeightedCandidatesPanel", () => {
     await act(async () => {
       root.render(React.createElement(PasteWeightedCandidatesPanel, {
         initialPasteText: "1,2,3,4,5,6\n1,2,3,4,5,7\n8,9,10,11,12,13",
-        initialCandidateCount: 4,
+        activeHistory: generationWindow,
         onSimulateCandidate: (numbers: number[]) => simulatedRows.push(numbers),
       }));
     });
 
+    await fillRowsFromWindow(container);
     const generateButton = Array.from(container.querySelectorAll("button"))
       .find((button) => button.textContent === "Generate paste-weighted candidates");
     expect(generateButton).toBeDefined();
@@ -297,11 +328,12 @@ describe("PasteWeightedCandidatesPanel", () => {
     await act(async () => {
       root.render(React.createElement(PasteWeightedCandidatesPanel, {
         initialPasteText: "1,2,3,4,5,6\n1,2,3,4,5,7\n8,9,10,11,12,13",
-        initialCandidateCount: 4,
+        activeHistory: generationWindow,
         onGeneratedCandidatesChange: (candidates) => generatedCounts.push(candidates.length),
       }));
     });
 
+    await fillRowsFromWindow(container);
     const generateButton = Array.from(container.querySelectorAll("button"))
       .find((button) => button.textContent === "Generate paste-weighted candidates");
     expect(generateButton).toBeDefined();
@@ -335,7 +367,7 @@ describe("PasteWeightedCandidatesPanel", () => {
     await act(async () => {
       root.render(React.createElement(PasteWeightedCandidatesPanel, {
         initialPasteText: Array.from({ length: 45 }, (_, index) => index + 1).join(","),
-        initialCandidateCount: 4,
+        activeHistory: generationWindow,
         stageIdealDrawState: stageState(),
         onGeneratedCandidatesChange: (candidates) => {
           generatedRows.splice(0, generatedRows.length, ...candidates.map((candidate) => candidate.main));
@@ -350,6 +382,7 @@ describe("PasteWeightedCandidatesPanel", () => {
       stageCheckbox!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
+    await fillRowsFromWindow(container);
     const generateButton = Array.from(container.querySelectorAll("button"))
       .find((button) => button.textContent === "Generate paste-weighted candidates");
     expect(generateButton).toBeDefined();
@@ -358,7 +391,15 @@ describe("PasteWeightedCandidatesPanel", () => {
     });
 
     expect(container.textContent).toContain("Stage IDM accepted:");
-    expect(generatedRows).toHaveLength(4);
+    // The row count now follows from the window's own ratio counts rather than a figure set
+    // here, so it is read off the panel instead of hardcoded. What this test is really about is
+    // that every generated row obeys the Stage IDM bucket mix below.
+    const header = container.textContent?.match(/Candidate rows: (\d+)/);
+    expect(header).not.toBeNull();
+    // The header is what the ratio allocation asks for; Stage IDM is a hard filter applied after,
+    // so it can legitimately return fewer. An upper bound is the honest assertion here.
+    expect(generatedRows.length).toBeGreaterThan(0);
+    expect(generatedRows.length).toBeLessThanOrEqual(Number(header![1]));
     for (const row of generatedRows) {
       expect(row.filter((number) => number >= 9 && number <= 16)).toHaveLength(2);
       expect(row.filter((number) => number >= 17 && number <= 24)).toHaveLength(2);
@@ -374,14 +415,17 @@ describe("PasteWeightedCandidatesPanel", () => {
 });
 
 
-describe("the candidate rows field", () => {
-  const field = (container: HTMLElement) =>
-    container.querySelector<HTMLInputElement>("input[type='number'][min='4'][max='30']")!;
+describe("asking for rows per odd/even ratio", () => {
+  // Two draws at 3:3 and one at 5:1, so the window permits three rows in total.
+  const windowHistory = [
+    draw([1, 3, 5, 2, 4, 6]),
+    draw([7, 9, 11, 8, 10, 12]),
+    draw([13, 15, 17, 19, 21, 14]),
+  ];
+  const paste = ["1,3,5,2,4,6", "7,9,11,8,10,12", "13,15,17,19,21,14", "23,25,27,22,24,26"].join("\n");
 
-  // React replaces the value setter on the DOM node to track changes, so assigning
-  // input.value directly makes React believe nothing changed and onChange never fires - the
-  // assertion would then just read back the value the test set itself. Going through the
-  // native setter is what makes this exercise the component rather than the test.
+  // React replaces the value setter on the DOM node to track changes, so assigning value
+  // directly leaves onChange unfired and an assertion would read back only what the test set.
   const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   const type = async (input: HTMLInputElement, text: string) => {
     await act(async () => {
@@ -389,67 +433,70 @@ describe("the candidate rows field", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  const ratioBox = (container: HTMLElement, ratio: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label='Rows at ratio ${ratio}']`)!;
+  const button = (container: HTMLElement, text: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
 
-  it("accepts a value typed straight in", async () => {
+  const mount = async () => {
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
-    await act(async () => { root.render(React.createElement(PasteWeightedCandidatesPanel)); });
+    await act(async () => {
+      root.render(React.createElement(PasteWeightedCandidatesPanel, {
+        initialPasteText: paste, activeHistory: windowHistory, activeWindowLabel: "WFMQYH",
+      }));
+    });
+    return { container, root };
+  };
 
-    await type(field(container), "17");
-    expect(field(container).value).toBe("17");
-
-    await act(async () => { root.unmount(); });
-    container.remove();
+  it("offers a box per ratio the window drew, and none for any it did not", async () => {
+    const { container, root } = await mount();
+    expect(ratioBox(container, "3:3")).toBeTruthy();
+    expect(ratioBox(container, "5:1")).toBeTruthy();
+    expect(container.querySelector("input[aria-label='Rows at ratio 0:6']")).toBeNull();
+    // Each box is capped at the window's own count of draws at that ratio.
+    expect(ratioBox(container, "3:3").max).toBe("2");
+    expect(ratioBox(container, "5:1").max).toBe("1");
+    await act(async () => { root.unmount(); }); container.remove();
   });
 
-  it("does not fight the keyboard while a value is half-typed", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(React.createElement(PasteWeightedCandidatesPanel)); });
-
-    // "1" is below the minimum, but snapping it to 4 mid-keystroke would make "12" untypable.
-    await type(field(container), "1");
-    expect(field(container).value).toBe("1");
-    await type(field(container), "12");
-    expect(field(container).value).toBe("12");
-
-    // An emptied field stays empty rather than jumping to a bound.
-    await type(field(container), "");
-    expect(field(container).value).toBe("");
-
-    await act(async () => { root.unmount(); });
-    container.remove();
+  it("totals the rows asked for, and starts at none", async () => {
+    const { container, root } = await mount();
+    expect(container.textContent).toContain("Candidate rows: 0");
+    await type(ratioBox(container, "3:3"), "2");
+    expect(container.textContent).toContain("Candidate rows: 2");
+    await type(ratioBox(container, "5:1"), "1");
+    expect(container.textContent).toContain("Candidate rows: 3");
+    expect(container.textContent).toContain("3 rows will be generated");
+    await act(async () => { root.unmount(); }); container.remove();
   });
 
-  it("settles to a value the generator will honour once the field is left", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(React.createElement(PasteWeightedCandidatesPanel)); });
+  it("refuses more rows than the window drew at that ratio", async () => {
+    const { container, root } = await mount();
+    await type(ratioBox(container, "3:3"), "9");
+    // Held at the window's two draws rather than accepted and quietly trimmed later.
+    expect(ratioBox(container, "3:3").value).toBe("2");
+    expect(container.textContent).toContain("Candidate rows: 2");
+    await act(async () => { root.unmount(); }); container.remove();
+  });
 
-    const blur = async (text: string) => {
-      const input = field(container);
-      await type(input, text);
-      // React delegates onBlur from focusout, not blur.
-      await act(async () => { input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
-      return field(container).value;
-    };
+  it("fills from the window and clears again", async () => {
+    const { container, root } = await mount();
+    await act(async () => { button(container, "Fill from WFMQYH").click(); });
+    expect(ratioBox(container, "3:3").value).toBe("2");
+    expect(ratioBox(container, "5:1").value).toBe("1");
+    expect(container.textContent).toContain("Candidate rows: 3");
+    await act(async () => { button(container, "Clear rows").click(); });
+    expect(container.textContent).toContain("Candidate rows: 0");
+    await act(async () => { root.unmount(); }); container.remove();
+  });
 
-    // Above, below and non-integer all resolve to something inside the generator's own range,
-    // so the number on screen is never one the generator would quietly override.
-    expect(await blur("99")).toBe("30");
-    expect(await blur("2")).toBe("4");
-    expect(await blur("7.6")).toBe("8");
-    // Nothing typed is not a value: clearing the field and leaving restores what was there,
-    // rather than resetting the experiment to the minimum.
-    expect(await blur("")).toBe("8");
-    expect(await blur("   ")).toBe("8");
-    expect(await blur("abc")).toBe("8");
-    expect(await blur("21")).toBe("21");
-
-    await act(async () => { root.unmount(); });
-    container.remove();
+  it("will not generate until some rows have been asked for", async () => {
+    const { container, root } = await mount();
+    expect(container.textContent).toContain("Set how many rows to build at one or more odd/even ratios.");
+    await act(async () => { button(container, "Fill from WFMQYH").click(); });
+    expect(container.textContent).not.toContain("Set how many rows to build at one or more odd/even ratios.");
+    await act(async () => { root.unmount(); }); container.remove();
   });
 });
