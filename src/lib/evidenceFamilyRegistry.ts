@@ -132,6 +132,7 @@ export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
   panel("windfall-predictor-advanced", "generation", "generation-control", "control", "user-directed"),
   panel("draw-history-manager", "history", "history-source", "source", "source-only"),
   panel("windowed-draw-filtering", "history", "history-source", "control", "user-directed"),
+  panel("departures-trial-log", "history", "research-record", "diagnostic", "observe-only", { dependencies: ["drought"] }),
   panel("number-trends", "history", "frequency-recency", "diagnostic", "user-directed", { dependencies: ["drought"] }),
   panel("number-trends-movement-replay", "history", "frequency-recency", "consumer", "observe-only"),
 

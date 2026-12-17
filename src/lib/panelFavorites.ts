@@ -8,6 +8,7 @@ export const PANEL_FAVORITES_STORAGE_KEY = "windfall:panel-favorites:v1";
 
 export const FAVORITE_PANEL_REGISTRY: FavoritePanelMeta[] = [
   { id: "windfall-predictor", title: "Windfall Predictor", workflow: "Generation" },
+  { id: "departures-trial-log", title: "Departures versus the tool shortlist", workflow: "History" },
   { id: "draw-history-manager", title: "Draw History Manager", workflow: "History" },
   { id: "windowed-draw-filtering", title: "Windowed Draw Filtering (WFMQYH)", workflow: "History" },
   { id: "number-trends", title: "Number Trends Table", workflow: "History" },

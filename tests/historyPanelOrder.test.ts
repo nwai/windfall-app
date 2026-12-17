@@ -4,7 +4,7 @@ import { FAVORITE_PANEL_REGISTRY } from "../src/lib/panelFavorites";
 import { PANEL_OWNERSHIP_MANIFEST, getPanelOwnership } from "../src/lib/evidenceFamilyRegistry";
 
 const app = readFileSync("src/App.tsx", "utf8");
-const ids = ["draw-history-manager", "number-trends", "windowed-draw-filtering"];
+const ids = ["departures-trial-log", "draw-history-manager", "number-trends", "windowed-draw-filtering"];
 describe("history workflow panel order and mirrored selections", () => {
   it("lists History panels alphabetically and keeps their registrations", () => {
     const history = app.slice(app.indexOf('id="workflow-history"'), app.indexOf('id="workflow-signals"'));
@@ -30,7 +30,7 @@ describe("history workflow panel order and mirrored selections", () => {
     const manual = readFileSync("public/user-manual.html", "utf8");
     const map = manual.slice(manual.indexOf('<h3 id="app-panel-order">'), manual.indexOf('<tr><td>Signals</td>', manual.indexOf('<h3 id="app-panel-order">')));
     const titles = [...map.matchAll(/<tr><td>History &amp; Window<\/td><td>[^<]+<\/td><td>([^<]+)<\/td>/g)].map((match) => match[1]);
-    expect(titles).toEqual(["Draw History Manager", "Number Trends Table", "Windowed Draw Filtering (WFMQYH)"]);
+    expect(titles).toEqual(["Departures versus the tool shortlist", "Draw History Manager", "Number Trends Table", "Windowed Draw Filtering (WFMQYH)"]);
     expect(manual).toContain("including Drought-break selections");
   });
 });

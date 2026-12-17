@@ -218,6 +218,7 @@ import {
 import { analyzeDrawBucketPatterns, buildDrawBucketPatternLeaderboard, DEFAULT_RECENT_DRAW_BUCKET_WINDOW } from "./lib/drawBucketPatterns";
 import { normalizeReadinessWeights, type ReadinessWeights } from "./lib/candidateGenerationInfluences";
 import { PredictionJournalPanel, type PredictionJournalDraftRequest } from "./components/PredictionJournalPanel";
+import { IntuitionTrialPanel } from "./components/candidates/IntuitionTrialPanel";
 import { ResearchDiaryPanel } from "./components/ResearchDiaryPanel";
 import {
   buildDrawBucketPatternDigitBoosts,
@@ -7711,6 +7712,22 @@ function AppInner(): JSX.Element {
         summary="Load, validate, and choose the active draw window before interpreting any downstream signal."
       />
 
+      <CollapsibleSection
+        key="departures-trial-log"
+        panelId="departures-trial-log"
+        title={<b>Departures versus the tool shortlist</b>}
+        summaryHint="Pre-registered: do your swaps beat the drought shortlist?"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <IntuitionTrialPanel
+          history={realHistory}
+          targetDrawDate={planningDrawContext.targetDrawDate}
+          drawOrdinal={planningDrawContext.targetDrawOrdinal}
+          onTrace={(line) => setTraceMaybe((lines) => [...lines, line])}
+        />
+      </CollapsibleSection>
+
       <CollapsibleSection key="draw-history-manager" panelId="draw-history-manager" title={<b>Draw History Manager ({history.length} draws • latest {mostRecentDrawDateLabel}{isHistoryRefreshPending ? " • refreshing analyses" : ""})</b>} defaultOpen={false} deferContentWhileCollapsed>
         {/* In-app CSV updater */}
         <DrawHistoryManager
@@ -7796,6 +7813,7 @@ function AppInner(): JSX.Element {
           Colored rows indicate numbers you have selected for forced inclusion.
         </div>
       </CollapsibleSection>
+
 
       <CollapsibleSection
         key="windowed-draw-filtering"
