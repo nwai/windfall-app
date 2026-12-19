@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { SimulateButton } from "./shared/SimulateButton";
 import type { Draw } from "../types";
 import type { AppPresetSnapshot } from "../lib/presets";
 import {
@@ -19,7 +20,7 @@ const Numbers: React.FC<{ numbers: number[]; role: "main" | "supp"; targetDraw?:
   <span className={`ep-numbers ep-numbers--${role}`} aria-label={`${role === "main" ? "Mains" : "Supps"}: ${numberText(numbers)}`}>{targetDraw ? <JournalNumberGroup numbers={numbers} role={role} targetDraw={targetDraw} /> : numberText(numbers)}</span>
 );
 
-export type EvidencePortfolioSimulationSource = "portfolio" | "shadow-baseline";
+export type EvidencePortfolioSimulationSource = "portfolio" | "shadow-baseline" | "challenger";
 export type SimulatePortfolioCandidate = (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource, simulationKey: string) => void;
 
 const CandidateTable: React.FC<{ rows: PortfolioCandidate[]; snapshot: EvidencePortfolioSnapshot; history: Draw[]; shadow?: boolean; challenger?: boolean; onSimulate?: SimulatePortfolioCandidate; activeSimulationKey?: string; highlightTargetDraw?: Draw }> = ({ rows, snapshot, history, shadow = false, challenger = false, onSimulate, activeSimulationKey, highlightTargetDraw }) => {
@@ -28,14 +29,16 @@ const CandidateTable: React.FC<{ rows: PortfolioCandidate[]; snapshot: EvidenceP
   return <div className="ep-table-scroll"><table>
     <thead><tr><th scope="col">Role</th><th scope="col">Six mains</th><th scope="col">Two supps</th><th scope="col">Ticket M / S hits</th><th scope="col">8-number hits</th><th scope="col">Supp-role hits</th><th scope="col">Six-main prize</th>{onSimulate ? <th scope="col">Simulation</th> : null}</tr></thead>
     <tbody>{rows.map((row, index) => {
-      const source = shadow ? "shadow-baseline" : "portfolio";
+      const source: EvidencePortfolioSimulationSource = challenger
+        ? "challenger"
+        : shadow ? "shadow-baseline" : "portfolio";
       const simulationKey = `${snapshot.id}:${source}:${index}`;
       const simulated = activeSimulationKey === simulationKey;
       return <tr key={`${row.role}-${index}`}>
       <th scope="row">{shadow ? `Control ${index + 1}` : row.role === "Independent Evidence" ? "Cross-group Support" : row.role}{row.stageFallback ? <small>Stage gate unavailable; {challenger ? "coverage" : "consensus"} fallback</small> : null}</th>
       <td><Numbers numbers={row.main} role="main" targetDraw={highlightTargetDraw} /></td><td><Numbers numbers={row.supp} role="supp" targetDraw={highlightTargetDraw} /></td>
       <td>{scores[index] ? `${scores[index].mainHits} / ${scores[index].ticketSuppHits}` : "Pending"}</td><td>{scores[index]?.uniqueHits ?? "Pending"}</td><td>{scores[index]?.supplementaryRoleHits ?? "Pending"}</td><td>{scores[index]?.division ?? "Pending"}</td>
-      {onSimulate ? <td><HigButton size="compact" variant={simulated ? "primary" : "secondary"} className="ep-simulate" aria-pressed={simulated} aria-label={`Simulate ${shadow ? `control ${index + 1}` : row.role} in DGA`} onClick={() => onSimulate({ ...row, main: row.main.slice(), supp: row.supp.slice(), contributions: { ...row.contributions } }, source, simulationKey)}>{simulated ? "Simulated in DGA" : "Simulate in DGA"}</HigButton></td> : null}
+      {onSimulate ? <td><SimulateButton pressed={simulated} className="ep-simulate" subject={shadow ? `control ${index + 1}` : challenger ? `unplayed challenger ${row.role}` : row.role} label={{ idle: "Simulate in DGA", pressed: "Simulated in DGA" }} onClick={() => onSimulate({ ...row, main: row.main.slice(), supp: row.supp.slice(), contributions: { ...row.contributions } }, source, simulationKey)} /></td> : null}
     </tr>;
     })}</tbody>
   </table></div>;
@@ -59,7 +62,7 @@ export const EvidencePortfolioRecord: React.FC<{ snapshot: EvidencePortfolioSnap
       <details><summary>All registered families</summary><div className="ep-table-scroll"><table><thead><tr><th>Family</th><th>Use</th><th>Reason</th></tr></thead><tbody>{snapshot.familyAvailability.map(family => <tr key={family.family}><th>{family.label}</th><td>{family.status}</td><td>{family.reason}</td></tr>)}</tbody></table></div></details>
     </details>
     <details><summary>Unplayed shadow baseline</summary><p>Four seeded uniform eight-number controls with the same forced inclusions and exclusions. They are generated comparison rows, not recorded historical draws or recommended plays. Prize checks use only each row's six mains. The same seed and number constraints produce the same controls even when history changes; these controls do not learn.</p><CandidateTable rows={snapshot.shadowBaseline} snapshot={snapshot} history={history} shadow onSimulate={onSimulate} activeSimulationKey={activeSimulationKey} highlightTargetDraw={highlightTargetDraw} /></details>
-    {snapshot.challenger ? <details><summary>Unplayed experimental challenger · {snapshot.challenger.modelVersion}</summary><p>Frozen with this portfolio, using the same number constraints and {snapshot.terminalDigitBoost ? "a separate unboosted proposal pool" : "the same proposal pool"}. Equal frequency counts share support, boundary ties stay together, broad families are discounted by their uncovered share of the 45-number field, and unavailable stage evidence uses a coverage fallback. These are unvalidated heuristics, not calibrated probabilities. EP-1 remains the active four-row model.</p><CandidateTable rows={snapshot.challenger.candidates} snapshot={snapshot} history={history} challenger highlightTargetDraw={highlightTargetDraw} /><div className="ep-table-scroll"><table><thead><tr><th>Group</th><th>State</th><th>Method</th></tr></thead><tbody>{snapshot.challenger.groups.map(group => <tr key={group.id}><th>{group.label}</th><td>{group.active ? "Shadow support" : "Unavailable"}</td><td>{group.reason}</td></tr>)}</tbody></table></div></details> : <p className="ep-scope">Legacy record: no EP-R1 challenger was frozen. It will not be reconstructed after the result.</p>}
+    {snapshot.challenger ? <details><summary>Unplayed experimental challenger · {snapshot.challenger.modelVersion}</summary><p>Frozen with this portfolio, using the same number constraints and {snapshot.terminalDigitBoost ? "a separate unboosted proposal pool" : "the same proposal pool"}. Equal frequency counts share support, boundary ties stay together, broad families are discounted by their uncovered share of the 45-number field, and unavailable stage evidence uses a coverage fallback. These are unvalidated heuristics, not calibrated probabilities. EP-1 remains the active four-row model.</p><CandidateTable rows={snapshot.challenger.candidates} snapshot={snapshot} history={history} challenger onSimulate={onSimulate} activeSimulationKey={activeSimulationKey} highlightTargetDraw={highlightTargetDraw} /><div className="ep-table-scroll"><table><thead><tr><th>Group</th><th>State</th><th>Method</th></tr></thead><tbody>{snapshot.challenger.groups.map(group => <tr key={group.id}><th>{group.label}</th><td>{group.active ? "Shadow support" : "Unavailable"}</td><td>{group.reason}</td></tr>)}</tbody></table></div></details> : <p className="ep-scope">Legacy record: no EP-R1 challenger was frozen. It will not be reconstructed after the result.</p>}
     <details><summary>Leave-one-group-out audit</summary>
       <p>The alternate portfolios were built and frozen before the result. Positive difference means this portfolio matched more of the actual eight numbers than its alternate without that group. One draw gives an observation, not a verdict.</p>
       <div className="ep-table-scroll"><table><thead><tr><th>Removed group</th><th>Without: mean hits</th><th>With minus without</th></tr></thead><tbody>{snapshot.groups.filter(group => snapshot.ablations[group.id]).map(group => {

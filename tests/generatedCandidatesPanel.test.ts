@@ -558,8 +558,8 @@ describe("GeneratedCandidatesPanel", () => {
       })),
     );
     const document = new DOMParser().parseFromString(html, "text/html");
-    const activeButton = document.querySelector('button[aria-label="Generated candidate 2 is simulated"]');
-    const inactiveButton = document.querySelector('button[aria-label="Simulate generated candidate 1"]');
+    const activeButton = document.querySelector('button[aria-label="Generated candidate 2 is simulated in DGA. Press to clear the simulation."]');
+    const inactiveButton = document.querySelector('button[aria-label="Simulate generated candidate 1 in DGA"]');
 
     expect(activeButton).not.toBeNull();
     expect(activeButton?.textContent).toBe("Simulated");
@@ -846,7 +846,7 @@ describe("GeneratedCandidatesPanel", () => {
       expect(positions()).toEqual(["2", "1", "3"]);
       expect(sort?.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
       const row = table?.querySelector("tbody tr");
-      await act(async () => row?.querySelector<HTMLButtonElement>('[aria-label="Simulate generated candidate 2"]')?.click());
+      await act(async () => row?.querySelector<HTMLButtonElement>('[aria-label="Simulate generated candidate 2 in DGA"]')?.click());
       await act(async () => row?.querySelector<HTMLButtonElement>('[aria-label^="Keep generated candidate 2 "]')?.click());
       expect(onSimulateCandidate).toHaveBeenCalledWith(1);
       expect(onKeepCandidate).toHaveBeenCalledWith(1);

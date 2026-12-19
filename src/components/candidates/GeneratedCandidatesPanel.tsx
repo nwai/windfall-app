@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from "react";
+import { SimulateButton } from "../shared/SimulateButton";
 import { ForcedInclusionSummary, type ForcedInclusionSource } from "../shared/ForcedInclusionSummary";
 import GenerationConflictSummary from "../GenerationConflictSummary";
 import RwR45OutputSummary from "../RwR45OutputSummary";
@@ -3316,24 +3317,14 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                     </td>
                      <td style={actionTd}>
                       <div style={actionButtonGroup}>
-                        <button
-                          type="button"
-                          aria-pressed={isActiveSim}
-                          aria-label={isActiveSim ? `Generated candidate ${i + 1} is simulated` : `Simulate generated candidate ${i + 1}`}
-                          title={isActiveSim ? "This candidate is currently simulated in DGA" : "Simulate this candidate in DGA"}
+                        <SimulateButton
+                          pressed={isActiveSim}
+                          subject={`generated candidate ${i + 1}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             onSimulateCandidate?.(i);
                           }}
-                          style={{
-                            ...simBtn,
-                            background: isActiveSim ? "#1976d2" : simBtn.background as string,
-                            color: isActiveSim ? "#fff" : simBtn.color as string,
-                            border: isActiveSim ? "1px solid #1976d2" : simBtn.border as string,
-                          }}
-                        >
-                          {isActiveSim ? "Simulated" : "Simulate"}
-                        </button>
+                        />
                         {onKeepCandidate && (
                           <button
                             type="button"

@@ -1540,8 +1540,14 @@
     <li>Replaces the shared simulation strip selection with the candidate's numbers.</li>
     <li>Leaves Manual Prize Check unchanged, so your prize-worthiness scratchpad is not lost.</li>
     <li>Smooth-scrolls the page down to the DGA section.</li>
-    <li>A <strong>↑ Back</strong> button appears directly above the DGA grid table, below row-shading controls and column inspection, to return you to the originating scroll position.</li>
+    <li>A <strong>&uarr; Back</strong> button appears directly above the DGA grid table, below row-shading controls and column inspection, to return you to the originating scroll position.</li>
   </ol>
+
+  <h4>The pressed state, and pressing again</h4>
+  <p>A pressed Simulate button is filled in and reads <strong>Simulated</strong>. That is not decoration: it means <strong>this is the set currently loaded in DGA, loaded from this button</strong>, and <strong>exactly one Simulate button in the whole app is ever pressed at a time</strong>. Simulating anything else returns the previous button to its default state on its own, whichever panel it was in.</p>
+  <p>Keeping that promise takes more than matching the six numbers, because two panels often hold the same six &mdash; Portfolio Compression's core and a concentrated row are built from the same pasted portfolio, and a generated candidate can share its mains with a Paste-Weighted row. So each simulation records which button loaded it, and a button lights up only when both the numbers and the panel match. Numbers that reach DGA from somewhere no button owns &mdash; a DGA strip, your own selection, or one of the one-off <strong>Simulate in DGA</strong> actions &mdash; leave every per-row button in its default state, because no button is responsible for them.</p>
+  <p><strong>Pressing a pressed button again clears the simulation.</strong> The DGA grid returns to the real draw, and the shared User Selected numbers go back to whatever they held before that press &mdash; unless you have edited them yourself since, in which case your edit is the newer intent and is left alone. Clearing does not scroll you to the DGA section, because there is nothing new to look at.</p>
+  <p>Every per-row Simulate button in the app behaves this way and is drawn from a single shared definition: the generated candidates table, the Paste-Weighted Candidate Generator, Portfolio Compression's top-six core, the concentrated portfolio rows, and the Evidence Portfolio rows. The state is carried by <code>aria-pressed</code> and by the changed label as well as by colour, so it does not depend on seeing colour. The <strong>Simulate in DGA</strong> actions on Pick Six's manual entry, prediction-game inspection and Predictor games are one-off actions rather than per-row toggles, and are deliberately left plain.</p>
 
   <!-- ═══════════════════════════════════════════ -->
   <h2 id="generation">Candidate Generation</h2>

@@ -3,6 +3,8 @@ import React, { useMemo, useState } from "react";
 import { HigSlider } from "./shared/HigControls";
 import { PanelHelp } from "./shared/PanelHelp";
 import { normalizeDgaSelectedNumbers } from "../lib/dgaSelectedNumbers";
+import { buildMonthlyUndrawnOutlook } from "../lib/monthlyUndrawnOutlook";
+import { GuardrailNote } from "./shared/GuardrailNote";
 import type { MonthlyBucketTimelineDrawState, MonthlyBucketTimelineEntry } from "../lib/monthlyBucketTimeline";
 import type { MonthlyBucketSets } from "../lib/monthlyDrawSummary";
 
@@ -215,6 +217,22 @@ export const DGAMonthlyBucketStateGrid: React.FC<DGAMonthlyBucketStateGridProps>
     [timeline, currentMonthLabel],
   );
 
+  /**
+   * How many numbers are likely to still be undrawn when the pinned month ends. Exact
+   * arithmetic from the state on screen: it forecasts a count and names no numbers.
+   */
+  const undrawnOutlook = useMemo(() => {
+    if (!currentEntry) return null;
+    const observed = Math.max(currentEntry.drawCount, currentEntry.drawStates?.length ?? 0);
+    const total = Math.max(observed, Math.floor(currentEntry.totalDrawCount || observed || 0));
+    const remaining = total - observed;
+    if (remaining <= 0) return null;
+    return buildMonthlyUndrawnOutlook({
+      undrawnNow: currentEntry.bucketSets.undrawn.size,
+      drawsRemaining: remaining,
+    });
+  }, [currentEntry]);
+
   const orderedTimeline = useMemo(() => {
     if (!currentEntry) return [];
     const remainingEntries = timeline
@@ -302,6 +320,15 @@ export const DGAMonthlyBucketStateGrid: React.FC<DGAMonthlyBucketStateGridProps>
               {orderedTimeline.length} month{orderedTimeline.length === 1 ? "" : "s"} · current strip month {currentEntry.monthLabel} · {currentDrawCountLabel}
               {normalizedSelectedNumbers.length > 0 ? ` · ${normalizedSelectedNumbers.length} strip-selected` : ""}
           </span>
+          {undrawnOutlook && (
+            <span style={{ color: "#0f172a", fontSize: 12, fontWeight: 700 }} data-testid="undrawn-outlook-summary">
+              {undrawnOutlook.undrawnNow} undrawn · {undrawnOutlook.drawsRemaining} draw
+              {undrawnOutlook.drawsRemaining === 1 ? "" : "s"} left ·{" "}
+              <span style={{ color: "#1565c0" }}>
+                likely {undrawnOutlook.likelyRange.low}–{undrawnOutlook.likelyRange.high} still undrawn at month end
+              </span>
+            </span>
+          )}
         </span>
         <span style={{ color: "#1565c0", fontSize: 12, fontWeight: 800, whiteSpace: "nowrap" }}>
             {expanded ? "Hide ▲" : `Show (${orderedTimeline.length} months) ▼`}
@@ -317,6 +344,37 @@ export const DGAMonthlyBucketStateGrid: React.FC<DGAMonthlyBucketStateGridProps>
         </div>
       ) : (
         <>
+      {undrawnOutlook && (
+        <div
+          data-testid="undrawn-outlook-detail"
+          style={{ margin: "6px 12px 5px", padding: 8, borderRadius: 6, border: "1px solid #dbe3ef",
+            background: "#f8fbff", fontSize: 12, color: "#334155", lineHeight: 1.55 }}
+        >
+          <div style={{ fontWeight: 800, color: "#0f172a", marginBottom: 2 }}>
+            Where the undrawn bucket is heading
+          </div>
+          <div>
+            {currentEntry.monthLabel} has <strong>{undrawnOutlook.undrawnNow}</strong> numbers still undrawn with{" "}
+            <strong>{undrawnOutlook.drawsRemaining}</strong> scheduled draw
+            {undrawnOutlook.drawsRemaining === 1 ? "" : "s"} left. A number stays undrawn only by missing every
+            remaining draw, which for one number is (37/45)<sup>{undrawnOutlook.drawsRemaining}</sup> ={" "}
+            <strong>{(undrawnOutlook.survivalChance * 100).toFixed(1)}%</strong>. That puts the expected finish at{" "}
+            <strong>{undrawnOutlook.expected.toFixed(1)}</strong>, with{" "}
+            <strong>{undrawnOutlook.likelyRange.low}–{undrawnOutlook.likelyRange.high}</strong> covering{" "}
+            {(undrawnOutlook.likelyRange.coverage * 100).toFixed(0)}% of the arithmetic.
+          </div>
+          <div style={{ marginTop: 4 }}>
+            This is exact arithmetic from the counts on screen, not a simulation and not fitted to past months.
+            It assumes only that each draw takes eight of the forty-five.
+          </div>
+          <GuardrailNote block>
+            This forecasts a count and names no numbers. It cannot tell you which numbers stay undrawn, and every
+            number keeps the same 6-in-45 chance of being drawn as a main in any draw, so it gives no advantage in
+            choosing a set.
+          </GuardrailNote>
+        </div>
+      )}
+
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "6px 12px 5px" }}>
         <div style={{ color: "#64748b", fontSize: 12 }}>
           45 rows · newest scheduled draw slot at left · current month pinned first

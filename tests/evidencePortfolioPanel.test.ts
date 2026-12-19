@@ -47,7 +47,8 @@ describe("Evidence Portfolio surface", () => {
         candidate.contributions["frequency-state"] = 0;
       } })));
       const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>(".ep-simulate"));
-      expect(buttons).toHaveLength(8);
+      // Four played rows, four shadow controls, four unplayed challenger rows.
+      expect(buttons).toHaveLength(12);
       expect(container.textContent).toContain("Recorded 26-draw window");
       expect(container.textContent).toContain("Ticket M / S hits");
       expect(container.textContent).toContain("Cross-group Support");
@@ -55,7 +56,14 @@ describe("Evidence Portfolio surface", () => {
       expect(container.textContent).toContain("coverage fallback");
       for (const button of buttons) await act(async () => button.click());
       expect(simulations).toEqual([...snapshot.candidates.map(row => ({ main: row.main, supp: row.supp, source: "portfolio" })),
-        ...snapshot.shadowBaseline.map(row => ({ main: row.main, supp: row.supp, source: "shadow-baseline" }))]);
+        ...snapshot.shadowBaseline.map(row => ({ main: row.main, supp: row.supp, source: "shadow-baseline" })),
+        ...snapshot.challenger!.candidates.map(row => ({ main: row.main, supp: row.supp, source: "challenger" }))]);
+      // Each table must have its own key space, or rows at the same index would collide
+      // and more than one button could read as pressed at once.
+      const labels = buttons.map(button => button.getAttribute("aria-label") ?? "");
+      expect(labels.filter(label => /unplayed challenger/i.test(label))).toHaveLength(4);
+      expect(labels.filter(label => /control \d/i.test(label))).toHaveLength(4);
+      expect(new Set(labels).size).toBe(12);
       expect(JSON.stringify(snapshot)).toBe(frozen);
     } finally {
       await act(async () => root.unmount());

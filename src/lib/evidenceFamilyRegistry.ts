@@ -175,7 +175,7 @@ export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
   panel("bates-weighting", "validation", "frequency-recency", "diagnostic", "observe-only", { recommendedHome: "signals", placementStatus: "review" }),
   panel("weighted-target-list", "validation", "frequency-recency", "consumer", "observe-only", { recommendedHome: "signals", placementStatus: "review" }),
   panel("modulation-diagnostics", "validation", "structural-pattern", "diagnostic", "observe-only"),
-  panel("monthly-overlap", "validation", "monthly-stage", "diagnostic", "observe-only"),
+  panel("monthly-overlap", "validation", "monthly-stage", "diagnostic", "user-directed"),
   panel("monthly-first-last-hits", "validation", "monthly-stage", "diagnostic", "observe-only"),
   panel("monthly-draws-summary", "validation", "monthly-stage", "source", "user-directed"),
   panel("monthly-bucket-transition-lab", "validation", "monthly-stage", "validator", "user-directed"),

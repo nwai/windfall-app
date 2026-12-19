@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { SimulateButton } from "../shared/SimulateButton";
 
 import type { PortfolioConcentrationResult } from "../../lib/portfolioConcentration";
 import { isActiveTerminalDigitBoost, TERMINAL_DIGIT_SELECTION_FACTOR, type TerminalDigitSelectionBoost } from "../../lib/terminalDigitSelectionBoost";
@@ -12,7 +13,7 @@ interface PortfolioConcentrationCardProps {
   onLineCountChange: (value: number) => void;
   coreRetention: 4 | 5;
   onCoreRetentionChange: (value: 4 | 5) => void;
-  onSimulateLine?: (numbers: number[]) => void;
+  onSimulateLine?: (numbers: number[], origin: "portfolio-core" | "portfolio-concentration") => void;
   activeSimulatedKey?: string | null;
   copyText?: (text: string) => void | Promise<void>;
 }
@@ -164,15 +165,12 @@ export const PortfolioConcentrationCard: React.FC<PortfolioConcentrationCardProp
                     </td>
                     <td>{line.newlyCoveredAlternates.length > 0 ? line.newlyCoveredAlternates.join(", ") : "-"}</td>
                     <td>
-                      <HigButton
-                        size="compact"
-                        variant={isSimulated ? "primary" : "quiet"}
+                      <SimulateButton
+                        pressed={isSimulated}
+                        subject={`concentrated portfolio game ${line.index}: ${line.numbers.join(", ")}`}
                         disabled={!onSimulateLine}
-                        onClick={() => onSimulateLine?.([...line.numbers])}
-                        aria-label={`Simulate concentrated portfolio game ${line.index}: ${line.numbers.join(", ")}`}
-                      >
-                        {isSimulated ? "Simulated" : "Simulate"}
-                      </HigButton>
+                        onClick={() => onSimulateLine?.([...line.numbers], "portfolio-concentration")}
+                      />
                     </td>
                   </tr>
                 );

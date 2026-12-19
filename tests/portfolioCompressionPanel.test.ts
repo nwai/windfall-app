@@ -932,3 +932,96 @@ describe("PortfolioCompressionPanel", () => {
     container.remove();
   });
 });
+
+
+describe("simulating a loaded source row", () => {
+  /** The panel fills Loaded source rows only through its own load action, never from pasted text. */
+  const load = async (props: Record<string, unknown> = {}) => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(PortfolioCompressionPanel, {
+        candidateSources: [{
+          id: "main-generated",
+          label: "Generated Candidates",
+          candidates: [
+            [3, 1, 2, 6, 5, 4, 8, 7],
+            [9, 10, 11, 12, 13, 14, 15, 16],
+          ],
+        }],
+        ...props,
+      }));
+    });
+    const loadButton = [...container.querySelectorAll("button")]
+      .find((button) => button.textContent === "Load current generated candidates");
+    await act(async () => { loadButton!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    const simButtons = () => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .filter((button) => /loaded source row/i.test(button.getAttribute("aria-label") ?? ""));
+    return { container, root, simButtons };
+  };
+
+  it("offers no source-row action until the panel is given one", async () => {
+    const { container, root, simButtons } = await load();
+    expect(container.textContent).toContain("Loaded source rows");
+    expect(simButtons()).toHaveLength(0);
+    expect(container.textContent ?? "").not.toContain("exactly as written");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it("sends a row as written: the first six as mains, the next two as supps", async () => {
+    const calls: Array<{ main: number[]; supp: number[] }> = [];
+    const { container, root, simButtons } = await load({
+      onSimulateSourceRow: (main: number[], supp: number[]) => calls.push({ main, supp }),
+    });
+    const buttons = simButtons();
+    expect(buttons.length).toBeGreaterThan(0);
+    await act(async () => { buttons[0].click(); });
+    expect(calls).toHaveLength(1);
+    // Loaded rows are stored ascending, so 3,1,2,6,5,4,8,7 becomes 1..8 and the original
+    // main/supp roles are gone. The six lowest go as mains, the remaining two as supps.
+    expect(calls[0].main).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(calls[0].supp).toEqual([7, 8]);
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it("marks only the row whose sorted mains are the loaded simulation", async () => {
+    const { container, root, simButtons } = await load({
+      onSimulateSourceRow: () => {},
+      activeSourceRowSimulatedKey: "1,2,3,4,5,6",
+    });
+    const pressed = simButtons().filter((button) => button.getAttribute("aria-pressed") === "true");
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0].getAttribute("aria-label")).toMatch(/loaded source row 1/i);
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it("presses nothing when the loaded simulation came from another panel", async () => {
+    // The key is origin-qualified upstream, so an unrelated origin hands this panel null.
+    const { container, root, simButtons } = await load({
+      onSimulateSourceRow: () => {},
+      activeSourceRowSimulatedKey: null,
+    });
+    expect(simButtons().filter((b) => b.getAttribute("aria-pressed") === "true")).toHaveLength(0);
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it("disables a row that does not hold six valid numbers", async () => {
+    const { container, root, simButtons } = await load({
+      onSimulateSourceRow: () => {},
+      candidateSources: [{
+        id: "main-generated", label: "Generated Candidates", candidates: [[41, 42, 43]],
+      }],
+    });
+    const buttons = simButtons();
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].disabled).toBe(true);
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
+    await act(async () => { root.unmount(); });
+    container.remove();
+  });
+});

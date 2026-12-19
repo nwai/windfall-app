@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { SimulateButton } from "../shared/SimulateButton";
 import type { Draw, KeptGeneratedCandidateRow } from "../../types";
 import { buildAdaptiveShapeEvidence } from "../../lib/adaptiveCandidateShapes";
 import { terminalDigitBoostTrace, type TerminalDigitSelectionBoost } from "../../lib/terminalDigitSelectionBoost";
@@ -1134,21 +1135,11 @@ export const PasteWeightedCandidatesPanel: React.FC<PasteWeightedCandidatesPanel
                     <td style={tdStyle}>{candidate.score?.toFixed(0) ?? ""}</td>
                     {onSimulateCandidate && (
                       <td style={tdStyle}>
-                        <button
-                          type="button"
+                        <SimulateButton
+                          pressed={isActiveSimulated}
+                          subject={`paste-weighted candidate ${index + 1}`}
                           onClick={() => onSimulateCandidate(candidate.main)}
-                          style={{
-                            padding: "4px 9px",
-                            borderRadius: 6,
-                            border: isActiveSimulated ? "1px solid #1976d2" : "1px solid #cbd5e1",
-                            background: isActiveSimulated ? "#1976d2" : "#fff",
-                            color: isActiveSimulated ? "#fff" : "#334155",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {isActiveSimulated ? "Simulated" : "Simulate"}
-                        </button>
+                        />
                       </td>
                     )}
                   </tr>

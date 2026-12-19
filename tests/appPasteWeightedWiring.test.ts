@@ -65,7 +65,8 @@ describe("App paste-weighted panel wiring", () => {
     expect(portfolioPanelCall).toContain("monthlyBuckets={dgaEffectiveMonthlyBuckets}");
     expect(portfolioPanelCall).toContain("backtestHistory={realHistory}");
     expect(portfolioPanelCall).toContain("onSimulateCore={handleSimulatePortfolioCore}");
-    expect(portfolioPanelCall).toContain("activeSimulatedKey={activeSimulatedMainKey}");
+    expect(portfolioPanelCall).toContain('activeSimulatedKey={simulatedKeyForOrigin("portfolio-core")}');
+    expect(portfolioPanelCall).toContain('activeConcentrationSimulatedKey={simulatedKeyForOrigin("portfolio-concentration")}');
     expect(portfolioPanelCall).toContain("keptGeneratedRows={keptGeneratedCandidateRows}");
     expect(portfolioPanelCall).toContain("...candidate.main");
     expect(portfolioPanelCall).toContain("...candidate.supp");

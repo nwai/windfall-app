@@ -1,3 +1,4 @@
+import { GuardrailNote } from "./shared/GuardrailNote";
 import React, { useMemo, useState, useCallback } from "react";
 import type { Draw } from "../types";
 import { filterRowsForHistoryBaselines, getExcludedMonthLabelsForHistoryBaselines } from "../lib/monthlyAverageScope";
@@ -135,7 +136,12 @@ function buildRows(history: Draw[], includeSupp: boolean, targetDrawIndex: numbe
   return rows;
 }
 
-export const MonthlyOverlapPanel: React.FC<{ history: Draw[]; today?: Date }> = ({ history, today }) => {
+export const MonthlyOverlapPanel: React.FC<{
+  history: Draw[];
+  today?: Date;
+  /** Replace the shared User Selected numbers with a month's still-undrawn numbers. */
+  onUseUndrawnNumbers?: (numbers: number[], monthLabel: string) => void;
+}> = ({ history, today, onUseUndrawnNumbers }) => {
   const [includeSupp, setIncludeSupp] = useState<boolean>(false);
   const [targetDrawIndex, setTargetDrawIndex] = useState<number>(4); // default 4th draw
   const planningContext = useMemo(
@@ -292,6 +298,16 @@ export const MonthlyOverlapPanel: React.FC<{ history: Draw[]; today?: Date }> = 
         </span>
       </div>
 
+      {onUseUndrawnNumbers && (
+        <div style={{ fontSize: 12, color: "#4a5568", marginBottom: 8, lineHeight: 1.5 }}>
+          Click a month&apos;s <strong>Undrawn numbers</strong> to make them the User Selected numbers. This replaces
+          the current selection; numbers you have excluded are left out.{" "}
+          <GuardrailNote>
+            Clicking is a deliberate User Selected Numbers action only and does not turn overlap evidence into an
+            automatic generator rule.
+          </GuardrailNote>
+        </div>
+      )}
       {!hasData ? (
         <div style={{ fontSize: 13, color: "#777" }}>
           Need at least {targetDrawIndex} draws in a month to compute overlaps.
@@ -308,11 +324,11 @@ export const MonthlyOverlapPanel: React.FC<{ history: Draw[]; today?: Date }> = 
                 <th style={{ textAlign: "center", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }} title="Total draws in this calendar month">Draws/mo</th>
                 <th style={{ textAlign: "center", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>Prior draws</th>
                 <th style={{ textAlign: "center", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>Overlap count</th>
-                <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>Overlap numbers</th>
+                <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }} title={`Numbers in the ${targetDrawIndex}ᵗʰ draw that had already appeared earlier the same month. The bracketed figure counts appearances in the prior draws ONLY: it stops at the ${targetDrawIndex}ᵗʰ draw and does not count that draw or any later draw in the month, so it is not the number's monthly total.`}>Overlap numbers</th>
                 <th style={{ textAlign: "center", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }} title="Average frequency: mean number of times each overlapping number appeared in the prior draws this month">Avg freq</th>
                 <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>Target draw numbers</th>
                 <th style={{ textAlign: "center", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>Undrawn count</th>
-                <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>Undrawn numbers</th>
+                <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }} title={onUseUndrawnNumbers ? "Numbers not yet drawn this month, up to and including the target draw. Click a row's list to make those numbers the User Selected numbers, replacing the current selection." : "Numbers not yet drawn this month, up to and including the target draw."}>Undrawn numbers</th>
               </tr>
             </thead>
             <tbody>
@@ -363,7 +379,7 @@ export const MonthlyOverlapPanel: React.FC<{ history: Draw[]; today?: Date }> = 
                                 <React.Fragment key={n}>
                                   {i > 0 && <span style={{ color: "#a0aec0" }}>, </span>}
                                   <span style={{ color: "#2b6cb0", fontWeight: 700 }}>{n}</span>
-                                  <span style={{ color: "#718096", fontSize: "0.85em" }}> ({c})</span>
+                                  <span style={{ color: "#718096", fontSize: "0.85em" }}> ({c} before)</span>
                                 </React.Fragment>
                               );
                             })
@@ -375,7 +391,25 @@ export const MonthlyOverlapPanel: React.FC<{ history: Draw[]; today?: Date }> = 
                       <td style={{ padding: "6px 8px", color: "#2d3748" }}>{r.targetNums.join(", ")}</td>
                       <td style={{ padding: "6px 8px", textAlign: "center", fontWeight: 700 }}>{r.undrawnCount}</td>
                       <td style={{ padding: "6px 8px", color: "#2d3748" }}>
-                        {r.undrawnNums.length ? r.undrawnNums.join(", ") : "—"}
+                        {r.undrawnNums.length === 0
+                          ? "—"
+                          : onUseUndrawnNumbers
+                            ? (
+                              <button
+                                type="button"
+                                onClick={() => onUseUndrawnNumbers(r.undrawnNums.slice(), r.monthLabel)}
+                                aria-label={`Select all ${r.undrawnNums.length} numbers still undrawn in ${r.monthLabel} as the User Selected numbers, replacing the current selection`}
+                                title={`Replace the User Selected numbers with these ${r.undrawnNums.length} undrawn numbers from ${r.monthLabel}. Any numbers you have excluded are left out.`}
+                                style={{
+                                  padding: 0, margin: 0, border: "none", background: "none", textAlign: "left",
+                                  font: "inherit", color: "#2b6cb0", cursor: "pointer",
+                                  textDecoration: "underline", textUnderlineOffset: 2,
+                                }}
+                              >
+                                {r.undrawnNums.join(", ")}
+                              </button>
+                            )
+                            : r.undrawnNums.join(", ")}
                       </td>
                     </tr>
                     {isExpanded && (
@@ -383,6 +417,13 @@ export const MonthlyOverlapPanel: React.FC<{ history: Draw[]; today?: Date }> = 
                         <td colSpan={10} style={{ padding: "6px 16px 10px" }}>
                           <div style={{ fontSize: 12, color: "#4a5568", marginBottom: 4, fontWeight: 600 }}>
                             All repeated numbers this month (across all {r.totalDrawsInMonth} draws):
+                          </div>
+                          <div style={{ fontSize: 11, color: "#718096", marginBottom: 6 }}>
+                            These &times; counts are whole-month totals and are not the same figures as the{" "}
+                            <strong>Overlap numbers</strong> column, which stops at the {targetDrawIndex}&#8311;&#688; draw
+                            {r.targetDate ? ` (${r.targetDate})` : ""} and counts only the draws before it. A number can
+                            therefore show a larger total here, or appear here and not in that column at all because it
+                            was not in the {targetDrawIndex}&#8311;&#688; draw.
                           </div>
                           {r.allMonthNumFreqs.length === 0 ? (
                             <span style={{ fontSize: 12, color: "#718096" }}>No number appeared more than once.</span>

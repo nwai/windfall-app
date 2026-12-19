@@ -7,6 +7,7 @@
 //
 // Keep existing imports; removed unused ones previously.
 import React, { useState, useRef, useEffect, useMemo, useCallback, useTransition } from "react";
+import { pressRepeatsLoadedSimulation, selectionAfterClearingSimulation, type DgaSimulationOrigin, type LoadedDgaSimulation } from "./lib/dgaSimulationToggle";
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
 import { useSettingsPersistence } from "./hooks/useSettingsPersistence";
@@ -3167,6 +3168,28 @@ function AppInner(): JSX.Element {
   const addSharedUserSelectedNumbers = useCallback((numbers: number[]) => {
     setUserSelectedNumbers(current => removeUserExcludedNumbers([...current, ...numbers], selectionUnavailableNumbers));
   }, [selectionUnavailableNumbers]);
+  /**
+   * Replace the shared selection with a month's undrawn numbers. This discards whatever was
+   * selected, so the toast reports what it replaced rather than letting the loss be silent.
+   */
+  const useUndrawnNumbersAsSelection = useCallback((numbers: number[], monthLabel: string) => {
+    const usable = removeUserExcludedNumbers(numbers, selectionUnavailableNumbers);
+    if (usable.length === 0) {
+      showToast(`Every number undrawn in ${monthLabel} is currently excluded, so the selection was left unchanged.`);
+      return;
+    }
+    const dropped = numbers.length - usable.length;
+    setUserSelectedNumbers((current) => {
+      const replaced = current.length;
+      showToast(
+        `User Selected numbers replaced with ${usable.length} number${usable.length === 1 ? "" : "s"} undrawn in ${monthLabel}`
+        + (replaced > 0 ? `, clearing the ${replaced} previously selected` : "")
+        + (dropped > 0 ? `. ${dropped} excluded number${dropped === 1 ? " was" : "s were"} left out` : "")
+        + ".",
+      );
+      return usable;
+    });
+  }, [selectionUnavailableNumbers]);
   const strictDroughtQuotaShortlist = useMemo(
     () => buildStrictDroughtQuotaShortlist(realFilteredHistory, realHistory, {
       threshold: STRICT_DROUGHT_DEFAULT_THRESHOLD,
@@ -3409,7 +3432,7 @@ function AppInner(): JSX.Element {
   );
 
   // Row simulation
-  const [simulatedDraw, setSimulatedDraw] = useState<(Draw & { evidencePortfolioSimulationKey?: string }) | null>(null);
+  const [simulatedDraw, setSimulatedDraw] = useState<(Draw & { evidencePortfolioSimulationKey?: string; simulationOrigin?: DgaSimulationOrigin }) | null>(null);
   const [simSource, setSimSource] = useState<'none' | 'user' | 'candidate' | 'dga-strip'>('none');
   const [simCandidateIdx, setSimCandidateIdx] = useState<number | null>(null);
   const [predictionJournalOpen, setPredictionJournalOpen] = useState<boolean>(false);
@@ -4005,14 +4028,40 @@ function AppInner(): JSX.Element {
     });
   }, []);
 
+  // What a Simulate press overwrote the shared selection with, and what was there before,
+  // so that clearing the simulation can put it back without clobbering a later manual edit.
+  const selectionBeforeSimulationRef = useRef<{ previous: number[]; applied: number[] } | null>(null);
+
   const syncUserSelectionForExternalSimulation = useCallback((numbers: number[]) => {
     if (autoExcludeUnselected) return;
-    setUserSelectedNumbers(numbers);
+    setUserSelectedNumbers((current) => {
+      selectionBeforeSimulationRef.current = { previous: [...current], applied: [...numbers] };
+      return numbers;
+    });
+  }, [autoExcludeUnselected]);
+
+  /** Second press of a pressed Simulate button: empty the DGA simulation and step back. */
+  const clearDgaSimulation = useCallback(() => {
+    setSimulatedDraw(null);
+    setSimSource('none');
+    setSimCandidateIdx(null);
+    setSelectedCandidateIdx(-1);
+    const remembered = selectionBeforeSimulationRef.current;
+    if (remembered && !autoExcludeUnselected) {
+      setUserSelectedNumbers((current) => selectionAfterClearingSimulation({
+        current, appliedBySimulation: remembered.applied, previous: remembered.previous,
+      }));
+    }
+    selectionBeforeSimulationRef.current = null;
   }, [autoExcludeUnselected]);
 
   const handleSimulateCandidate = (idx: number) => {
     const cand = candidates[idx];
     if (!cand) return;
+    if (pressRepeatsLoadedSimulation({ kind: "generated-candidate", index: idx }, loadedDgaSimulation)) {
+      clearDgaSimulation();
+      return;
+    }
     const simulatedNumbers = [...cand.main, ...cand.supp].slice(0, 8);
     setSelectedCandidateIdx(idx);
     syncUserSelectionForExternalSimulation(simulatedNumbers);
@@ -4021,6 +4070,7 @@ function AppInner(): JSX.Element {
       supp: cand.supp.slice(),
       date: "Simulated",
       isSimulated: true,
+      simulationOrigin: "generated-candidate",
     } as any);
     setSimSource('candidate');
     setSimCandidateIdx(idx);
@@ -4028,14 +4078,22 @@ function AppInner(): JSX.Element {
   };
 
   const handleSimulateEvidencePortfolioCandidate = (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource, simulationKey: string) => {
+    if (pressRepeatsLoadedSimulation({ kind: "evidence-portfolio", simulationKey }, loadedDgaSimulation)) {
+      clearDgaSimulation();
+      return;
+    }
     const numbers = [...candidate.main, ...candidate.supp];
     const unavailable = numbers.filter(number => selectionUnavailableNumbers.includes(number));
     if (unavailable.length === 0) syncUserSelectionForExternalSimulation(numbers);
     setSelectedCandidateIdx(-1);
-    setSimulatedDraw({ main: candidate.main.slice(), supp: candidate.supp.slice(), date: source === "shadow-baseline" ? "EvidencePortfolioShadow" : "EvidencePortfolio", isSimulated: true, evidencePortfolioSimulationKey: simulationKey });
+    setSimulatedDraw({ main: candidate.main.slice(), supp: candidate.supp.slice(), date: source === "shadow-baseline" ? "EvidencePortfolioShadow" : source === "challenger" ? "EvidencePortfolioChallenger" : "EvidencePortfolio", isSimulated: true, evidencePortfolioSimulationKey: simulationKey, simulationOrigin: "evidence-portfolio" });
     setSimSource("candidate");
     setSimCandidateIdx(null);
-    const label = source === "shadow-baseline" ? "Unplayed shadow baseline" : `Evidence Portfolio ${candidate.role}`;
+    const label = source === "shadow-baseline"
+      ? "Unplayed shadow baseline"
+      : source === "challenger"
+        ? `Unplayed experimental challenger ${candidate.role}`
+        : `Evidence Portfolio ${candidate.role}`;
     showToast(`${label} simulated in DGA with its saved mains and supps.${unavailable.length ? ` Shared selections kept unchanged because ${unavailable.join(", ")} are actively excluded.` : autoExcludeUnselected ? " Exclude-unselected pool kept unchanged." : ""}`);
     setTraceMaybe(lines => [...lines, `[TRACE] ${label} DGA simulation: mains [${candidate.main.join(", ")}]; supps [${candidate.supp.join(", ")}]; simulated only, no history or frozen portfolio changes.`]);
     setDgaSectionOpen(true);
@@ -4264,6 +4322,21 @@ function AppInner(): JSX.Element {
     if (mainNumbers.length === 0) return null;
     return [...mainNumbers].sort((left, right) => left - right).join(",");
   }, [simulatedDraw]);
+
+  // Exactly what the per-row Simulate buttons colour themselves on, so a press clears
+  // precisely when its button looks pressed.
+  const loadedDgaSimulation = useMemo<LoadedDgaSimulation>(() => ({
+    source: simSource,
+    candidateIndex: simCandidateIdx,
+    mainKey: activeSimulatedMainKey,
+    origin: simulatedDraw?.simulationOrigin ?? null,
+    evidencePortfolioKey: simulatedDraw?.evidencePortfolioSimulationKey ?? null,
+  }), [simSource, simCandidateIdx, activeSimulatedMainKey, simulatedDraw]);
+
+  /** A panel's rows may only read as pressed when that panel is what loaded the simulation. */
+  const simulatedKeyForOrigin = useCallback((origin: DgaSimulationOrigin): string | null => (
+    simulatedDraw?.simulationOrigin === origin ? activeSimulatedMainKey : null
+  ), [simulatedDraw, activeSimulatedMainKey]);
   const dgaSimNumbers = useMemo(() => {
     if (!simulatedDraw) return [];
     const nums = [...(simulatedDraw.main || []), ...(simulatedDraw.supp || [])].filter((n) => Number.isFinite(n));
@@ -4309,29 +4382,62 @@ function AppInner(): JSX.Element {
       .sort((left, right) => left - right);
 
     if (main.length < 6) return;
+    if (pressRepeatsLoadedSimulation({ kind: "main-key", origin: "paste-weighted", main }, loadedDgaSimulation)) {
+      clearDgaSimulation();
+      return;
+    }
 
     setSelectedCandidateIdx(-1);
     syncUserSelectionForExternalSimulation(main);
-    setSimulatedDraw({ main, supp: [], date: "PasteWeighted", isSimulated: true } as any);
+    setSimulatedDraw({ main, supp: [], date: "PasteWeighted", isSimulated: true, simulationOrigin: "paste-weighted" } as any);
     setSimSource('candidate');
     setSimCandidateIdx(null);
     scrollToDGA();
-  }, [scrollToDGA, syncUserSelectionForExternalSimulation]);
+  }, [scrollToDGA, syncUserSelectionForExternalSimulation, loadedDgaSimulation, clearDgaSimulation]);
 
-  const handleSimulatePortfolioCore = useCallback((numbers: number[]) => {
+  const handleSimulatePortfolioCore = useCallback((numbers: number[], origin: DgaSimulationOrigin = "portfolio-core") => {
     const main = numbers
       .filter((value) => Number.isFinite(value))
       .slice(0, 6)
       .sort((left, right) => left - right);
 
     if (main.length !== 6) return;
+    if (pressRepeatsLoadedSimulation({ kind: "main-key", origin, main }, loadedDgaSimulation)) {
+      clearDgaSimulation();
+      return;
+    }
 
     setSelectedCandidateIdx(-1);
-    setSimulatedDraw({ main, supp: [], date: "PortfolioCore", isSimulated: true } as any);
+    setSimulatedDraw({ main, supp: [], date: "PortfolioCore", isSimulated: true, simulationOrigin: origin } as any);
     setSimSource('candidate');
     setSimCandidateIdx(null);
     scrollToDGA();
-  }, [scrollToDGA]);
+  }, [scrollToDGA, loadedDgaSimulation, clearDgaSimulation]);
+
+  /**
+   * One loaded Portfolio Compression source row. Those rows are stored in ascending order, so
+   * they carry no main/supp roles: the six lowest numbers are simulated as mains.
+   */
+  const handleSimulatePortfolioSourceRow = useCallback((main: number[], supp: number[]) => {
+    const mains = main.filter((value) => Number.isFinite(value)).slice(0, 6);
+    if (mains.length !== 6) return;
+    if (pressRepeatsLoadedSimulation(
+      { kind: "main-key", origin: "portfolio-source-row", main: mains }, loadedDgaSimulation,
+    )) {
+      clearDgaSimulation();
+      return;
+    }
+    const supps = supp.filter((value) => Number.isFinite(value)).slice(0, 2);
+    setSelectedCandidateIdx(-1);
+    syncUserSelectionForExternalSimulation([...mains, ...supps]);
+    setSimulatedDraw({
+      main: mains.slice(), supp: supps.slice(), date: "PortfolioSourceRow", isSimulated: true,
+      simulationOrigin: "portfolio-source-row",
+    } as any);
+    setSimSource('candidate');
+    setSimCandidateIdx(null);
+    scrollToDGA();
+  }, [scrollToDGA, syncUserSelectionForExternalSimulation, loadedDgaSimulation, clearDgaSimulation]);
   
 
   // Trend series for panels
@@ -8723,7 +8829,11 @@ function AppInner(): JSX.Element {
       </CollapsibleSection>
 
       <CollapsibleSection panelId="monthly-overlap" title={<b>Monthly Numbers Overlap</b>} defaultOpen={false} summaryHint="Selected draw vs earlier draws each month" deferContentWhileCollapsed>
-        <MonthlyOverlapPanel history={realHistory} today={planningDrawContext.today} />
+        <MonthlyOverlapPanel
+          history={realHistory}
+          today={planningDrawContext.today}
+          onUseUndrawnNumbers={useUndrawnNumbersAsSelection}
+        />
       </CollapsibleSection>
 
       <CollapsibleSection
@@ -11453,7 +11563,7 @@ function AppInner(): JSX.Element {
             forcedNumbers={pasteWeightedForcedNumbers}
             excludedNumbers={allExclusions}
             onToggleForcedNumber={togglePasteWeightedForcedNumber}
-            activeSimulatedKey={activeSimulatedMainKey}
+            activeSimulatedKey={simulatedKeyForOrigin("paste-weighted")}
             fullHistory={realHistory}
             activeHistory={realFilteredHistory}
             activeWindowLabel={historyWindowName}
@@ -11491,7 +11601,10 @@ function AppInner(): JSX.Element {
             monthlyBuckets={dgaEffectiveMonthlyBuckets}
             backtestHistory={realHistory}
             onSimulateCore={handleSimulatePortfolioCore}
-            activeSimulatedKey={activeSimulatedMainKey}
+            activeSimulatedKey={simulatedKeyForOrigin("portfolio-core")}
+            activeConcentrationSimulatedKey={simulatedKeyForOrigin("portfolio-concentration")}
+            onSimulateSourceRow={handleSimulatePortfolioSourceRow}
+            activeSourceRowSimulatedKey={simulatedKeyForOrigin("portfolio-source-row")}
             candidateSources={[
               {
                 id: "generated-candidates",

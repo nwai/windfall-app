@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { SimulateButton } from "../shared/SimulateButton";
+import { parsePastedCandidateNumbers } from "../../lib/pasteWeightedCandidates";
 import { HigButton } from "../shared/HigControls";
 import type { Draw, KeptGeneratedCandidateRow } from "../../types";
 import {
@@ -54,8 +56,13 @@ interface PortfolioCompressionPanelProps {
   backtestHistory?: readonly Draw[];
   initialBacktestMinTrainingDraws?: number;
   initialBacktestMonteCarloIterations?: number;
-  onSimulateCore?: (numbers: number[]) => void;
+  onSimulateCore?: (numbers: number[], origin: "portfolio-core" | "portfolio-concentration") => void;
   activeSimulatedKey?: string | null;
+  /** The concentrated rows own their own pressed state, so only one button is ever pressed. */
+  activeConcentrationSimulatedKey?: string | null;
+  /** Simulate one loaded source row as it was written: its first six numbers as mains, any further two as supps. */
+  onSimulateSourceRow?: (main: number[], supp: number[]) => void;
+  activeSourceRowSimulatedKey?: string | null;
   copyText?: (text: string) => void | Promise<void>;
 }
 
@@ -491,6 +498,9 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
   initialBacktestMonteCarloIterations = 10_000,
   onSimulateCore,
   activeSimulatedKey = null,
+  activeConcentrationSimulatedKey = null,
+  onSimulateSourceRow,
+  activeSourceRowSimulatedKey = null,
   copyText,
 }) => {
   const consumedKeptRowIdsRef = useRef<Set<string>>(new Set());
@@ -1053,6 +1063,22 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
   };
 
   const coreText = result.coreNumbers.join(", ");
+  // Parse each loaded row with the panel's own parser, so a row simulates exactly the numbers
+  // the panel reads from it. formatCandidateRow writes loaded rows in ascending order, so the
+  // original main/supp roles are already gone by this point: mainNumbers here means the six
+  // lowest numbers in the row, not the six that were generated as mains.
+  const parsedSourceRows = useMemo(() => loadedSourceRows.map((row) => {
+    const parsed = parsePastedCandidateNumbers(row.rowText).rows[0];
+    const main = parsed?.mainNumbers ?? [];
+    const supp = parsed?.supplementaryNumbers ?? [];
+    return {
+      main,
+      supp,
+      // Keyed the same way App marks the loaded simulation: the six mains, sorted.
+      key: main.length === 6 ? [...main].sort((left, right) => left - right).join(",") : null,
+    };
+  }), [loadedSourceRows]);
+
   const coreKey = result.coreNumbers.join(",");
   const canSimulateCore = result.coreNumbers.length === 6 && Boolean(onSimulateCore);
   const isCoreSimulated = canSimulateCore && activeSimulatedKey === coreKey;
@@ -1086,7 +1112,7 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
 
   const handleSimulateCore = (): void => {
     if (!canSimulateCore || !onSimulateCore) return;
-    onSimulateCore([...result.coreNumbers]);
+    onSimulateCore([...result.coreNumbers], "portfolio-core");
   };
 
   const renderBacktestStrategyRow = (
@@ -1185,7 +1211,10 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
         <div style={{ display: "grid", gap: 6 }}>
           <div>
             <div style={{ fontWeight: 800, fontSize: 13 }}>Loaded source rows</div>
-            <div style={mutedStyle}>Source labels are shown beside loaded rows but are not written into the parser input.</div>
+            <div style={mutedStyle}>
+              Source labels are shown beside loaded rows but are not written into the parser input.
+              {onSimulateSourceRow ? " Simulate sends a row's numbers to the DGA grid. Loaded rows are stored in ascending order, so a row no longer records which numbers were mains and which were supplementaries: its six lowest are simulated as mains and any remaining two as supps. A row without six valid numbers cannot be simulated." : ""}
+            </div>
           </div>
           <div data-testid="portfolio-loaded-source-rows-scroll" style={loadedSourceRowsScrollStyle}>
             <table style={tableStyle}>
@@ -1193,6 +1222,7 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
                 <tr>
                   <th style={thStyle}>Source</th>
                   <th style={thStyle}>Loaded row</th>
+                  {onSimulateSourceRow && <th style={thStyle}>Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1202,6 +1232,19 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
                     <td style={{ ...tdStyle, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}>
                       {row.rowText}
                     </td>
+                    {onSimulateSourceRow && (() => {
+                      const parsed = parsedSourceRows[index];
+                      return (
+                        <td style={tdStyle}>
+                          <SimulateButton
+                            pressed={parsed.key !== null && activeSourceRowSimulatedKey === parsed.key}
+                            subject={`loaded source row ${index + 1} from ${row.sourceLabel}`}
+                            disabled={parsed.key === null}
+                            onClick={() => onSimulateSourceRow(parsed.main.slice(), parsed.supp.slice())}
+                          />
+                        </td>
+                      );
+                    })()}
                   </tr>
                 ))}
               </tbody>
@@ -1458,7 +1501,7 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
         coreRetention={concentrationCoreRetention}
         onCoreRetentionChange={setConcentrationCoreRetention}
         onSimulateLine={onSimulateCore}
-        activeSimulatedKey={activeSimulatedKey}
+        activeSimulatedKey={activeConcentrationSimulatedKey}
         copyText={copyText}
       />
 
@@ -1604,18 +1647,13 @@ export const PortfolioCompressionPanel: React.FC<PortfolioCompressionPanelProps>
         >
           Copy core + alternates
         </button>
-        <button
-          type="button"
-          onClick={handleSimulateCore}
-          className={isCoreSimulated ? "windfall-primary-button" : "windfall-secondary-button"}
+        <SimulateButton
+          pressed={isCoreSimulated}
+          subject="the count-compressed six-number core"
           disabled={!canSimulateCore}
-          style={!canSimulateCore ? { opacity: 0.58, cursor: "not-allowed" } : undefined}
-          title={result.coreNumbers.length === 6
-            ? "Simulate the count-compressed six-number core"
-            : "Needs a six-number core"}
-        >
-          {isCoreSimulated ? "Core simulated" : "Simulate top-six core"}
-        </button>
+          onClick={handleSimulateCore}
+          label={{ idle: "Simulate top-six core", pressed: "Core simulated" }}
+        />
         <button type="button" onClick={handleClear} className="windfall-secondary-button">
           Clear pasted rows
         </button>
