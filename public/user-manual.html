@@ -1551,6 +1551,28 @@
 
   <!-- ═══════════════════════════════════════════ -->
   <h2 id="generation">Candidate Generation</h2>
+
+  <p>This section covers everything that builds candidate sets, in the order the generator
+  itself works through them. It opens with the <a href="#windfall-predictor">Windfall Predictor
+  (WP-3)</a>, which is a self-contained recipe-driven generator, then moves to
+  <a href="#influences">Generation Influences</a> &mdash; the controls that shape the main
+  engine &mdash; and finishes with the acceptance and ranking rules that decide which
+  generated candidates survive.</p>
+
+  <p><strong>Looking for a specific control?</strong> The influence controls each have their own
+  subsection under Generation Influences:
+  <a href="#decade-bias">Decade Bias</a>,
+  <a href="#draw-composition-quotas">Draw Composition Quotas</a>,
+  <a href="#terminal-run-quotas">Terminal Run Quotas</a>,
+  <a href="#numbers-diagnostic-influence">Numbers Diagnostic Influence</a>,
+  <a href="#drought-evidence-governor">Drought Evidence Governor</a>,
+  <a href="#monthly-bucket-transition-governor">Monthly Bucket Transition Governor</a>,
+  <a href="#latest-neighbour-support">Latest Neighbour Support</a>,
+  <a href="#drought-quota-counts">Drought Quota Counts</a>,
+  <a href="#latest-draw-constraint-builder">Latest Draw &plusmn;1/&plusmn;2 Constraint Builder</a>,
+  <a href="#count-and-attempts">Count and Attempts &times;</a>,
+  <a href="#ending-digit-limits-and-boosts">Ending-digit limits and boosts</a> and
+  <a href="#repeated-terminal-digit-families">Repeated Terminal Digit Families</a>.</p>
   <h3 id="windfall-predictor">Windfall Predictor (WP-3)</h3>
   <p><strong>Windfall is for entertainment only and must never be treated as anything else.</strong> The Predictor name identifies an experimental candidate tool, not a calibrated or reliable lottery forecast. It sits first in Generation and starts closed. It defaults to four 6-main + 2-supplementary suggestions. These are saved hypotheses, not purchased games or promised prizes. Existing WP-1 and WP-2 receipts remain readable and unchanged.</p>
   <ol>
@@ -1673,7 +1695,7 @@
     </tbody>
   </table>
 
-  <h4>Numbers Diagnostic Influence</h4>
+  <h4 id="numbers-diagnostic-influence">Numbers Diagnostic Influence</h4>
   <p>This control lives inside <strong>Candidate Generation Influences → Engine &amp; Ranking → Generation Engine Controls</strong>. It uses the <strong>Numbers</strong> ranking from <strong>Scoring System Diagnostics</strong> as a soft construction weight before hard candidate filters run.</p>
 
   <ul>
@@ -1715,7 +1737,7 @@
   <p>Preferences apply to subsequent generation runs; changing them does not re-filter previously generated rows. Trace records the selected-only policy, reference history, full-precision cutoffs, unselected/zero-weight rejects, weighted rejects and gate passes. A gate pass is not necessarily a final accepted row. RwR45/PNUaRW45 bypasses this OGA gate and reports that explicitly. Effective Settings model <code>WF-settings-4</code> identifies the repaired behavior in new snapshots; older journal entries are not rewritten.</p>
   <div class="note"><strong>Truthfulness:</strong> acceptance rates describe the generator's random acceptance step, not the likelihood of winning or of an OGA band occurring in the next draw. These are diagnostic preferences, not calibrated predictions.</div>
 
-  <h4>Drought Evidence Governor</h4>
+  <h4 id="drought-evidence-governor">Drought Evidence Governor</h4>
   <p>Find this under <strong>Candidate Generation Setup → Composition &amp; Recency → Recency &amp; Latest Draw Rules → Drought quota counts</strong>. The governor changes the sampling weight of eligible drought shortlist numbers during candidate construction. It defaults off.</p>
 
   <ul>
@@ -1746,7 +1768,7 @@
   <p>After new real history arrives, the context, bucket counts and shortlists refresh. Manual settings persist in state presets, and per-number overrides remain attached to their number until reset. An override applies only while that number is in an allowed current shortlist. Auto ignores saved manual weights.</p>
   <div class="note"><strong>Trace and predictions:</strong> Each run records the mode, planning context, measured bucket counts, allowed buckets, carry-over numbers and count, gate results, manual settings and actual multipliers. The governor ledger's <strong>accepted-pool count</strong> counts occurrences before final survivor selection; it can be much larger than the count in the displayed candidates. New prediction snapshots capture the governor settings and applied weights so later review can distinguish Auto from Manual experiments.</div>
 
-  <h4>Monthly Bucket Transition Governor</h4>
+  <h4 id="monthly-bucket-transition-governor">Monthly Bucket Transition Governor</h4>
   <p>The <strong>Monthly Bucket Transition Governor</strong> sits in <strong>Candidate Generation Setup → Shape / Bucket Quotas</strong>, directly below <strong>Single-digit / two-digit share</strong> and above <strong>Monthly bucket construction</strong>. It is a default-off soft generation influence that studies how numbers have historically moved through month buckets at the same stage of the month.</p>
 
   <p>When set to <strong>Auto evidence</strong>, Windfall checks the next draw ordinal, the expected number of draws in the planning month, the current monthly bucket state, and completed baseline months. It then decides internally whether the current stage has enough support for a cautious boost. The first implemented transitions are:</p>
@@ -1785,7 +1807,7 @@
   </ul>
   <p>Open <strong>Evidence details</strong> for the planning context, baseline scope, at-least-one and per-number comparisons. <strong>Review evidence</strong> opens the full Monthly Bucket Transition Governor controls. The watch never means that a transition is due, expected, guaranteed or a forced inclusion. It disappears when no stage-conditioned rule clears the evidence gate or when the relevant transition has already occurred.</p>
 
-  <h4>Latest Neighbour Support (LD±1 / LD±1/±2)</h4>
+  <h4 id="latest-neighbour-support">Latest Neighbour Support (LD±1 / LD±1/±2)</h4>
   <p>This control lives inside <strong>Candidate Generation Setup → Recency &amp; Latest Draw Rules → Latest Draw ±1/±2 Constraint Builder</strong>. The manual builder forces specific selected <code>-2</code>, <code>-1</code>, <code>+1</code>, or <code>+2</code> target numbers. <strong>Latest support</strong> instead computes its own eligible target sets from the latest real WFMQYH draw. It starts off.</p>
 
   <p>When latest neighbour support is ON, Windfall:</p>
@@ -1809,7 +1831,7 @@
     <strong>Truthfulness note:</strong> LD±1 and LD±1/±2 are experimental support rules, not calibrated probabilities or proof that a nearby number will draw next. Use the Trace output to inspect which numbers were eligible, which were disqualified, and how many candidates were rejected by the rule.
   </div>
 
-  <h4>Drought Quota Counts</h4>
+  <h4 id="drought-quota-counts">Drought Quota Counts</h4>
   <p>This control lives in <strong>Candidate Generation Influences → Composition &amp; Recency</strong>. It uses the current <strong>Drought-break shortlist (mains + supps)</strong> as candidate-construction evidence. The rule family is default <strong>Off</strong>.</p>
 
   <ul>
@@ -1829,7 +1851,7 @@
     <strong>Truthfulness note:</strong> these are quotas based on replay evidence, not probabilities or promises that a drought number will appear. Use Trace to confirm the active minimums, eligible shortlists, replay slices, and rejection counts.
   </div>
 
-  <h4>Latest Draw ±1/±2 Constraint Builder</h4>
+  <h4 id="latest-draw-constraint-builder">Latest Draw ±1/±2 Constraint Builder</h4>
   <p>This control lives in <strong>Candidate Generation Influences → Composition &amp; Recency</strong>. It shows the most recent draw in the active WFMQYH window and offers each valid nearby target: <code>source - 2</code>, <code>source - 1</code>, <code>source + 1</code>, and <code>source + 2</code>.</p>
 
   <p>When you select a target number, it joins the generator's forced-number list together with any Number Trends forced numbers. The table columns <strong>Prev±2</strong>, <strong>Dup±2</strong>, and <strong>Dir±2</strong> remain observe-only diagnostics that show how generated rows relate to the latest draw's <code>-2</code>, <code>-1</code>, <code>+1</code>, and <code>+2</code> neighbour targets.</p>
@@ -1850,7 +1872,7 @@
     <strong>Truthfulness note:</strong> colour in this builder is a status cue only. It is not a probability or prediction signal. Leave it empty unless the backtest/history evidence and your own workflow justify forcing specific nearby targets.
   </div>
 
-  <h4>Single-digit / two-digit share</h4>
+  <h4 id="single-two-digit-share">Single-digit / two-digit share</h4>
   <p>This control lives inside <strong>Generation Constraints</strong>. It lets you enforce the percentage split between:</p>
   <ul>
     <li><strong>Single-digit numbers</strong> — numbers <code>1–9</code></li>
@@ -1866,7 +1888,7 @@
     <li><strong>Main + supps</strong> — the rule is applied over <strong>8</strong> numbers</li>
   </ul>
 
-  <h4>How the exact counts are derived</h4>
+  <h4 id="exact-counts-derivation">How the exact counts are derived</h4>
   <p>The generator converts the selected percentage into exact counts per candidate:</p>
   <ul>
     <li><strong>Single-digit count</strong> = floor(percentage × counted slots)</li>
@@ -1883,12 +1905,12 @@
     The app shows this exact target directly under the selectors so you can see the real candidate composition implied by the chosen percentage and scope.
   </div>
 
-  <h4>Strict enforcement</h4>
+  <h4 id="strict-enforcement">Strict enforcement</h4>
   <p>This is a <strong>hard generation rule</strong>. Candidates that do not match the exact single-digit / two-digit target are rejected during generation.</p>
 
   <p>Because candidates are made of discrete slots, some percentage choices map to the same exact count. The displayed target is the real rule that will be enforced.</p>
 
-  <h4>Trace panel</h4>
+  <h4 id="trace-panel">Trace panel</h4>
   <p>When this rule is enabled, the <strong>Trace</strong> panel records:</p>
   <ul>
     <li>the selected percentages</li>
@@ -1897,13 +1919,13 @@
     <li>the number of candidate rejections caused by this rule</li>
   </ul>
 
-  <h4>Count and Attempts ×</h4>
+  <h4 id="count-and-attempts">Count and Attempts ×</h4>
   <ul>
     <li><strong>Count</strong> — number of candidates to keep in the final table.</li>
     <li><strong>Attempts ×</strong> — multiplier applied to Count to set the total generation attempts budget (e.g., Count 100 × Attempts 400 = 40,000 attempts).</li>
   </ul>
 
-  <h4>Ending-digit limits and boosts</h4>
+  <h4 id="ending-digit-limits-and-boosts">Ending-digit limits and boosts</h4>
   <p>Each row in <strong>Generation Constraints</strong> has one hard count rule and two separate boost inputs:</p>
   <ul>
     <li><strong>Mode</strong> — chooses whether the terminal digit rule is Off, At least, Exactly, or At most.</li>
@@ -1924,7 +1946,7 @@
     <li>the accepted-candidate results, showing how many boosted candidate hits actually appeared in the generated output</li>
   </ul>
 
-  <h4>Repeated Terminal Digit Families</h4>
+  <h4 id="repeated-terminal-digit-families">Repeated Terminal Digit Families</h4>
   <p><strong>Repeated Terminal Digit Families</strong> counts terminal digits that occur at least twice inside a candidate. It is a hard candidate rule when enabled, not a probability and not a prediction.</p>
   <ul>
     <li><strong>Mode</strong> chooses Off, At least, Exactly, or At most.</li>
@@ -1945,7 +1967,7 @@
 
   <p>The <strong>Must Include from Acceptance Needs (MiAN)</strong> toggle requires every accepted candidate to contain at least a specified count of numbers from each monthly frequency bucket.</p>
 
-  <h4>Synced mode</h4>
+  <h4 id="mian-synced-mode">Synced mode</h4>
   <p>When <strong>"Use these counts when constructing candidates"</strong> is ON in Monthly Draws Summary, the MiAN values are automatically <em>synced</em> from the "Acceptance needs" row — they become read-only (shown with a green tint and 🔗 sync notice). This ensures MiAN always reflects the actual selections made in Monthly Draws Summary.</p>
 
   <p>In this synced mode, the same bucket counts are used in <strong>two places</strong>:</p>
@@ -1958,7 +1980,7 @@
 
   <p>When constructive fill is OFF, the 9 bucket count inputs are fully editable.</p>
 
-  <h4>Hard exclude zero-count buckets</h4>
+  <h4 id="mian-hard-exclude-zero-count">Hard exclude zero-count buckets</h4>
   <p>When this sub-toggle is enabled, <em>all</em> numbers in buckets whose required count is 0 are excluded from the candidate number pool entirely <strong>before</strong> constructive fill and before the normal weighted generation step. This is a stronger constraint than the acceptance filter alone.</p>
 
   <p><strong>Example:</strong> if the required counts are <code>2x = 0</code>, <code>3x = 0</code>, and <code>6x = 0</code>, then every currently eligible number in those monthly buckets is removed from the generator pool before any candidate numbers are chosen.</p>
