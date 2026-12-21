@@ -93,6 +93,9 @@ export interface DGAVisualizerProps {
   atlasOverlayNumbers?: number[];
   atlasOverlayLabels?: Record<number, string>;
   showAtlasOverlay?: boolean;
+  /** Targets the user ticked in the Latest Draw ±1/±2 Constraint Builder. */
+  constraintTargetNumbers?: number[];
+  showConstraintTargets?: boolean;
 }
 
 type SolveMode = 'center-and-targets' | 'targets-only';
@@ -231,6 +234,8 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   atlasOverlayNumbers = [],
   atlasOverlayLabels = {},
   showAtlasOverlay = false,
+  constraintTargetNumbers = [],
+  showConstraintTargets = true,
 }) => {
   // Defensive defaults
   grid = grid || [];
@@ -242,6 +247,15 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   const atlasOverlaySet = useMemo(
     () => new Set(atlasOverlayNumbers.filter((number) => Number.isInteger(number) && number >= 1 && number <= 45)),
     [atlasOverlayNumbers],
+  );
+  /**
+   * Targets chosen in the Constraint Builder. Every one of them is also a cloud member, so
+   * where both overlays would mark a row the deliberate choice takes precedence and the
+   * tooltip names both facts.
+   */
+  const constraintTargetSet = useMemo(
+    () => new Set(constraintTargetNumbers.filter((number) => Number.isInteger(number) && number >= 1 && number <= 45)),
+    [constraintTargetNumbers],
   );
 
   /* Mode Toggles */
@@ -1962,7 +1976,8 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               const cIdx = drawLabels.length;
               const opacity = getColOpacity(cIdx);
               const rowNumber = rIdx + 1;
-              const isAtlasTarget = showAtlasOverlay && atlasOverlaySet.has(rowNumber);
+              const isConstraintTarget = showConstraintTargets && constraintTargetSet.has(rowNumber);
+              const isAtlasTarget = !isConstraintTarget && showAtlasOverlay && atlasOverlaySet.has(rowNumber);
               const highlightInfos = getHighlightInfos(rIdx, cIdx);
               const hasHighlight = highlightInfos.length > 0;
               const firstHighlight = hasHighlight ? highlights[highlightInfos[0].idx] : undefined;
@@ -2019,6 +2034,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 gridLineShadow(isFocusedRow ? '#ff9800' : borderColor, isFocusedRow ? 2 : 1),
                 isFocusedRow ? 'inset 0 0 0 9999px rgba(255,235,59,0.08)' : undefined,
                 isAtlasTarget ? 'inset 0 0 0 2px #2563eb' : undefined,
+                isConstraintTarget ? 'inset 0 0 0 2px #15803d' : undefined,
               );
 
               return style;

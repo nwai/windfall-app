@@ -8,6 +8,13 @@
 // Keep existing imports; removed unused ones previously.
 import React, { useState, useRef, useEffect, useMemo, useCallback, useTransition } from "react";
 import { pressRepeatsLoadedSimulation, selectionAfterClearingSimulation, type DgaSimulationOrigin, type LoadedDgaSimulation } from "./lib/dgaSimulationToggle";
+import { GuardrailNote } from "./components/shared/GuardrailNote";
+import { candidateStepLabel, nextCandidateIndex, previousCandidateIndex } from "./lib/candidateStepper";
+import {
+  buildDecadeBiasSuggestion, countNumbersByDecade, countTerminalFamilyNumbersByDecade,
+  DECADE_BIAS_SOURCES, DECADE_KEYS,
+  type DecadeBiasDirection, type DecadeBiasSourceId, type DecadeBiasSuggestion,
+} from "./lib/decadeBiasSuggestion";
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
 import { useSettingsPersistence } from "./hooks/useSettingsPersistence";
@@ -1674,6 +1681,20 @@ function AppInner(): JSX.Element {
       [bucketKey]: safeBias,
     }));
   }, []);
+
+  const anyMainDecadeBiasSet = DECADE_KEYS.some((key) => (mainDecadeBiases[key] ?? 0) !== 0);
+  const resetMainDecadeBiases = useCallback(() => {
+    setMainDecadeBiases({ ...defaultMainDecadeBiases });
+    setDecadeBiasSuggestion(null);
+    setTraceMaybe((t) => [...t, "[TRACE] Decade bias reset: all five decades returned to 0 (neutral)."]);
+  }, []);
+
+  // Decade Bias suggestions: a preview the user applies, never an automatic link.
+  const [decadeBiasSourceId, setDecadeBiasSourceId] = useState<DecadeBiasSourceId>("neighbour-cloud");
+  const [decadeBiasDirection, setDecadeBiasDirection] = useState<DecadeBiasDirection>("lean-into");
+  const [decadeBiasStrength, setDecadeBiasStrength] = useState<number>(3);
+  const [decadeBiasSuggestion, setDecadeBiasSuggestion] = useState<DecadeBiasSuggestion | null>(null);
+
 
   const exactConstraintRows = useMemo(() => [
     {
@@ -3446,6 +3467,8 @@ function AppInner(): JSX.Element {
   const previousNeighbourAtlasLookback = 1 as const;
   const [previousNeighbourAtlasHistorySource, setPreviousNeighbourAtlasHistorySource] = useState<PreviousNeighbourAtlasHistorySource>("baseline");
   const [showDgaNeighbourAtlasOverlay, setShowDgaNeighbourAtlasOverlay] = useState(false);
+  // On by default so a target ticked in the Constraint Builder shows in the grid at once.
+  const [showDgaConstraintTargets, setShowDgaConstraintTargets] = useState(true);
   const predictionJournalDraftIdRef = useRef(0);
   const predictionJournalEntriesRequestIdRef = useRef(0);
 
@@ -4035,10 +4058,28 @@ function AppInner(): JSX.Element {
   const syncUserSelectionForExternalSimulation = useCallback((numbers: number[]) => {
     if (autoExcludeUnselected) return;
     setUserSelectedNumbers((current) => {
-      selectionBeforeSimulationRef.current = { previous: [...current], applied: [...numbers] };
+      const chain = selectionBeforeSimulationRef.current;
+      selectionBeforeSimulationRef.current = {
+        // One simulation after another is one chain: the selection worth restoring is the
+        // one held before the FIRST of them, not the candidate shown a moment ago.
+        previous: chain ? chain.previous : [...current],
+        applied: [...numbers],
+      };
       return numbers;
     });
   }, [autoExcludeUnselected]);
+
+  /**
+   * Step through the generated candidates from the grid itself, so they can be compared one
+   * after another without scrolling back to the generator. Wraps at the end. The per-row
+   * Simulate buttons track along, since they and this share one loaded-simulation state.
+   */
+  const candidateStepState = {
+    candidateCount: candidates.length,
+    loadedIndex: simSource === "candidate" ? simCandidateIdx : null,
+  };
+  const simSourceIsGeneratedCandidate = simSource === "candidate" && simCandidateIdx !== null;
+  const stepCandidateLabel = candidateStepLabel(candidateStepState);
 
   /** Second press of a pressed Simulate button: empty the DGA simulation and step back. */
   const clearDgaSimulation = useCallback(() => {
@@ -4055,7 +4096,7 @@ function AppInner(): JSX.Element {
     selectionBeforeSimulationRef.current = null;
   }, [autoExcludeUnselected]);
 
-  const handleSimulateCandidate = (idx: number) => {
+  const handleSimulateCandidate = (idx: number, options?: { readonly scroll?: boolean }) => {
     const cand = candidates[idx];
     if (!cand) return;
     if (pressRepeatsLoadedSimulation({ kind: "generated-candidate", index: idx }, loadedDgaSimulation)) {
@@ -4074,8 +4115,33 @@ function AppInner(): JSX.Element {
     } as any);
     setSimSource('candidate');
     setSimCandidateIdx(idx);
-    scrollToDGA();
+    if (options?.scroll !== false) scrollToDGA();
   };
+
+  /**
+   * Advance to the next generated candidate, wrapping at the end. Never steps onto the
+   * candidate already loaded, so it cannot trip the press-again-to-clear behaviour, and it
+   * does not scroll: the user is already looking at the grid.
+   */
+  const stepToNextCandidate = useCallback(() => {
+    const next = nextCandidateIndex({
+      candidateCount: candidates.length,
+      loadedIndex: simSource === "candidate" ? simCandidateIdx : null,
+    });
+    if (next === null) return;
+    handleSimulateCandidate(next, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidates.length, simSource, simCandidateIdx]);
+
+  const stepToPreviousCandidate = useCallback(() => {
+    const previous = previousCandidateIndex({
+      candidateCount: candidates.length,
+      loadedIndex: simSource === "candidate" ? simCandidateIdx : null,
+    });
+    if (previous === null) return;
+    handleSimulateCandidate(previous, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidates.length, simSource, simCandidateIdx]);
 
   const handleSimulateEvidencePortfolioCandidate = (candidate: PortfolioCandidate, source: EvidencePortfolioSimulationSource, simulationKey: string) => {
     if (pressRepeatsLoadedSimulation({ kind: "evidence-portfolio", simulationKey }, loadedDgaSimulation)) {
@@ -4595,6 +4661,51 @@ function AppInner(): JSX.Element {
     allocationBasis: terminalRunShapeLinkActive ? "history" : independentShapeSelection.allocationBasis,
     selectionMode: terminalRunShapeLinkActive ? undefined : terminalShapeSelectionMode,
   }), [terminalShapeQuotaEnabled, selectedTerminalShapes, terminalShapeOptions, numCandidates, terminalShapeLinkEvidence, terminalRunShapeLinkActive, independentShapeSelection.allocationBasis, terminalShapeSelectionMode]);
+  /**
+   * Which evidence families already reach generation through an enabled control. Used only
+   * to warn that applying a suggestion from the same family would count it twice.
+   */
+  const activeGenerationFamilies = useMemo(() => {
+    const families: string[] = [];
+    if (latestNeighbourSupportEnabled) families.push("previous-neighbour");
+    if (terminalRunRuleEnabled || terminalShapeQuotaEnabled || terminalDigitBoost.enabled) families.push("terminal-digit");
+    if (monthlyConstructiveEnabled) families.push("monthly-stage");
+    return families;
+  }, [latestNeighbourSupportEnabled, terminalRunRuleEnabled, terminalShapeQuotaEnabled,
+    terminalDigitBoost.enabled, monthlyConstructiveEnabled]);
+
+  const buildDecadeBiasPreview = useCallback(() => {
+    const counts = decadeBiasSourceId === "neighbour-cloud"
+      ? countNumbersByDecade(previousNeighbourAtlasEvidence?.currentCloud?.targetNumbers ?? [])
+      : decadeBiasSourceId === "terminal-families"
+        ? countTerminalFamilyNumbersByDecade(terminalDigitBoost.digits ?? [])
+        : (Object.fromEntries(DECADE_KEYS.map((key) => [
+            key, currentMonthDecadeTotals.totals[key]?.total ?? 0,
+          ])) as Record<(typeof DECADE_KEYS)[number], number>);
+    const suggestion = buildDecadeBiasSuggestion({
+      sourceId: decadeBiasSourceId, counts,
+      direction: decadeBiasDirection, strength: decadeBiasStrength,
+      activeGenerationFamilies,
+    });
+    setDecadeBiasSuggestion(suggestion);
+    setTraceMaybe((t) => [...t, `[TRACE] Decade bias suggestion previewed from ${suggestion.sourceId}`
+      + ` (${suggestion.direction}, strength ${suggestion.strength}); counts `
+      + `${DECADE_KEYS.map((key) => `${key.slice(6)}:${suggestion.counts[key]}`).join(", ")}`
+      + `; nothing applied. Preview only, observe-only evidence unchanged.`]);
+  }, [decadeBiasSourceId, decadeBiasDirection, decadeBiasStrength, activeGenerationFamilies,
+    previousNeighbourAtlasEvidence, terminalDigitBoost.digits, currentMonthDecadeTotals]);
+
+  const applyDecadeBiasSuggestion = useCallback(() => {
+    if (!decadeBiasSuggestion) return;
+    setMainDecadeBiases({ ...decadeBiasSuggestion.biases });
+    setTraceMaybe((t) => [...t, `[TRACE] Decade bias applied from ${decadeBiasSuggestion.sourceId}`
+      + ` (${decadeBiasSuggestion.direction}, strength ${decadeBiasSuggestion.strength}): `
+      + `${DECADE_KEYS.map((key) => `${key.slice(6)}:${decadeBiasSuggestion.biases[key] >= 0 ? "+" : ""}${decadeBiasSuggestion.biases[key]}`).join(", ")}`
+      + `. Deliberate user action; the source panel remains observe-only.`
+      + (decadeBiasSuggestion.doubleCountWarning ? " Applied despite a double-count warning." : "")]);
+    setDecadeBiasSuggestion(null);
+  }, [decadeBiasSuggestion]);
+
   const handleTerminalRunShapeLink = (enabled: boolean) => {
     setTerminalRunShapeLinkEnabled(enabled);
     if (enabled) setTerminalRunRuleEnabled(true);
@@ -9853,6 +9964,82 @@ function AppInner(): JSX.Element {
                         {currentMonthDecadeTotals.futureMonthRows > 0 && ` ${currentMonthDecadeTotals.futureMonthRows} future-dated month rows are not counted.`}
                       </div>
                     </div>
+                    <div
+                      data-testid="decade-bias-tools"
+                      style={{ display: "grid", gap: 6, margin: "0 0 10px", padding: 8, borderRadius: 6,
+                        border: "1px solid #e2e8f0", background: "#fbfdff", fontSize: 12 }}
+                    >
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                          Suggest from
+                          <select
+                            aria-label="Diagnostic to suggest decade bias from"
+                            value={decadeBiasSourceId}
+                            onChange={(event) => { setDecadeBiasSourceId(event.target.value as DecadeBiasSourceId); setDecadeBiasSuggestion(null); }}
+                          >
+                            {DECADE_BIAS_SOURCES.map((source) => (
+                              <option key={source.id} value={source.id}>{source.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                          Direction
+                          <select
+                            aria-label="Whether to lean into or away from the favoured decades"
+                            value={decadeBiasDirection}
+                            onChange={(event) => { setDecadeBiasDirection(event.target.value as DecadeBiasDirection); setDecadeBiasSuggestion(null); }}
+                          >
+                            <option value="lean-into">Lean into</option>
+                            <option value="lean-away">Lean away</option>
+                          </select>
+                        </label>
+                        <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                          Strength
+                          <input
+                            type="number" min={1} max={5} value={decadeBiasStrength}
+                            aria-label="Largest bias the suggestion may propose"
+                            onChange={(event) => { setDecadeBiasStrength(Number(event.target.value) || 1); setDecadeBiasSuggestion(null); }}
+                            style={{ width: 52 }}
+                          />
+                        </label>
+                        <HigButton size="compact" onClick={buildDecadeBiasPreview}>Suggest</HigButton>
+                        <HigButton
+                          size="compact"
+                          disabled={!anyMainDecadeBiasSet}
+                          onClick={resetMainDecadeBiases}
+                          title={anyMainDecadeBiasSet ? "Return all five decades to 0" : "All five decades are already 0"}
+                        >
+                          Reset all to 0
+                        </HigButton>
+                      </div>
+                      {decadeBiasSuggestion && (
+                        <div data-testid="decade-bias-preview" style={{ display: "grid", gap: 4, padding: 8, borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff" }}>
+                          <div style={{ fontWeight: 800, color: "#0f172a" }}>
+                            Proposed &mdash; nothing applied yet:{" "}
+                            {DECADE_KEYS.map((key) => `${key.slice(6)} ${decadeBiasSuggestion.biases[key] >= 0 ? "+" : ""}${decadeBiasSuggestion.biases[key]}`).join(" \u00b7 ")}
+                          </div>
+                          <div style={{ color: "#334155", lineHeight: 1.5 }}>{decadeBiasSuggestion.rationale}</div>
+                          {decadeBiasSuggestion.flat && (
+                            <div style={{ color: "#334155" }}>
+                              This source separates the decades by only {decadeBiasSuggestion.spread} number
+                              {decadeBiasSuggestion.spread === 1 ? "" : "s"}, so the proposal is close to flat.
+                            </div>
+                          )}
+                          {decadeBiasSuggestion.doubleCountWarning && (
+                            <GuardrailNote block>{decadeBiasSuggestion.doubleCountWarning}</GuardrailNote>
+                          )}
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <HigButton size="compact" variant="primary" onClick={applyDecadeBiasSuggestion}>Apply these values</HigButton>
+                            <HigButton size="compact" onClick={() => setDecadeBiasSuggestion(null)}>Dismiss</HigButton>
+                          </div>
+                        </div>
+                      )}
+                      <GuardrailNote block>
+                        Suggestions are a preview only. The source panels stay observe-only: nothing reaches
+                        generation until you press Apply, and bias changes which candidate sets are produced,
+                        never the chance of any number being drawn.
+                      </GuardrailNote>
+                    </div>
                     <div className="windfall-constraint-section__grid windfall-constraint-section__grid--decade">
                     {mainDecadeConstraintRows.map(({ key, label, helper, badge, bias, setBias, title, bucketKey }) => {
                       const bucketSummary = generationConstraintDecadeSummaries[bucketKey];
@@ -11991,6 +12178,26 @@ function AppInner(): JSX.Element {
                   </div>
                 </div>
 
+                <div
+                  style={{ display: "grid", gap: 4, padding: 8, borderRadius: 6, border: "1px solid #dbe3ef",
+                    background: "#f6fdf8", fontSize: 12 }}
+                >
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 850, flexWrap: "wrap" }}>
+                    <input
+                      type="checkbox"
+                      checked={showDgaConstraintTargets}
+                      disabled={previousNeighbourConstraintNumbers.length === 0}
+                      onChange={(event) => setShowDgaConstraintTargets(event.currentTarget.checked)}
+                    />
+                    Latest Draw ±1/±2 builder targets
+                  </label>
+                  <div style={{ color: "#64748b", fontSize: 11, lineHeight: 1.45 }}>
+                    {previousNeighbourConstraintNumbers.length
+                      ? `${showDgaConstraintTargets ? "On" : "Off"} · a green ring marks the ${previousNeighbourConstraintNumbers.length} target${previousNeighbourConstraintNumbers.length === 1 ? "" : "s"} you ticked in the builder: ${previousNeighbourConstraintNumbers.join(", ")}. Where a target is also an Atlas cloud member the green ring takes precedence. Visual only; it changes nothing.`
+                      : "No builder targets selected yet. Tick a ±1/±2 target in the Latest Draw builder and it appears here with a green ring."}
+                  </div>
+                </div>
+
                 <div className="windfall-dga-mirror-control" aria-label="DGA strip to Latest Draw ±1/±2 mirror">
                   <button
                     type="button"
@@ -12032,6 +12239,46 @@ function AppInner(): JSX.Element {
                       // absent when there is nowhere to return from, because an affordance that
                       // only sometimes exists cannot tell the user which of the two it is.
                       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span
+                          data-testid="dga-candidate-stepper"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                        >
+                          <HigButton
+                            size="compact"
+                            disabled={candidates.length < 2}
+                            aria-label={candidates.length < 2
+                              ? "Step back to the previous generated candidate; needs at least two candidates"
+                              : `Simulate the previous generated candidate in the DGA grid, ${stepCandidateLabel}`}
+                            title={candidates.length < 2
+                              ? "Needs at least two generated candidates to step through."
+                              : "Simulate the previous generated candidate without leaving the grid. Wraps around at the start."}
+                            onClick={stepToPreviousCandidate}
+                          >
+                            Previous
+                          </HigButton>
+                          <HigButton
+                            size="compact"
+                            disabled={candidates.length < 2}
+                            aria-label={candidates.length < 2
+                              ? "Step to the next generated candidate; needs at least two candidates"
+                              : `Simulate the next generated candidate in the DGA grid, ${stepCandidateLabel}`}
+                            title={candidates.length === 0
+                              ? "Generate candidates first."
+                              : candidates.length === 1
+                                ? "Only one candidate was generated, so there is nothing to step through."
+                                : "Simulate the next generated candidate without leaving the grid. Wraps around at the end."}
+                            onClick={stepToNextCandidate}
+                          >
+                            Next
+                          </HigButton>
+                          <span style={{ fontSize: 11, color: "#546e7a", whiteSpace: "nowrap" }}>
+                            {candidates.length === 0
+                              ? "no candidates generated"
+                              : simSourceIsGeneratedCandidate
+                                ? stepCandidateLabel
+                                : `${candidates.length} candidate${candidates.length === 1 ? "" : "s"} ready`}
+                          </span>
+                        </span>
                         <HigButton
                           size="compact"
                           variant="secondary"
@@ -12070,6 +12317,8 @@ function AppInner(): JSX.Element {
                     atlasOverlayNumbers={dgaNeighbourAtlasOverlayNumbers}
                     atlasOverlayLabels={dgaNeighbourAtlasOverlayLabels}
                     showAtlasOverlay={showDgaNeighbourAtlasOverlay}
+                    constraintTargetNumbers={previousNeighbourConstraintNumbers}
+                    showConstraintTargets={showDgaConstraintTargets}
                   />
                 ) : (
                   <i>No grid data available.</i>

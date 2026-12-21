@@ -7,7 +7,7 @@ const readAppSource = () => readFileSync(resolve(process.cwd(), "src/App.tsx"), 
 describe("generated candidate simulation wiring", () => {
   it("does not let generated-candidate simulation overwrite the protected exclude-unselected selection set", () => {
     const appSource = readAppSource();
-    const handlerStart = appSource.indexOf("const handleSimulateCandidate = (idx: number) => {");
+    const handlerStart = appSource.indexOf("const handleSimulateCandidate = (idx: number, options?:");
     const handlerEnd = appSource.indexOf("const handleSimulatePickSixManual", handlerStart);
     const handlerBlock = appSource.slice(handlerStart, handlerEnd);
 
