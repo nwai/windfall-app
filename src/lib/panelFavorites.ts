@@ -63,6 +63,14 @@ export const FAVORITE_PANEL_REGISTRY: FavoritePanelMeta[] = [
   { id: "next-hot-blocks", title: "Next Hot Blocks", workflow: "DGA" },
   { id: "diamond-grid-analysis", title: "Diamond Grid Analysis (DGA)", workflow: "DGA" },
   { id: "undrawn-patterns", title: "Undrawn Patterns (Empirical)", workflow: "Patterns" },
+  // Added after an audit found these on screen but missing from the index, so they could
+  // not be favourited or searched for by name.
+  { id: "strict-drought-shortlist-replay", title: "Strict Drought Shortlist Replay", workflow: "Validation" },
+  { id: "settings-sensitivity-replay", title: "Settings Sensitivity Replay", workflow: "Validation" },
+  { id: "previous-neighbour-backtest", title: "Previous ±1/±2 Neighbour Diagnostics", workflow: "Validation" },
+  { id: "consecutive-run-monthly-watch", title: "Consecutive Run Monthly Watch", workflow: "Validation" },
+  { id: "tattslotto-ticket-grid-replay", title: "Tattslotto Ticket Grid Replay", workflow: "DGA" },
+  { id: "trace", title: "Trace", workflow: "Patterns" },
 ];
 
 const PANEL_ID_SET = new Set(FAVORITE_PANEL_REGISTRY.map((panel) => panel.id));

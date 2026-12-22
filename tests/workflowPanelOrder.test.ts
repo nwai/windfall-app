@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { getPanelOwnership } from "../src/lib/evidenceFamilyRegistry";
+import { getPanelOwnership, PANEL_OWNERSHIP_MANIFEST } from "../src/lib/evidenceFamilyRegistry";
+import { FAVORITE_PANEL_REGISTRY } from "../src/lib/panelFavorites";
+import { searchPanels } from "../src/lib/panelSearch";
 
 const app = ts.createSourceFile("src/App.tsx", readFileSync("src/App.tsx", "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find(
@@ -50,19 +52,50 @@ function readWorkflows() {
 }
 
 describe("top-level workflow panel order", () => {
-  it("alphabetizes panel titles within the existing workflow sequence and homes", () => {
+  it("follows the registry's workflow order within each home, not the alphabet", () => {
+    // Panels sit in the order the work is done. Alphabetical ordering was tried and put
+    // User Selected Numbers after Generated Candidates, which inverts the actual sequence.
     const workflows = readWorkflows();
     expect(workflows.map(workflow => workflow.id)).toEqual([
       "workflow-history", "workflow-signals", "workflow-validation", "workflow-generation", "workflow-dga", "workflow-patterns",
     ]);
-    const collator = new Intl.Collator("en-AU", { sensitivity: "base", ignorePunctuation: true, numeric: true });
     for (const workflow of workflows) {
-      const titles = workflow.panels.map(panel => panel.title);
-      expect(titles.length).toBeGreaterThan(0);
-      expect(titles, workflow.id).toEqual([...titles].sort(collator.compare));
+      const home = workflow.id.replace("workflow-", "");
+      const ids = workflow.panels.map(panel => panel.id);
+      expect(ids.length).toBeGreaterThan(0);
+      const expected = PANEL_OWNERSHIP_MANIFEST
+        .filter(panel => panel.currentHome === home && ids.includes(panel.panelId))
+        .map(panel => panel.panelId);
+      expect(expected, `${home} is not fully covered by the manifest`).toHaveLength(ids.length);
+      expect(ids, home).toEqual(expected);
       for (const panel of workflow.panels) {
-        expect(getPanelOwnership(panel.id)?.currentHome, panel.id).toBe(workflow.id.replace("workflow-", ""));
+        expect(getPanelOwnership(panel.id)?.currentHome, panel.id).toBe(home);
       }
+    }
+  });
+
+  it("keeps the sequence that alphabetical ordering broke", () => {
+    const generation = readWorkflows().find(workflow => workflow.id === "workflow-generation")!;
+    const ids = generation.panels.map(panel => panel.id);
+    // Choose numbers before generating from them, and read the results after.
+    expect(ids.indexOf("user-selected-numbers")).toBeLessThan(ids.indexOf("generated-candidates"));
+    expect(ids.indexOf("candidate-generation-influences")).toBeLessThan(ids.indexOf("generated-candidates"));
+    expect(ids.indexOf("selection-insights")).toBeLessThan(ids.indexOf("candidate-generation-influences"));
+    // The grid is the headline panel of its own section, so it leads.
+    const dga = readWorkflows().find(workflow => workflow.id === "workflow-dga")!;
+    expect(dga.panels[0].id).toBe("diamond-grid-analysis");
+  });
+
+  it("can find every on-screen panel by name", () => {
+    // Six panels were on screen but absent from the index, so they could be neither
+    // favourited nor searched for. Panels are in workflow order now, which makes the
+    // search the way to locate one by name, so the index must stay complete.
+    const onScreen = readWorkflows().flatMap(workflow => workflow.panels.map(panel => panel.id));
+    const indexed = new Set(FAVORITE_PANEL_REGISTRY.map(panel => panel.id));
+    expect(onScreen.filter(id => !indexed.has(id))).toEqual([]);
+    for (const id of onScreen) {
+      const meta = FAVORITE_PANEL_REGISTRY.find(panel => panel.id === id)!;
+      expect(searchPanels(meta.title).some(result => result.panel.id === id), id).toBe(true);
     }
   });
 

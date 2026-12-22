@@ -124,6 +124,10 @@ const panel = (
   allowedUse,
 });
 
+/**
+ * The order of this manifest is the order panels appear on screen within their workflow
+ * home. Entries are grouped so that a section reads in the order the work is done.
+ */
 export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
   panel("guided-setup", "history", "utility", "utility", "source-only"),
   panel("trace", "patterns", "generation-control", "utility", "source-only"),
@@ -197,9 +201,9 @@ export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
   panel("generated-candidates", "generation", "candidate-output", "output", "output-only"),
   panel("pick-six", "generation", "candidate-output", "output", "output-only"),
 
+  panel("diamond-grid-analysis", "dga", "spatial-dga", "diagnostic", "user-directed"),
   panel("next-hot-blocks", "dga", "spatial-dga", "diagnostic", "user-directed"),
   panel("tattslotto-ticket-grid-replay", "dga", "spatial-dga", "diagnostic", "observe-only"),
-  panel("diamond-grid-analysis", "dga", "spatial-dga", "diagnostic", "user-directed"),
   panel("dga-blank-space", "dga", "spatial-dga", "consumer", "observe-only", { dependencies: ["history-source", "drought"] }),
 
   panel("undrawn-patterns", "patterns", "structural-pattern", "diagnostic", "observe-only", { dependencies: ["monthly-stage", "frequency-recency"] }),

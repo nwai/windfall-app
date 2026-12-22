@@ -153,6 +153,8 @@ export interface GeneratedCandidatesPanelProps {
   rwR45Composition?: GeneratedCompositionSnapshot | null;
   onGenerate: () => void;
   onStopGenerate?: () => void;
+  /** Put every generation control back to its shipped default. */
+  onResetGenerationSetup?: () => void;
   candidates: CandidateSet[];
   /** Settings fingerprint written as ## comment rows at the top of every CSV export */
   exportSettings?: ExportSettings;
@@ -297,6 +299,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
   onTrace,
   onGenerate,
   onStopGenerate,
+  onResetGenerationSetup,
   candidates,
   quotaWarning,
   isGenerating = false,
@@ -2318,6 +2321,25 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
            <HigButton variant="primary" disabled={isGenerating || !!generationPreflight?.blockers.length} onClick={onGenerate}>
              {isGenerating ? "Generating…" : "Generate"}
            </HigButton>
+           {onResetGenerationSetup && (
+             <HigButton
+               variant="secondary"
+               disabled={isGenerating}
+               onClick={() => {
+                 if (window.confirm(
+                   "Reset every generation control to its shipped default?\n\n"
+                   + "Kept: your selected numbers, your manual exclusions, and the active window.\n"
+                   + "Cleared: all quotas, filters, weightings, boosts and governors, plus forced "
+                   + "numbers contributed by other panels.\n\n"
+                   + "Loaded history and saved presets are untouched.",
+                 )) onResetGenerationSetup();
+               }}
+               aria-label="Reset every generation control to its shipped default, keeping your selected numbers, exclusions and window"
+               title="Back to a clean slate: every quota, filter, weighting and boost off. Your selected numbers, manual exclusions and active window are kept."
+             >
+               Reset setup
+             </HigButton>
+           )}
            {isGenerating && onStopGenerate && (
              <HigButton
                variant="secondary"
