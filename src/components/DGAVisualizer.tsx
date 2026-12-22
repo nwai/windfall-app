@@ -111,6 +111,7 @@ type ExportPayload = {
     defaultDiamondEdge: string;
     rowShadingMode?: DgaRowShadingMode;
     previewSelectedNumbers?: boolean;
+    equalGroupGuides?: boolean;
   };
   diamonds: Diamond[];
   highlights: (Omit<HighlightShape, 'cellsSet'> & { digital: boolean })[];
@@ -123,6 +124,8 @@ type ExportPayload = {
 const defaultShape: DiamondShape = 'manhattan';
 
 const DEFAULT_COLOR = 'rgba(255,0,0,0.3)';
+/** Quiet slate for the equal-band hairlines: readable, but never a highlight. */
+const EQUAL_GROUP_GUIDE_COLOR = '#94a3b8';
 const DEFAULT_DIAMOND_FILL = 'rgba(255,0,180,0.30)';
 const DEFAULT_DIAMOND_EDGE = 'rgba(255,0,180,0.85)';
 const HATCH_WIDTH = 2;
@@ -266,6 +269,7 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   const drawAxis = useMemo(() => buildDgaDrawAxis(drawLabels, drawDates), [drawLabels, drawDates]);
   const [rowShadingMode, setRowShadingMode] = useState<DgaRowShadingMode>('wfmqyh');
   const [previewSelectedNumbers, setPreviewSelectedNumbers] = useState(false);
+  const [equalGroupGuides, setEqualGroupGuides] = useState(true);
   const rowFrequency = useMemo(() => buildDgaRowFrequency(grid, baseCols,
     activeDrawIndices ?? Array.from({ length: Math.max(0, baseCols - Math.max(0, Math.floor(wfmqyhStart))) }, (_, index) => index + Math.max(0, Math.floor(wfmqyhStart)))),
     [grid, baseCols, activeDrawIndices, wfmqyhStart]);
@@ -854,6 +858,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
         defaultDiamondEdge: diamondEdgeDefault,
         rowShadingMode,
         previewSelectedNumbers,
+        equalGroupGuides,
       },
       diamonds: customDiamonds,
       highlights: highlights.map(h => ({
@@ -982,6 +987,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
         if (typeof s.defaultDiamondFill === 'string') setDiamondFillDefault(s.defaultDiamondFill);
         if (typeof s.defaultDiamondEdge === 'string') setDiamondEdgeDefault(s.defaultDiamondEdge);
         if (s.rowShadingMode === 'wfmqyh' || s.rowShadingMode === 'all-history' || s.rowShadingMode === 'off') setRowShadingMode(s.rowShadingMode);
+        if (typeof s.equalGroupGuides === 'boolean') setEqualGroupGuides(s.equalGroupGuides);
         if (typeof s.previewSelectedNumbers === 'boolean') setPreviewSelectedNumbers(s.previewSelectedNumbers);
       }
 
@@ -1030,6 +1036,21 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
   const railCellWidth = Math.max(28, tableCellSize + 6);
   const gridLineShadow = (color = '#eee', width = 1) => `inset 0 0 0 ${width}px ${color}`;
   const mergeBoxShadows = (...shadows: Array<string | undefined>) => shadows.filter(Boolean).join(', ');
+  /**
+   * Hairlines splitting the rows into five equal bands, so a band's share of a
+   * draw can be read straight off the grid. Decades cannot be read that way:
+   * 40-45 holds six numbers where the others hold nine or ten, so that band is
+   * permanently sparser for a reason that has nothing to do with the draws.
+   * The bands are a reading aid only. Testing found no relationship between a
+   * band and the position of a draw within its month, so a band that looks busy
+   * or empty says nothing about what comes next.
+   */
+  const equalGroupSize = grid.length > 0 && grid.length % 5 === 0 ? grid.length / 5 : 0;
+  const isEqualGroupEdge = (rIdx: number): boolean =>
+    equalGroupGuides && equalGroupSize > 0
+    && (rIdx + 1) % equalGroupSize === 0 && rIdx + 1 < grid.length;
+  const equalGroupEdgeShadow = (rIdx: number): string | undefined =>
+    isEqualGroupEdge(rIdx) ? `inset 0 -1px 0 ${EQUAL_GROUP_GUIDE_COLOR}` : undefined;
   const scrollShellRef = useRef<HTMLDivElement | null>(null);
   const lastAutoScrollSignatureRef = useRef<string>('');
   const clampedWfmqyhStart = rowFrequency.activeColumns[0] ?? 0;
@@ -1242,6 +1263,19 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               disabled={solveMode === 'targets-only'}
             />
             Independent arm angles
+          </label>
+          <label
+            style={{ fontSize: 12 }}
+            title="Hairlines splitting the rows into five equal bands of nine, so a band's share of a draw can be read off the grid directly. Decades cannot be read that way, because 40-45 holds only six numbers and so looks permanently sparse. A reading aid only: no relationship was found between a band and where a draw falls in its month."
+          >
+            <input
+              type="checkbox"
+              checked={equalGroupGuides}
+              disabled={equalGroupSize === 0}
+              onChange={e => setEqualGroupGuides(e.target.checked)}
+              style={{ marginRight: 6 }}
+            />
+            Equal band guides
           </label>
           <label style={{ fontSize: 12 }}>
             <input
@@ -1837,6 +1871,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
             left: 0,
             zIndex: 1,
             boxShadow: mergeBoxShadows(
+              equalGroupEdgeShadow(rIdx),
               gridLineShadow(isFocusedRow ? '#ff9800' : '#eee', isFocusedRow ? 2 : 1),
               isFocusedRow ? 'inset 0 0 0 9999px rgba(255,235,59,0.08)' : undefined,
             ),
@@ -1959,7 +1994,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 padding: 0,
                 opacity,
                 boxSizing: 'border-box',
-                boxShadow: gridLineShadow(borderColor),
+                boxShadow: mergeBoxShadows(equalGroupEdgeShadow(rIdx), gridLineShadow(borderColor)),
               }}
               title={cellTitle}
             >
@@ -2010,7 +2045,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
                 opacity,
                 padding: 0,
                 boxSizing: 'border-box',
-                boxShadow: gridLineShadow(borderColor),
+                boxShadow: mergeBoxShadows(equalGroupEdgeShadow(rIdx), gridLineShadow(borderColor)),
               };
 
               if (hasHighlight) {
@@ -2031,6 +2066,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               }
 
               style.boxShadow = mergeBoxShadows(
+                equalGroupEdgeShadow(rIdx),
                 gridLineShadow(isFocusedRow ? '#ff9800' : borderColor, isFocusedRow ? 2 : 1),
                 isFocusedRow ? 'inset 0 0 0 9999px rgba(255,235,59,0.08)' : undefined,
                 isAtlasTarget ? 'inset 0 0 0 2px #2563eb' : undefined,
