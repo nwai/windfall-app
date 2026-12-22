@@ -33,6 +33,7 @@ type ForcedCandidateOptions = {
   mainEightOptions?: { maxCount?: number; countMode?: "atLeast" | "exactly" | "atMost"; targetCount?: number; boost?: number; singleDigitBoost?: number; twoDigitBoost?: number };
   mainNineOptions?: { maxCount?: number; countMode?: "atLeast" | "exactly" | "atMost"; targetCount?: number; boost?: number; singleDigitBoost?: number; twoDigitBoost?: number };
   mainDecadeBiases?: Partial<Record<"decade0x" | "decade1x" | "decade2x" | "decade3x" | "decade4x", number>>;
+  mainGroupBiases?: Partial<Record<"group1" | "group2" | "group3" | "group4" | "group5", number>>;
   digitWidthConstraint?: { enabled?: boolean; singleDigitPercent?: number; scope?: "main" | "mainAndSupp" };
 };
 
@@ -50,12 +51,15 @@ function withSeededRandom<T>(seed: number, run: () => T): T {
   }
 }
 
-function generateSampledCandidates(options: ForcedCandidateOptions = {}) {
+function generateSampledCandidates(
+  options: ForcedCandidateOptions = {},
+  traceSink: (msg: string) => void = () => {},
+) {
   return generateCandidates(
     250,
     [],
     knobs,
-    () => {},
+    (msg: string) => traceSink(msg),
     [],
     [],
     false,
@@ -96,7 +100,25 @@ function generateSampledCandidates(options: ForcedCandidateOptions = {}) {
     undefined,
     undefined,
     options.mainDecadeBiases,
+    // The 17 positional parameters between the decade biases and the group biases,
+    // left at their defaults: monthEndCarryOverWeights through suppExcludedNumbers.
+    // The count is asserted against the real signature below, because one extra
+    // undefined here sends the group bias past the end of the parameter list,
+    // where it is accepted and silently ignored.
+    undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined,
+    options.mainGroupBiases,
   ).candidates;
+}
+
+function countCandidateGroupHits(
+  candidates: Array<{ main: number[]; supp: number[] }>,
+  group: "group1" | "group2" | "group3" | "group4" | "group5",
+): number {
+  const index = Number(group.slice(5)) - 1;
+  return candidates.reduce((sum, candidate) => sum + [...candidate.main, ...candidate.supp]
+    .filter((n) => n >= 1 && n <= 45 && Math.floor((n - 1) / 9) === index).length, 0);
 }
 
 function countBucketScopeHits(
@@ -597,5 +619,71 @@ describe("generateCandidates OGA bias decile acceptance", () => {
 
     expect(res.candidates).toHaveLength(0);
     expect(res.rejectionStats.digitWidth).toBeGreaterThan(0);
+  });
+});
+
+describe("equal group bias", () => {
+  it("actually arrives in the generator, by its own trace", () => {
+    // The group bias is the last of sixty-odd positional parameters, and an argument
+    // past the end of that list is accepted and dropped in silence. Counting the
+    // intervening defaults by hand got it wrong by one the first time and the feature
+    // did nothing, so assert the generator reports what it received rather than
+    // trusting any count, here or in the signature.
+    const traces: string[] = [];
+    withSeededRandom(202506, () => generateSampledCandidates(
+      { mainGroupBiases: { group1: 4, group5: -2 } },
+      (msg) => traces.push(msg),
+    ));
+    const joined = traces.join("\n");
+    expect(joined).toContain("[TRACE] Equal group bias enabled:");
+    expect(joined).toContain("group1:+4");
+    expect(joined).toContain("group5:-2");
+  });
+
+  it("reports nothing when every group is neutral", () => {
+    const traces: string[] = [];
+    withSeededRandom(202507, () => generateSampledCandidates({}, (msg) => traces.push(msg)));
+    expect(traces.join("\n")).not.toContain("Equal group bias enabled");
+  });
+
+  it("boosts a group of nine when the bias is positive", () => {
+    const baseline = withSeededRandom(202501, () => countCandidateGroupHits(generateSampledCandidates(), "group1"));
+    const boosted = withSeededRandom(202501, () =>
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group1: 5 } }), "group1"));
+    expect(boosted).toBeGreaterThan(baseline);
+  });
+
+  it("punishes a group of nine when the bias is negative", () => {
+    const baseline = withSeededRandom(202502, () => countCandidateGroupHits(generateSampledCandidates(), "group4"));
+    const punished = withSeededRandom(202502, () =>
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group4: -5 } }), "group4"));
+    expect(punished).toBeLessThan(baseline);
+  });
+
+  it("stays a soft weighting, never a quota: a punished group is not barred", () => {
+    const candidates = withSeededRandom(202503, () =>
+      generateSampledCandidates({ mainGroupBiases: { group2: -5 } }));
+    expect(candidates.length).toBeGreaterThan(0);
+    // -5 is the strongest punish available, and it must still leave the group reachable
+    expect(countCandidateGroupHits(candidates, "group2")).toBeGreaterThan(0);
+  });
+
+  it("acts on its own boundaries, not the decade boundaries", () => {
+    // 19 is in decade1x (10-19) but group3 (19-27). Boosting group3 must move 19,
+    // which a decade control could only move by also moving 10-18.
+    const baseline = withSeededRandom(202504, () => generateSampledCandidates()
+      .reduce((n, c) => n + [...c.main, ...c.supp].filter((v) => v === 19).length, 0));
+    const boosted = withSeededRandom(202504, () => generateSampledCandidates({ mainGroupBiases: { group3: 5 } })
+      .reduce((n, c) => n + [...c.main, ...c.supp].filter((v) => v === 19).length, 0));
+    expect(boosted).toBeGreaterThan(baseline);
+  });
+
+  it("combines with decade bias rather than overriding it", () => {
+    const groupOnly = withSeededRandom(202505, () =>
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group1: 5 } }), "group1"));
+    const both = withSeededRandom(202505, () =>
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group1: 5 }, mainDecadeBiases: { decade0x: -5 } }), "group1"));
+    // group1 is 1-9 and decade0x is 1-9, so an opposing decade bias must pull the same numbers back
+    expect(both).toBeLessThan(groupOnly);
   });
 });

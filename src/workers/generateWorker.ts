@@ -11,6 +11,7 @@
  */
 
 import { generateCandidates } from "../generateCandidates";
+import type { NumberGroupKey } from "../lib/numberGroupBias";
 import { seededRandom } from "../lib/settingsTransparency";
 import type {
   EmpiricalDroughtQuotaGenerationOptions,
@@ -71,6 +72,7 @@ interface MainDigitConstraintOptions {
 }
 
 type MainDecadeBiases = Partial<Record<"decade0x" | "decade1x" | "decade2x" | "decade3x" | "decade4x", number>>;
+type MainGroupBiases = Partial<Record<NumberGroupKey, number>>;
 
 interface DigitWidthConstraintOptions {
   enabled?: boolean;
@@ -148,6 +150,7 @@ export interface GenerateWorkerArgs {
   terminalDigitBoost?: TerminalDigitSelectionBoost;
   /** Numbers barred from the two supplementary slots only; still available to the played six. */
   suppExcludedNumbers?: readonly number[];
+  mainGroupBiases?: MainGroupBiases;
 }
 
 function deserializeMonthlyBuckets(
@@ -278,6 +281,7 @@ ctx.addEventListener("message", (e: MessageEvent) => {
       args.selectedTerminalRule,
       args.terminalDigitBoost,
       args.suppExcludedNumbers,
+      args.mainGroupBiases,
     );
 
     ctx.postMessage({ type: "result", id, result });

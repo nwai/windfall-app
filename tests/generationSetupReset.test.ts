@@ -77,6 +77,33 @@ describe("resetting the generation setup", () => {
     expect(panel).toContain("Kept: your selected numbers");
     expect(panel).toContain("Loaded history and saved presets are untouched");
   });
+
+  it("clears a control added after the reset was written, without being told about it", () => {
+    // Group Bias was added later. The reset replays a snapshot of the app's own first-render
+    // state rather than a hand-written list of defaults, so a new control is covered as soon
+    // as it joins the snapshot. If this ever fails, the reset has started needing maintenance.
+    expect(appSource()).toContain("mainGroupBiases: { ...mainGroupBiases },");       // captured
+    expect(appSource()).toContain("setMainGroupBiases(nextMainGroupBiases);");        // replayed
+  });
+
+  it("does not spare the group bias the way it spares the user's own picks", () => {
+    const reset = appSource().slice(appSource().indexOf("function resetGenerationSetup()"), appSource().indexOf("function applySnapshot("));
+    // the only things carried over are the three the user chose
+    expect(reset).toContain("userSelectedNumbers: [...userSelectedNumbers],");
+    expect(reset).toContain("excludedNumbers: [...excludedNumbers],");
+    expect(reset).toContain("windowMode,");
+    // and the bias controls are not among them, so they go back to neutral
+    expect(reset).not.toContain("mainGroupBiases");
+    expect(reset).not.toContain("mainDecadeBiases");
+  });
+
+  it("restores the group bias to neutral, not to whatever was last saved", () => {
+    const restore = appSource().slice(appSource().indexOf("const nextMainGroupBiases"), appSource().indexOf("setMainGroupBiases(nextMainGroupBiases);"));
+    expect(restore).toContain("{ ...defaultMainGroupBiases }");
+    // and a value outside the scale cannot survive the round trip
+    expect(restore).toContain("Math.max(-5, Math.min(5,");
+  });
+
 });
 
 describe("ending digit limits at a count of zero", () => {
@@ -95,4 +122,5 @@ describe("ending digit limits at a count of zero", () => {
     expect(app).toContain('{count === 0 && (mode === "atMost" || mode === "exactly") && (');
     expect(app).toContain("bars this digit");
   });
+
 });

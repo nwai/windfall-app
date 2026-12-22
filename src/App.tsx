@@ -15,6 +15,10 @@ import {
   DECADE_BIAS_SOURCES, DECADE_KEYS,
   type DecadeBiasDirection, type DecadeBiasSourceId, type DecadeBiasSuggestion,
 } from "./lib/decadeBiasSuggestion";
+import {
+  GROUP_KEYS, GROUP_LABELS, GROUP_MEMBERS, defaultMainGroupBiases,
+  buildGroupBiasOverlap, type NumberGroupKey,
+} from "./lib/numberGroupBias";
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
 import { useSettingsPersistence } from "./hooks/useSettingsPersistence";
@@ -1690,6 +1694,19 @@ function AppInner(): JSX.Element {
     setTraceMaybe((t) => [...t, "[TRACE] Decade bias reset: all five decades returned to 0 (neutral)."]);
   }, []);
 
+  // Equal group bias: the same signed scale as decade bias, over five groups of nine.
+  // Separate from decade bias rather than replacing it, so saved presets keep their meaning.
+  const [mainGroupBiases, setMainGroupBiases] = useState<Record<NumberGroupKey, number>>(defaultMainGroupBiases);
+  const updateMainGroupBias = useCallback((groupKey: NumberGroupKey, nextBias: number) => {
+    const safeBias = Math.max(-5, Math.min(5, Number.isFinite(nextBias) ? nextBias : 0));
+    setMainGroupBiases((prev) => ({ ...prev, [groupKey]: safeBias }));
+  }, []);
+  const anyMainGroupBiasSet = GROUP_KEYS.some((key) => (mainGroupBiases[key] ?? 0) !== 0);
+  const resetMainGroupBiases = useCallback(() => {
+    setMainGroupBiases({ ...defaultMainGroupBiases });
+    setTraceMaybe((t) => [...t, "[TRACE] Group bias reset: all five groups of nine returned to 0 (neutral)."]);
+  }, []);
+
   // Decade Bias suggestions: a preview the user applies, never an automatic link.
   const [decadeBiasSourceId, setDecadeBiasSourceId] = useState<DecadeBiasSourceId>("neighbour-cloud");
   const [decadeBiasDirection, setDecadeBiasDirection] = useState<DecadeBiasDirection>("lean-into");
@@ -2893,6 +2910,14 @@ function AppInner(): JSX.Element {
       .join(", ");
   }, [exactConstraintRows]);
 
+  const activeMainGroupBiasSummary = useMemo(() => GROUP_KEYS
+    .filter((key) => (mainGroupBiases[key] ?? 0) !== 0)
+    .map((key) => `${GROUP_LABELS[key]} ${mainGroupBiases[key] > 0 ? "+" : ""}${mainGroupBiases[key]}`)
+    .join(", "), [mainGroupBiases]);
+  const groupBiasOverlap = useMemo(
+    () => buildGroupBiasOverlap(mainDecadeBiases, mainGroupBiases),
+    [mainDecadeBiases, mainGroupBiases],
+  );
   const activeMainDecadeBiasSummary = useMemo(() => {
     return mainDecadeConstraintRows
       .filter(({ bias }) => bias !== 0)
@@ -2997,6 +3022,7 @@ function AppInner(): JSX.Element {
   ]);
 
   const mainDecadeGenerationBiases = useMemo(() => ({ ...mainDecadeBiases }), [mainDecadeBiases]);
+  const mainGroupGenerationBiases = useMemo(() => ({ ...mainGroupBiases }), [mainGroupBiases]);
 
   const activeWindowSize = realFilteredHistory.length;
   const latestObservedMonthDrawCount = useMemo(
@@ -5941,6 +5967,7 @@ function AppInner(): JSX.Element {
     mainEightOptions: mainDigitGenerationOptions.main8,
     mainNineOptions: mainDigitGenerationOptions.main9,
     mainDecadeBiases: mainDecadeGenerationBiases,
+    mainGroupBiases: mainGroupGenerationBiases,
     digitWidthConstraint: {
       enabled: digitWidthConstraintTargets.enabled,
       singleDigitPercent: digitWidthConstraintTargets.singleDigitPercent,
@@ -7392,6 +7419,7 @@ function AppInner(): JSX.Element {
         { label: "End boosts", value: activeMainDigitBoostSummary || "none" },
         { label: "Selected ending boost", value: `${terminalDigitBoost.enabled ? "On" : "Off"} · ${terminalDigitBoost.digits.join(", ") || "none selected"}` },
         { label: "Decade bias", value: activeMainDecadeBiasSummary || "none" },
+        { label: "Group bias (equal ninths)", value: activeMainGroupBiasSummary || "none" },
       ],
     },
     {
@@ -7618,6 +7646,7 @@ function AppInner(): JSX.Element {
     if (repeatedTerminalFamiliesRule) fragments.push(`repeated terminal families ${repeatedTerminalFamiliesSummary}`);
     if (activeMainDigitBoostSummary) fragments.push("ending boosts");
     if (activeMainDecadeBiasSummary) fragments.push("decade bias");
+    if (activeMainGroupBiasSummary) fragments.push("group bias");
     if (activeScoringGenerationProfile) fragments.push(`Numbers diagnostic ${formatScoringInfluenceLabel(scoringGenerationInfluence)}`);
     if (activeDroughtEvidenceGovernorProfile) fragments.push(`Drought governor ${activeDroughtEvidenceGovernorProfile.summaryLabel}`);
     if (activeMonthlyBucketTransitionGovernorProfile) fragments.push(`Monthly transition ${activeMonthlyBucketTransitionGovernorProfile.summaryLabel}`);
@@ -7631,6 +7660,7 @@ function AppInner(): JSX.Element {
     acceptanceNeedsEnabled,
     acceptanceNeedsHardExclude,
     activeMainDecadeBiasSummary,
+    activeMainGroupBiasSummary,
     activeMainDigitBoostSummary,
     activeDroughtEvidenceGovernorProfile,
     activeMonthlyBucketTransitionGovernorProfile,
@@ -10304,6 +10334,105 @@ function AppInner(): JSX.Element {
                     </div>
                   </section>
 
+                  <section className="windfall-constraint-section" aria-labelledby="group-bias-title">
+                    <div className="windfall-constraint-section__header">
+                      <div id="group-bias-title" className="windfall-constraint-section__title">Group Bias (equal ninths)</div>
+                      <div className="windfall-constraint-section__subtitle">
+                        The same scale as Decade Bias, over five groups of nine instead of decades. Each group holds
+                        nine of the 45, so its fair share of an eight-number draw is 9/45 = 20% &mdash; the same in every
+                        group. Decades cannot be compared that way, because 40&ndash;45 holds only six numbers.
+                      </div>
+                    </div>
+                    <div
+                      data-testid="group-bias-tools"
+                      style={{ display: "grid", gap: 6, margin: "0 0 10px", padding: 8, borderRadius: 6,
+                        border: "1px solid #e2e8f0", background: "#fbfdff", fontSize: 12 }}
+                    >
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <HigButton
+                          size="compact"
+                          disabled={!anyMainGroupBiasSet}
+                          onClick={resetMainGroupBiases}
+                          title={anyMainGroupBiasSet ? "Return all five groups to 0" : "All five groups are already 0"}
+                        >
+                          Reset all to 0
+                        </HigButton>
+                        <span style={{ color: "#64748b" }}>
+                          {anyMainGroupBiasSet ? `Active: ${activeMainGroupBiasSummary}` : "All five groups neutral"}
+                        </span>
+                      </div>
+                      {groupBiasOverlap.active && (
+                        <GuardrailNote block>
+                          {groupBiasOverlap.summary}
+                          {groupBiasOverlap.opposed.length > 0
+                            && " Weighting multiplies, so on those numbers the two settings partly cancel."}
+                        </GuardrailNote>
+                      )}
+                      <GuardrailNote block>
+                        Group bias changes which candidate sets are produced, never the chance of any number being
+                        drawn, which stays 8/45 whatever group it sits in. There is no &ldquo;suggest&rdquo; source here
+                        on purpose: testing across 395 draws in 31 complete months found no relationship between a
+                        group&rsquo;s share of a draw and where that draw falls in its month, and no partition of 1&ndash;45
+                        into five blocks survived correction for having tried many.
+                      </GuardrailNote>
+                    </div>
+                    <div className="windfall-constraint-section__grid windfall-constraint-section__grid--decade">
+                      {GROUP_KEYS.map((key) => {
+                        const bias = mainGroupBiases[key] ?? 0;
+                        const isBoosted = bias > 0;
+                        const isPunished = bias < 0;
+                        return (
+                          <div
+                            key={key}
+                            title={`Adjust generation weighting for candidate numbers ${GROUP_LABELS[key]} across main and supplementary picks.`}
+                            style={{
+                              display: "grid", alignContent: "start", gap: 8, padding: "6px 8px",
+                              border: `1px solid ${isBoosted ? "#fbbf24" : isPunished ? "#93c5fd" : "#eee"}`,
+                              boxShadow: isBoosted ? "inset 4px 0 0 #f59e0b" : isPunished ? "inset 4px 0 0 #2563eb" : undefined,
+                              borderRadius: 6,
+                              background: isBoosted ? "#fffaf0" : isPunished ? "#f8fbff" : "#fcfcfc",
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span style={{ fontSize: 12, fontWeight: 600, color: "#333" }}>{GROUP_LABELS[key]}</span>
+                              <span style={{ fontSize: 11, color: "#666" }}>({GROUP_MEMBERS[key].join(", ")})</span>
+                              {bias !== 0 && (
+                                <span
+                                  style={{
+                                    fontSize: 10, fontWeight: 700,
+                                    color: isBoosted ? "#92400e" : "#1d4ed8",
+                                    background: isBoosted ? "#fef3c7" : "#dbeafe",
+                                    border: `1px solid ${isBoosted ? "#fbbf24" : "#93c5fd"}`,
+                                    borderRadius: 999, padding: "1px 7px", whiteSpace: "nowrap",
+                                  }}
+                                  title={isBoosted
+                                    ? `Boost ${bias}: these nine numbers get extra generation weight.`
+                                    : `Punish ${bias}: these nine numbers get reduced generation weight.`}
+                                >
+                                  {isBoosted ? `Boost +${bias}` : `Punish ${bias}`}
+                                </span>
+                              )}
+                            </div>
+                            <label style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 6 }}>
+                              Bias
+                              <input
+                                type="number"
+                                min={-5}
+                                max={5}
+                                step={1}
+                                value={bias}
+                                aria-label={`Generation bias for numbers ${GROUP_LABELS[key]}`}
+                                onChange={(event) => updateMainGroupBias(key, Math.max(-5, Math.min(5, Number(event.target.value) || 0)))}
+                                style={{ width: 64 }}
+                              />
+                              <span style={{ color: "#777" }}>&minus;5 punish &hellip; +5 boost</span>
+                            </label>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
                   <section className="windfall-constraint-section" aria-labelledby="shape-bucket-quotas-title">
                     <div className="windfall-constraint-section__header">
                       <div id="shape-bucket-quotas-title" className="windfall-constraint-section__title">Shape / Bucket Quotas</div>
@@ -12610,6 +12739,7 @@ function AppInner(): JSX.Element {
       mainNineSetMode,
       mainBucketBoosts: { ...mainBucketBoosts },
       mainDecadeBiases: { ...mainDecadeBiases },
+      mainGroupBiases: { ...mainGroupBiases },
       terminalDigitBoost,
       digitWidthConstraintEnabled,
       digitWidthSingleDigitPercent,
@@ -13004,6 +13134,13 @@ function AppInner(): JSX.Element {
       nextMainDecadeBiases[bucketKey as GenerationConstraintDecadeKey] = Math.max(-5, Math.min(5, Number.isFinite(numericBias) ? numericBias : 0));
     });
     setMainDecadeBiases(nextMainDecadeBiases);
+    const nextMainGroupBiases: Record<NumberGroupKey, number> = { ...defaultMainGroupBiases };
+    Object.entries(s.mainGroupBiases ?? {}).forEach(([groupKey, bias]) => {
+      if (!(groupKey in nextMainGroupBiases)) return;
+      const numericBias = typeof bias === "number" ? bias : Number(bias);
+      nextMainGroupBiases[groupKey as NumberGroupKey] = Math.max(-5, Math.min(5, Number.isFinite(numericBias) ? numericBias : 0));
+    });
+    setMainGroupBiases(nextMainGroupBiases);
     setDigitWidthConstraintEnabled(!!s.digitWidthConstraintEnabled);
     setDigitWidthSingleDigitPercent(Math.max(0, Math.min(100, Math.round((s.digitWidthSingleDigitPercent ?? 0) / 5) * 5)));
     setDigitWidthConstraintScope(s.digitWidthScope === "mainAndSupp" ? "mainAndSupp" : "main");

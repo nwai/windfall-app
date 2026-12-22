@@ -1,4 +1,5 @@
 import { CandidateSet, Draw, Knobs } from "./types";
+import { GROUP_KEYS, groupKeyForNumber, type NumberGroupKey } from "./lib/numberGroupBias";
 import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
 import {
   CompositionQuotaCollector, buildTerminalShapeQuotas, compositionFeasibleCount,
@@ -164,6 +165,7 @@ export interface GeneratorSamplingAuditOptions {
 }
 
 type MainDecadeBiases = Partial<Record<'decade0x' | 'decade1x' | 'decade2x' | 'decade3x' | 'decade4x', number>>;
+type MainGroupBiases = Partial<Record<NumberGroupKey, number>>;
 
 const DEBUG = false;
 const MONTHLY_SELECTED_NUMBER_BIAS_REPEATS = 3;
@@ -284,6 +286,12 @@ export function generateCandidates(
    * makes no claim here and simply honours the setting.
    */
   suppExcludedNumbers?: readonly number[],
+  /**
+   * Default-off signed weighting across five equal groups of nine. Same scale and the same
+   * soft-weight mechanism as the decade bias above; equal group sizes mean a setting means
+   * the same thing in every group, which is not true of decades.
+   */
+  mainGroupBiases?: MainGroupBiases,
 ): GenerateCandidatesResult {
   if (terminalDigitBoost) traceSetter(terminalDigitBoostTrace("Main generator", terminalDigitBoost, "sampling weight for eligible mains and supps"));
 
@@ -482,6 +490,9 @@ export function generateCandidates(
     decade3x: clampSignedDecadeBias(mainDecadeBiases?.decade3x),
     decade4x: clampSignedDecadeBias(mainDecadeBiases?.decade4x),
   };
+  const normalizedMainGroupBiases = Object.fromEntries(
+    GROUP_KEYS.map((key) => [key, clampSignedDecadeBias(mainGroupBiases?.[key])]),
+  ) as Record<NumberGroupKey, number>;
   const getDecadeKey = (n: number): keyof typeof normalizedMainDecadeBiases => {
     if (n >= 1 && n <= 9) return 'decade0x';
     if (n >= 10 && n <= 19) return 'decade1x';
@@ -497,6 +508,10 @@ export function generateCandidates(
   const mainDecadeBiasMultiplier = (n: number): number => {
     const bias = normalizedMainDecadeBiases[getDecadeKey(n)] ?? 0;
     return signedBiasMultiplier(bias);
+  };
+  const mainGroupBiasMultiplier = (n: number): number => {
+    const key = groupKeyForNumber(n);
+    return signedBiasMultiplier(key ? normalizedMainGroupBiases[key] ?? 0 : 0);
   };
 
   // Configure sum filter defaults (keeps backwards compatibility when not provided)
@@ -907,6 +922,16 @@ export function generateCandidates(
         .join(", ")} (affects main + supp picks; 1–5 = 1.5x–3.5x weight)`
     );
   }
+  const activeMainGroupBiases = Object.entries(normalizedMainGroupBiases)
+    .filter(([, bias]) => bias !== 0);
+  if (activeMainGroupBiases.length > 0) {
+    traceSetter(
+      `[TRACE] Equal group bias enabled: ${activeMainGroupBiases
+        .map(([key, bias]) => `${key}:${bias > 0 ? "+" : ""}${bias}`)
+        .join(", ")}; soft sampling weight only, never a hard quota. Each group holds nine of the 45,`
+      + " so a setting means the same thing in every group. Does not change any number's 8/45 chance of being drawn.",
+    );
+  }
   const activeMainDecadeBiases = Object.entries(normalizedMainDecadeBiases)
     .map(([bucketKey, bias]) => ({ bucketKey, bias }))
     .filter(({ bias }) => bias !== 0);
@@ -978,9 +1003,10 @@ export function generateCandidates(
     const base = Object.values(components).reduce((product, factor) => product * factor, 1);
     const digit = mainDigitBoostMultiplier(n);
     const decade = mainDecadeBiasMultiplier(n);
-    const full = base * digit * decade;
+    const group = mainGroupBiasMultiplier(n);
+    const full = base * digit * decade * group;
     const safeWeight = (value: number) => Number.isFinite(value) ? Math.max(0, value) : 0;
-    const details = Object.entries({ ...components, digit, decade }).filter(([, value]) => value !== 1)
+    const details = Object.entries({ ...components, digit, decade, group }).filter(([, value]) => value !== 1)
       .map(([name, value]) => `${name}=${value.toPrecision(6)}x`).join(", ") || "neutral 1x";
     const excluded = fullExcludedSet.has(n) || (monthlyBucketOptions?.boostPenalize && monthlyBucketOptions.buckets.undrawn.has(n));
     weightTrace.push(`[TRACE] Sampling weight ${n}: ${excluded ? "EXCLUDED" : `${safeWeight(full).toPrecision(6)}x`} | ${details} | before row-specific pool normalization and hard filters; not a draw probability`);

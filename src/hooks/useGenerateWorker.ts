@@ -247,6 +247,7 @@ export function useGenerateWorker() {
                 args.selectedTerminalRule,
                 args.terminalDigitBoost,
                 args.suppExcludedNumbers,
+                args.mainGroupBiases,
             );
             latestPartialRef.current = null;
             onResult(result);
