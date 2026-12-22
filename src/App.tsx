@@ -2515,6 +2515,12 @@ function AppInner(): JSX.Element {
   }, []);
 
   const restoredSettingsLedgerRef = useRef<EffectiveSettingsLedger | null>(null);
+  /**
+   * The app's own state as it stood on the very first render, before the autosave restore
+   * effect runs. Resetting replays this rather than a hand-written list of defaults, so it
+   * cannot fall out of step with the controls: anything added later is captured for free.
+   */
+  const pristineSetupRef = useRef<AppPresetSnapshot | null>(null);
   const settingsPersistence = useSettingsPersistence<AppPresetSnapshot>(
     "app:autosave:v1", () => buildSnapshot({ includeReceipt: false }), (snapshot) => applySnapshot({
       ...snapshot,
@@ -9879,7 +9885,18 @@ function AppInner(): JSX.Element {
                             <select
                               value={count}
                               disabled={mode === "off"}
-                              onChange={(e) => setCount(Math.max(0, Math.min(max, Number(e.target.value) || 0)))}
+                              onChange={(e) => {
+                                const nextCount = Math.max(0, Math.min(max, Number(e.target.value) || 0));
+                                setCount(nextCount);
+                                // "At least 0" asks for nothing, so leaving it switched on is a
+                                // rule that does not exist. "At most 0" and "exactly 0" are real:
+                                // they bar the digit outright, so those are never turned off here.
+                                if (nextCount === 0 && mode === "atLeast") {
+                                  setMode("off");
+                                  setEnabled(false);
+                                  setTraceMaybe((t) => [...t, `[TRACE] ${label}: at least 0 asks for nothing, so the rule was switched off. At most 0 or exactly 0 would bar the digit and are never switched off automatically.`]);
+                                }
+                              }}
                               style={{ minWidth: 64, opacity: mode !== "off" ? 1 : 0.55, fontWeight: 400 }}
                             >
                               {Array.from({ length: max + 1 }, (_, idx) => (
@@ -9887,6 +9904,12 @@ function AppInner(): JSX.Element {
                               ))}
                             </select>
                           </label>
+                          {count === 0 && (mode === "atMost" || mode === "exactly") && (
+                            <span style={{ fontSize: 10, fontWeight: 800, color: "#991b1b", alignSelf: "end" }}
+                              title="A count of 0 under At most or Exactly bars this ending digit from every candidate. It is an active rule, not an idle control.">
+                              bars this digit
+                            </span>
+                          )}
                           <label style={{ display: "grid", gap: 2, fontSize: 10, color: "#666", fontWeight: 600 }} title="Generation weight boost for the single-digit members of this ending-digit bucket. Applies even when the count rule mode is Off.">
                             <span>1-digit boost</span>
                             <select
@@ -11784,6 +11807,7 @@ function AppInner(): JSX.Element {
             onReviewGenerationConflict={navigateToGenerationSetupSummaryTarget}
             rwR45Composition={rwR45Composition}
             onGenerate={handleGenerate}
+            onResetGenerationSetup={resetGenerationSetup}
             onStopGenerate={handleStopGenerate}
             candidates={candidates}
             quotaWarning={quotaWarning}
@@ -12783,6 +12807,41 @@ function AppInner(): JSX.Element {
       target: { date: planningDrawContext.targetDrawDate, month: planningDrawContext.targetMonthLabel,
         ordinal: planningDrawContext.targetDrawOrdinal, monthLength: planningDrawContext.targetMonthExpectedDrawCount },
     });
+  }
+
+  // Captured during the first render, before the autosave restore effect runs, so it holds
+  // the controls exactly as the app ships them.
+  if (pristineSetupRef.current === null) {
+    pristineSetupRef.current = buildSnapshot({ includeReceipt: false });
+  }
+
+  /**
+   * Put every generation control back as it shipped, keeping the things the user chose that
+   * are not generation settings: their selected numbers, their manual exclusions and the
+   * active WFMQYH window. Forced numbers contributed by other panels are cleared, because
+   * those are exactly the state that lingers unnoticed into a later run.
+   */
+  function resetGenerationSetup() {
+    const pristine = pristineSetupRef.current;
+    if (!pristine) return;
+    applySnapshot({
+      ...pristine,
+      userSelectedNumbers: [...userSelectedNumbers],
+      excludedNumbers: [...excludedNumbers],
+      drawWindowMode,
+      rangeFrom,
+      rangeTo,
+      windowEnabled,
+      windowMode,
+      customDrawCount,
+    });
+    setTraceMaybe((t) => [...t, "[TRACE] Generation setup reset to the shipped defaults."
+      + ` Kept: ${userSelectedNumbers.length} user selected number${userSelectedNumbers.length === 1 ? "" : "s"},`
+      + ` ${excludedNumbers.length} manual exclusion${excludedNumbers.length === 1 ? "" : "s"},`
+      + ` and the active ${windowMode} window.`
+      + " Cleared: every quota, filter, weighting and boost, plus forced numbers contributed by"
+      + " other panels. History and saved presets are untouched."]);
+    showToast("Generation setup reset. Your selected numbers, exclusions and window were kept.");
   }
 
   function applySnapshot(s: AppPresetSnapshot) {
