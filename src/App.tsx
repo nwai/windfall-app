@@ -12857,6 +12857,7 @@ function AppInner(): JSX.Element {
       mainNineSetMode,
       mainBucketBoosts: { ...mainBucketBoosts },
       mainDecadeBiases: { ...mainDecadeBiases },
+      mirrorDgaStripToPreviousNeighbour,
       mainGroupBiasMode: groupBiasMode,
       mainGroupBiases: { ...mainGroupBiases },
       terminalDigitBoost,
@@ -13254,6 +13255,10 @@ function AppInner(): JSX.Element {
       const numericBias = typeof bias === "number" ? bias : Number(bias);
       nextMainGroupBiases[groupKey] = Math.max(-5, Math.min(5, Number.isFinite(numericBias) ? numericBias : 0));
     });
+    setTrendSelectedNumbers(Array.isArray(s.trendSelectedNumbers)
+      ? s.trendSelectedNumbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= 45)
+      : []);
+    setMirrorDgaStripToPreviousNeighbour(s.mirrorDgaStripToPreviousNeighbour === true);
     setGroupBiasMode(nextGroupBiasMode);
     setMainGroupBiases(nextMainGroupBiases);
     setDigitWidthConstraintEnabled(!!s.digitWidthConstraintEnabled);

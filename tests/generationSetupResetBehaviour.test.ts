@@ -166,4 +166,39 @@ describe("pressing Reset setup", () => {
     expect(groupBiasInput()!.value, "group bias must return to the shipped 0, not the saved 5").toBe("0");
     expect(checkboxLabelled(/Enable per-bucket boost/)!.checked, "monthly repeat bias").toBe(false);
   }, 300000);
+
+  it("clears a forced-number source and the mirror that would refill it", async () => {
+    // Number Trends was the one forced-number source of six the reset could not reach: the
+    // snapshot captured it but nothing restored it, so picks made there stayed forced into
+    // every candidate after a clean slate. The DGA strip mirror was the second gap - it
+    // writes the neighbour builder's numbers from userSelectedNumbers, which a reset keeps on
+    // purpose, so leaving the mirror on let it put the cleared numbers straight back.
+    //
+    // Both are read back through the app's own serializer rather than hunted for in the DOM:
+    // force an autosave, inspect it, and compare before and after.
+    await mount();
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    const saved = JSON.parse(window.localStorage.getItem("app:autosave:v1")!);
+    expect(saved).toHaveProperty("trendSelectedNumbers");
+
+    // plant the two settings in the saved session and let the app restore them
+    saved.trendSelectedNumbers = [7, 13];
+    saved.mirrorDgaStripToPreviousNeighbour = true;
+    window.localStorage.setItem("app:autosave:v1", JSON.stringify(saved));
+    await act(async () => { root.unmount(); });
+    container.remove();
+
+    await mount();
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    const restored = JSON.parse(window.localStorage.getItem("app:autosave:v1")!);
+    expect(restored.trendSelectedNumbers, "the planted session should have restored").toEqual([7, 13]);
+    expect(restored.mirrorDgaStripToPreviousNeighbour).toBe(true);
+
+    await act(async () => { resetButton().click(); });
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    const afterReset = JSON.parse(window.localStorage.getItem("app:autosave:v1")!);
+
+    expect(afterReset.trendSelectedNumbers, "Number Trends picks must not survive a clean slate").toEqual([]);
+    expect(afterReset.mirrorDgaStripToPreviousNeighbour, "the mirror must go back off").toBe(false);
+  }, 300000);
 });

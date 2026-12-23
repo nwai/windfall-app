@@ -290,6 +290,8 @@ export interface AppPresetSnapshot {
   mainNineSetMode?: "off" | "atLeast" | "exactly" | "atMost";
   mainBucketBoosts?: Partial<Record<MainEndingDigitBucketKey, number | MainBucketBoostSnapshot>>;
   mainDecadeBiases?: Partial<Record<MainDecadeBucketKey, number>>;
+  /** Whether the DGA strip mirrors its selection into the Latest Draw neighbour builder. */
+  mirrorDgaStripToPreviousNeighbour?: boolean;
   mainGroupBiasMode?: GroupMode;
   mainGroupBiases?: Partial<Record<string, number>>;
   terminalDigitBoost?: TerminalDigitSelectionBoost;
