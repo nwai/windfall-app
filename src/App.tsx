@@ -287,6 +287,7 @@ import { AdjacentCombosPanel } from "./components/AdjacentCombosPanel";
 import { applyOctagonalPostProcess } from "./octagonal";
 import { PickSixPanel, type PickSixSource } from "./components/PickSixPanel";
 import { buildWfmqyhNumberCounts } from "./lib/wfmqyhNumberCounts";
+import { buildDecadeRollingAverages, DEFAULT_ROLLING_SPAN } from "./lib/decadeRollingAverage";
 import { DrawBucketPatternPanel } from "./components/DrawBucketPatternPanel";
 import { EndingDigitSequencePanel } from "./components/EndingDigitSequencePanel";
 import {
@@ -2852,6 +2853,17 @@ function AppInner(): JSX.Element {
     () => buildWfmqyhNumberCounts(realFilteredHistory, { includeSupp: true }),
     [realFilteredHistory],
   );
+  /**
+   * Rolling per-draw rates for the decade cards, from the active WFMQYH window rather than the
+   * calendar month the monthly totals above use. Each decade carries its own chance rate because
+   * the decades are different sizes; comparing one decade's rate with another's is the mistake
+   * the equal groups exist to prevent.
+   */
+  const decadeRollingAverages = useMemo(
+    () => buildDecadeRollingAverages(realFilteredHistory, DEFAULT_ROLLING_SPAN),
+    [realFilteredHistory],
+  );
+
   const groupWfmqyhHits = useMemo(
     () => groupWindowHits(groupBiasMode, wfmqyhAllNumberCounts),
     [groupBiasMode, wfmqyhAllNumberCounts],
@@ -10332,6 +10344,37 @@ function AppInner(): JSX.Element {
                             </div>
                           </div>
                           <DecadeMonthTotal month={currentMonthDecadeTotals.month} count={currentMonthDecadeTotals.totals[bucketKey]} label={label} />
+                          {(() => {
+                            const rate = decadeRollingAverages.byDecade[bucketKey];
+                            if (!rate || decadeRollingAverages.span === 0) {
+                              return (
+                                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>
+                                  Rolling average: no draws in the active WFMQYH window.
+                                </div>
+                              );
+                            }
+                            const up = rate.departure > 0;
+                            return (
+                              <div
+                                style={{ fontSize: 11, color: "#475569", marginTop: 2, fontVariantNumeric: "tabular-nums" }}
+                                title={`${label} across the last ${decadeRollingAverages.span} draw${decadeRollingAverages.span === 1 ? "" : "s"}`
+                                  + ` of the active WFMQYH window, mains and supplementaries together:`
+                                  + ` ${rate.rolling.toFixed(2)} per draw, against ${rate.chance.toFixed(2)} by size alone`
+                                  + ` (8 x ${rate.size}/45). The whole window averages ${rate.window.toFixed(2)}.`
+                                  + " Decade sizes differ, so compare a decade with its own chance rate rather than"
+                                  + " with another decade; that is what the equal groups below avoid."
+                                  + " A rate describes the window only: every number is a main with chance 6/45 and a"
+                                  + " supplementary with chance 2/45 in every draw, whatever its decade has done."}
+                              >
+                                Rolling {decadeRollingAverages.span}-draw:{" "}
+                                <b style={{ color: "#0f172a" }}>{rate.rolling.toFixed(2)}</b>/draw
+                                <span style={{ color: up ? "#8a5a00" : "#1d4ed8" }}>
+                                  {" "}({up ? "+" : ""}{rate.departure.toFixed(2)} vs {rate.chance.toFixed(2)} by size)
+                                </span>
+                                <span style={{ color: "#94a3b8" }}> · window {rate.window.toFixed(2)}</span>
+                              </div>
+                            );
+                          })()}
                           <div className="windfall-influence-bias-grid">
                             <label style={{ display: "grid", gap: 2, fontSize: 10, color: "#666", fontWeight: 600 }} title="Signed weight adjustment for this candidate-number decade. Positive boosts, negative punishes across main and supp picks.">
                               <span>Bias</span>
