@@ -14,27 +14,50 @@ describe("resetting the generation setup", () => {
     expect(app).toContain("pristineSetupRef.current = buildSnapshot({ includeReceipt: false });");
   });
 
-  it("captures that state during render, not inside an effect", () => {
-    const app = appSource();
-    // useSettingsPersistence restores inside an effect, so only a capture taken during
-    // render sees the shipped defaults. Moving it into an effect would capture the
-    // restored autosave instead, and reset would then replay the user's old setup.
-    const capture = app.indexOf("pristineSetupRef.current = buildSnapshot(");
-    expect(capture).toBeGreaterThan(-1);
-    const effectStart = app.lastIndexOf("useEffect(", capture);
-    expect(effectStart).toBeGreaterThan(-1);
-    // If that effect's braces close before the capture, the capture is outside it.
-    let depth = 0;
-    let closedBefore = false;
-    for (let index = app.indexOf("{", effectStart); index < capture; index += 1) {
-      const char = app[index];
-      if (char === "{") depth += 1;
-      else if (char === "}") {
-        depth -= 1;
-        if (depth === 0) { closedBefore = true; break; }
+  it("captures the shipped state on mount, where it will actually run", () => {
+    const APP = appSource();
+    // This was written as a bare statement in the component body, which turned out to sit
+    // after the component's JSX return: it never ran, so every reset did nothing. It now runs
+    // as a mount effect. tests/generationSetupResetBehaviour.test.ts proves it by pressing the
+    // real button; this only pins the shape.
+    const capture = APP.slice(APP.indexOf("const pristineSetupRef"), APP.indexOf("const settingsPersistence"));
+    expect(capture).toContain("useEffect(() => {");
+    expect(capture).toContain("pristineSetupRef.current = buildSnapshot({ includeReceipt: false });");
+    expect(capture).toMatch(/\}, \[\]\);/);
+  });
+
+  it("leaves no executable statement stranded after the component's JSX return", () => {
+    // The general form of the bug above. Function declarations after the return are fine -
+    // they are hoisted and the file relies on that - but a plain statement there is dead code
+    // that reads as though it runs.
+    const APP = appSource();
+    const lines = APP.split("\n");
+    const start = lines.findIndex((l) => /^(const|export default function|function) App/.test(l));
+    expect(start).toBeGreaterThan(-1);
+
+    let depth = 0; let started = false; let end = -1;
+    for (let i = start; i < lines.length; i += 1) {
+      for (const ch of lines[i].replace(/\/\/.*/, "")) {
+        if (ch === "{") { depth += 1; started = true; } else if (ch === "}") {
+          depth -= 1;
+          if (started && depth === 0) { end = i; break; }
+        }
       }
+      if (end >= 0) break;
     }
-    expect(closedBefore, "the pristine capture must not sit inside a useEffect").toBe(true);
+    expect(end).toBeGreaterThan(start);
+
+    const returnLine = lines.findIndex((l, i) => i > start && i < end && /^ {2}return \(\s*$/.test(l));
+    expect(returnLine, "the component's JSX return").toBeGreaterThan(start);
+
+    const stranded = [];
+    for (let i = returnLine + 1; i < end; i += 1) {
+      const line = lines[i];
+      // the return's own closing paren, declarations (hoisted, so fine), comments, blanks
+      if (/^ {2}(\)|function |\}|\/\*|\*|\/\/|$)/.test(line) || !/^ {2}\S/.test(line)) continue;
+      stranded.push(`${i + 1}: ${line.trim().slice(0, 70)}`);
+    }
+    expect(stranded, "statements here never execute").toEqual([]);
   });
 
   it("keeps the three things the user chose that are not generation settings", () => {

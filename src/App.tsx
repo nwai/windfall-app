@@ -2558,6 +2558,29 @@ function AppInner(): JSX.Element {
    * cannot fall out of step with the controls: anything added later is captured for free.
    */
   const pristineSetupRef = useRef<AppPresetSnapshot | null>(null);
+  /**
+   * Capture the shipped state once, on mount, for Reset setup to replay.
+   *
+   * What makes this correct is that it runs during the mount commit, before any state change
+   * has been applied: the autosave restore below calls applySnapshot from an effect, and
+   * those setState calls do not take effect until a later render, so this closure still sees
+   * the controls as the app ships them. Moving the hook below useSettingsPersistence was
+   * tried and changed nothing, so the declaration order is not what carries the guarantee -
+   * it is kept above as cheap insurance in case that restore ever becomes synchronous.
+   *
+   * What does matter is that it runs at all. This was previously a plain statement further
+   * down the component, and that position turned out to be after the component's JSX return,
+   * so it never executed, pristineSetupRef stayed null, and every press of Reset setup hit
+   * the `if (!pristine) return;` guard and silently did nothing. Several source-reading tests
+   * passed throughout. Only driving the real button catches it, which is what
+   * tests/generationSetupResetBehaviour.test.ts does.
+   */
+  useEffect(() => {
+    if (pristineSetupRef.current === null) {
+      pristineSetupRef.current = buildSnapshot({ includeReceipt: false });
+    }
+     
+  }, []);
   const settingsPersistence = useSettingsPersistence<AppPresetSnapshot>(
     "app:autosave:v1", () => buildSnapshot({ includeReceipt: false }), (snapshot) => applySnapshot({
       ...snapshot,
@@ -13033,12 +13056,6 @@ function AppInner(): JSX.Element {
       target: { date: planningDrawContext.targetDrawDate, month: planningDrawContext.targetMonthLabel,
         ordinal: planningDrawContext.targetDrawOrdinal, monthLength: planningDrawContext.targetMonthExpectedDrawCount },
     });
-  }
-
-  // Captured during the first render, before the autosave restore effect runs, so it holds
-  // the controls exactly as the app ships them.
-  if (pristineSetupRef.current === null) {
-    pristineSetupRef.current = buildSnapshot({ includeReceipt: false });
   }
 
   /**
