@@ -5,11 +5,19 @@ import { join } from "node:path";
 const SRC = readFileSync(join(__dirname, "..", "src", "components", "DGAVisualizer.tsx"), "utf8");
 
 describe("DGA equal band guides", () => {
-  it("splits the rows into five equal bands, derived from the grid rather than hard-coded", () => {
-    // 45 rows / 5 = 9, so edges fall under rows 9, 18, 27 and 36. Deriving the
-    // size means a grid that is not 45 rows does not get mislabelled bands.
-    expect(SRC).toContain("grid.length % 5 === 0 ? grid.length / 5 : 0");
-    expect(SRC).not.toMatch(/isEqualGroupEdge[\s\S]{0,200}\b(9|18|27|36)\b/);
+  it("takes the band size from the Group Bias control rather than assuming one", () => {
+    // The bands on screen must be the groups being set, so the size is a prop.
+    expect(SRC).toContain("guideBandSize?: number;");
+    expect(SRC).toContain("const requestedBandSize = Math.floor(guideBandSize ?? 9);");
+    expect(SRC).not.toMatch(/isEqualGroupEdge[\s\S]{0,200}\b(18|27|36|40)\b/);
+  });
+
+  it("draws nothing when the band size does not divide the rows", () => {
+    // 45 divides by 9 and by 5; anything else must leave the grid unmarked rather
+    // than drawing bands that do not correspond to any group.
+    const block = SRC.slice(SRC.indexOf("const requestedBandSize"), SRC.indexOf("const isEqualGroupEdge"));
+    expect(block).toContain("grid.length % requestedBandSize === 0");
+    expect(block).toContain("requestedBandSize > 0");
   });
 
   it("draws no line under the last row", () => {
@@ -17,10 +25,9 @@ describe("DGA equal band guides", () => {
     expect(fn).toContain("rIdx + 1 < grid.length");
   });
 
-  it("is off when the rows do not divide into five equal bands", () => {
+  it("is off, and cannot be switched on, when no valid banding exists", () => {
     const fn = SRC.slice(SRC.indexOf("const equalGroupSize"), SRC.indexOf("const equalGroupEdgeShadow"));
     expect(fn).toContain("equalGroupSize > 0");
-    // and the control cannot be switched on in that case
     expect(SRC).toContain("disabled={equalGroupSize === 0}");
   });
 
@@ -48,7 +55,7 @@ describe("DGA equal band guides", () => {
     const label = SRC.slice(SRC.indexOf("Hairlines splitting the rows"), SRC.indexOf("Equal band guides"));
     expect(label).toMatch(/reading aid only/i);
     expect(label).toMatch(/no relationship was found/i);
-    const comment = SRC.slice(SRC.indexOf("Hairlines splitting the rows into five equal bands, so"), SRC.indexOf("const equalGroupSize"));
+    const comment = SRC.slice(SRC.indexOf("Hairlines splitting the rows into equal bands"), SRC.indexOf("const requestedBandSize"));
     expect(comment).toMatch(/says nothing about what comes next/i);
   });
 

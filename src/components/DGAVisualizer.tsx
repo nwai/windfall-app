@@ -96,6 +96,11 @@ export interface DGAVisualizerProps {
   /** Targets the user ticked in the Latest Draw ±1/±2 Constraint Builder. */
   constraintTargetNumbers?: number[];
   showConstraintTargets?: boolean;
+  /**
+   * Numbers per band for the equal-band guides, taken from the Group Bias control so the
+   * bands drawn are the groups being set. Must divide the row count or no guides are drawn.
+   */
+  guideBandSize?: number;
 }
 
 type SolveMode = 'center-and-targets' | 'targets-only';
@@ -239,6 +244,7 @@ export const DGAVisualizer: React.FC<DGAVisualizerProps> = ({
   showAtlasOverlay = false,
   constraintTargetNumbers = [],
   showConstraintTargets = true,
+  guideBandSize = 9,
 }) => {
   // Defensive defaults
   grid = grid || [];
@@ -1037,15 +1043,20 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
   const gridLineShadow = (color = '#eee', width = 1) => `inset 0 0 0 ${width}px ${color}`;
   const mergeBoxShadows = (...shadows: Array<string | undefined>) => shadows.filter(Boolean).join(', ');
   /**
-   * Hairlines splitting the rows into five equal bands, so a band's share of a
-   * draw can be read straight off the grid. Decades cannot be read that way:
+   * Hairlines splitting the rows into equal bands of guideBandSize, so a band's share
+   * of a draw can be read straight off the grid. The size comes from the Group Bias
+   * control, so the bands on screen are the groups being set rather than a second,
+   * unrelated grouping. Decades cannot be read that way:
    * 40-45 holds six numbers where the others hold nine or ten, so that band is
    * permanently sparser for a reason that has nothing to do with the draws.
    * The bands are a reading aid only. Testing found no relationship between a
    * band and the position of a draw within its month, so a band that looks busy
    * or empty says nothing about what comes next.
    */
-  const equalGroupSize = grid.length > 0 && grid.length % 5 === 0 ? grid.length / 5 : 0;
+  const requestedBandSize = Math.floor(guideBandSize ?? 9);
+  const equalGroupSize = grid.length > 0 && requestedBandSize > 0 && grid.length % requestedBandSize === 0
+    ? requestedBandSize
+    : 0;
   const isEqualGroupEdge = (rIdx: number): boolean =>
     equalGroupGuides && equalGroupSize > 0
     && (rIdx + 1) % equalGroupSize === 0 && rIdx + 1 < grid.length;

@@ -97,11 +97,24 @@ describe("resetting the generation setup", () => {
     expect(reset).not.toContain("mainDecadeBiases");
   });
 
-  it("restores the group bias to neutral, not to whatever was last saved", () => {
-    const restore = appSource().slice(appSource().indexOf("const nextMainGroupBiases"), appSource().indexOf("setMainGroupBiases(nextMainGroupBiases);"));
-    expect(restore).toContain("{ ...defaultMainGroupBiases }");
+  it("restores the group bias to neutral for the mode it restores", () => {
+    const APP = appSource();
+    const restore = APP.slice(APP.indexOf("const nextGroupBiasMode"), APP.indexOf("setMainGroupBiases(nextMainGroupBiases);"));
+    // keyed to the restored mode, so restoring a nine-of-five preset cannot leave
+    // five-of-nine keys sitting in state
+    expect(restore).toContain("defaultBiases(nextGroupBiasMode)");
     // and a value outside the scale cannot survive the round trip
     expect(restore).toContain("Math.max(-5, Math.min(5,");
+  });
+
+  it("also returns the group size itself to the shipped default", () => {
+    const APP = appSource();
+    // Reset setup replays the first-render snapshot, which carries the mode as well as the
+    // values, so a clean slate means five groups of nine again - and the grid's bands with it.
+    expect(APP).toContain("mainGroupBiasMode: groupBiasMode,");
+    expect(APP).toContain("setGroupBiasMode(nextGroupBiasMode);");
+    const reset = APP.slice(APP.indexOf("function resetGenerationSetup()"), APP.indexOf("function applySnapshot("));
+    expect(reset).not.toContain("groupBiasMode");
   });
 
 });

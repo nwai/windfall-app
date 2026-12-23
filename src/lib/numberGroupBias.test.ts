@@ -2,102 +2,177 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  GROUP_KEYS, GROUP_MEMBERS, GROUP_LABELS, GROUP_SIZE,
-  groupKeyForNumber, defaultMainGroupBiases, buildGroupBiasOverlap,
+  GROUP_MODES, GROUP_SIZE_BY_MODE, GROUP_MODE_LABELS, fairSharePercent,
+  groupKeys, groupMembers, groupLabel, groupKeyForNumber,
+  defaultBiases, anyBiasSet, biasSummary, buildGroupBiasOverlap,
 } from "./numberGroupBias";
 
-describe("equal number groups", () => {
-  it("covers 1-45 exactly once, nine numbers each", () => {
-    const all = GROUP_KEYS.flatMap((k) => [...GROUP_MEMBERS[k]]);
-    expect(all.length).toBe(45);
-    expect(new Set(all).size).toBe(45);
-    expect(all.slice().sort((a, b) => a - b)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1));
-    for (const k of GROUP_KEYS) expect(GROUP_MEMBERS[k].length).toBe(GROUP_SIZE);
+describe("equal groups at both granularities", () => {
+  it("offers exactly the two modes, named for the group size", () => {
+    expect([...GROUP_MODES]).toEqual(["nines", "fives"]);
+    expect(GROUP_SIZE_BY_MODE.nines).toBe(9);
+    expect(GROUP_SIZE_BY_MODE.fives).toBe(5);
+    expect(GROUP_MODE_LABELS.nines).toBe("Five groups of nine");
+    expect(GROUP_MODE_LABELS.fives).toBe("Nine groups of five");
   });
 
-  it("every group has the same fair share, unlike decades", () => {
-    // the whole point: 9/45 for all five, where decades run 9, 10, 10, 10, 6
-    for (const k of GROUP_KEYS) expect(GROUP_MEMBERS[k].length / 45).toBeCloseTo(0.2, 10);
-  });
-
-  it("labels say exactly which numbers are in the group", () => {
-    for (const k of GROUP_KEYS) {
-      const members = GROUP_MEMBERS[k];
-      expect(GROUP_LABELS[k]).toBe(`${members[0]}-${members[members.length - 1]}`);
+  it("covers 1-45 exactly once in each mode", () => {
+    for (const mode of GROUP_MODES) {
+      const all = groupKeys(mode).flatMap((k) => [...groupMembers(mode, k)]);
+      expect(all.slice().sort((a, b) => a - b)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1));
+      expect(new Set(all).size).toBe(45);
     }
   });
 
-  it("maps each number to the group that contains it", () => {
-    for (const k of GROUP_KEYS) {
-      for (const n of GROUP_MEMBERS[k]) expect(groupKeyForNumber(n)).toBe(k);
+  it("gives every group of a mode the same size, and the counts multiply to 45", () => {
+    for (const mode of GROUP_MODES) {
+      const keys = groupKeys(mode);
+      for (const k of keys) expect(groupMembers(mode, k).length).toBe(GROUP_SIZE_BY_MODE[mode]);
+      expect(keys.length * GROUP_SIZE_BY_MODE[mode]).toBe(45);
+    }
+    expect(groupKeys("nines").length).toBe(5);
+    expect(groupKeys("fives").length).toBe(9);
+  });
+
+  it("reports each mode's fair share of an eight-number draw", () => {
+    expect(fairSharePercent("nines")).toBeCloseTo(20, 10);
+    expect(fairSharePercent("fives")).toBeCloseTo(100 / 9, 10);
+  });
+
+  it("keeps the nines keys unchanged, so presets saved before the second mode still restore", () => {
+    expect([...groupKeys("nines")]).toEqual(["group1", "group2", "group3", "group4", "group5"]);
+  });
+
+  it("uses distinct keys per mode, so one mode's values cannot be read as the other's", () => {
+    const overlap = groupKeys("nines").filter((k) => groupKeys("fives").includes(k));
+    expect(overlap).toEqual([]);
+  });
+
+  it("labels a group by the numbers it actually contains", () => {
+    expect(groupLabel("nines", "group1")).toBe("1-9");
+    expect(groupLabel("nines", "group5")).toBe("37-45");
+    expect(groupLabel("fives", "fifth1")).toBe("1-5");
+    expect(groupLabel("fives", "fifth9")).toBe("41-45");
+  });
+
+  it("maps each number to the group that contains it, in each mode", () => {
+    for (const mode of GROUP_MODES) {
+      for (const k of groupKeys(mode)) {
+        for (const n of groupMembers(mode, k)) expect(groupKeyForNumber(mode, n)).toBe(k);
+      }
     }
   });
 
-  it("rejects anything outside 1-45, and non-integers", () => {
-    for (const bad of [0, -1, 46, 100, 1.5, NaN, Infinity]) {
-      expect(groupKeyForNumber(bad)).toBeNull();
+  it("rejects anything outside 1-45 and non-integers, in each mode", () => {
+    for (const mode of GROUP_MODES) {
+      for (const bad of [0, -1, 46, 100, 1.5, NaN, Infinity]) {
+        expect(groupKeyForNumber(mode, bad)).toBeNull();
+      }
     }
   });
 
-  it("starts neutral", () => {
-    for (const k of GROUP_KEYS) expect(defaultMainGroupBiases[k]).toBe(0);
+  it("returns an unknown key as empty rather than guessing", () => {
+    expect(groupMembers("nines", "fifth1")).toEqual([]);
+    expect(groupLabel("fives", "group1")).toBe("");
+  });
+
+  it("starts neutral in both modes", () => {
+    for (const mode of GROUP_MODES) {
+      const d = defaultBiases(mode);
+      expect(Object.keys(d).length).toBe(groupKeys(mode).length);
+      for (const k of groupKeys(mode)) expect(d[k]).toBe(0);
+      expect(anyBiasSet(mode, d)).toBe(false);
+    }
+  });
+
+  it("only counts a bias belonging to the active mode", () => {
+    // a nines value must not make the fives mode look set
+    expect(anyBiasSet("fives", { group1: 5 })).toBe(false);
+    expect(anyBiasSet("nines", { group1: 5 })).toBe(true);
+  });
+
+  it("summarises the set groups by their number ranges", () => {
+    expect(biasSummary("nines", { group1: 3, group4: -2 })).toBe("1-9 +3, 28-36 -2");
+    expect(biasSummary("fives", { fifth2: 1 })).toBe("6-10 +1");
+    expect(biasSummary("nines", {})).toBe("");
+  });
+
+  it("ignores values that are not finite numbers", () => {
+    expect(anyBiasSet("nines", { group1: NaN })).toBe(false);
+    expect(biasSummary("nines", { group1: Infinity })).toBe("");
   });
 });
 
 describe("overlap with decade bias", () => {
   it("is inactive unless both controls are set", () => {
-    expect(buildGroupBiasOverlap({}, {}).active).toBe(false);
-    expect(buildGroupBiasOverlap({ decade1x: 3 }, {}).active).toBe(false);
-    expect(buildGroupBiasOverlap({}, { group2: 3 }).active).toBe(false);
-    expect(buildGroupBiasOverlap({ decade1x: 3 }, { group2: 3 }).active).toBe(true);
+    expect(buildGroupBiasOverlap({}, "nines", {}).active).toBe(false);
+    expect(buildGroupBiasOverlap({ decade1x: 3 }, "nines", {}).active).toBe(false);
+    expect(buildGroupBiasOverlap({}, "nines", { group2: 3 }).active).toBe(false);
+    expect(buildGroupBiasOverlap({ decade1x: 3 }, "nines", { group2: 3 }).active).toBe(true);
   });
 
-  it("finds the numbers the two controls disagree about", () => {
+  it("finds the numbers the two controls disagree about, in nines", () => {
     // decade1x is 10-19 and group2 is 10-18, so 19 is boosted by one and cut by the other
-    const o = buildGroupBiasOverlap({ decade1x: 2 }, { group3: -2 });
+    const o = buildGroupBiasOverlap({ decade1x: 2 }, "nines", { group3: -2 });
     expect(o.opposed).toEqual([19]);
-    expect(o.compounded).toEqual([]);
     expect(o.summary).toContain("pull against each other on 1 number (19)");
   });
 
+  it("finds them in fives too, where the boundaries fall differently", () => {
+    // decade0x is 1-9 and fifth2 is 6-10, so 10 is in decade1x: only 6-9 clash
+    const o = buildGroupBiasOverlap({ decade0x: 2 }, "fives", { fifth2: -2 });
+    expect(o.opposed).toEqual([6, 7, 8, 9]);
+    expect(o.compounded).toEqual([]);
+  });
+
   it("finds numbers where both push the same way", () => {
-    const o = buildGroupBiasOverlap({ decade2x: 2 }, { group3: 2 });
-    // decade2x is 20-29, group3 is 19-27, so 20-27 get both boosts
+    const o = buildGroupBiasOverlap({ decade2x: 2 }, "nines", { group3: 2 });
     expect(o.compounded).toEqual([20, 21, 22, 23, 24, 25, 26, 27]);
     expect(o.opposed).toEqual([]);
   });
 
   it("separates opposing from compounding in the same setting", () => {
-    const o = buildGroupBiasOverlap({ decade2x: 2, decade3x: -2 }, { group4: 2 });
-    // group4 is 28-36: 28,29 are decade2x (+ and +, compound); 30-36 are decade3x (- and +, opposed)
+    const o = buildGroupBiasOverlap({ decade2x: 2, decade3x: -2 }, "nines", { group4: 2 });
     expect(o.compounded).toEqual([28, 29]);
     expect(o.opposed).toEqual([30, 31, 32, 33, 34, 35, 36]);
-    expect(o.summary).toContain("pull against each other");
     expect(o.summary).toContain("compound on 2 numbers");
   });
 
   it("treats a zero setting as not set, so it never reports a phantom clash", () => {
-    const o = buildGroupBiasOverlap({ decade2x: 0 }, { group3: 4 });
+    const o = buildGroupBiasOverlap({ decade2x: 0 }, "nines", { group3: 4 });
     expect(o.active).toBe(false);
     expect(o.opposed).toEqual([]);
-    expect(o.compounded).toEqual([]);
   });
 
-  it("ignores values that are not finite numbers", () => {
-    const o = buildGroupBiasOverlap({ decade2x: NaN }, { group3: 4 });
+  it("ignores a value belonging to the other mode", () => {
+    // fifth3 means nothing while nines is active, so there is no overlap to report
+    const o = buildGroupBiasOverlap({ decade2x: 3 }, "nines", { fifth3: -4 });
     expect(o.active).toBe(false);
+    expect(o.opposed).toEqual([]);
   });
 
   it("says plainly that neither control shows the clash by itself", () => {
-    const o = buildGroupBiasOverlap({ decade1x: 1 }, { group2: 1 });
-    expect(o.summary).toContain("neither control shows this on its own");
+    expect(buildGroupBiasOverlap({ decade1x: 1 }, "nines", { group2: 1 }).summary)
+      .toContain("neither control shows this on its own");
   });
+});
 
-  it("makes no predictive claim anywhere in the module", () => {
-    // guards the honesty requirement at the source
-    const src = readFileSync(join(__dirname, "numberGroupBias.ts"), "utf8");
+describe("the module's own claims", () => {
+  const src = readFileSync(join(__dirname, "numberGroupBias.ts"), "utf8");
+
+  it("makes no predictive claim", () => {
     expect(src).toContain("cannot change how often a chosen number is drawn");
     expect(src).toContain("8/45");
     expect(src).not.toMatch(/\b(predicts|more likely to be drawn|improves your odds)\b/i);
+  });
+
+  it("records both tested results, not just the convenient one", () => {
+    expect(src).toContain("p = 0.068");
+    expect(src).toContain("p = 0.80");
+  });
+
+  it("explains why the modes are alternatives rather than a pair", () => {
+    expect(src).toMatch(/never both at once/i);
+    expect(src).toContain("43x");
   });
 });

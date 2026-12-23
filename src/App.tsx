@@ -16,8 +16,9 @@ import {
   type DecadeBiasDirection, type DecadeBiasSourceId, type DecadeBiasSuggestion,
 } from "./lib/decadeBiasSuggestion";
 import {
-  GROUP_KEYS, GROUP_LABELS, GROUP_MEMBERS, defaultMainGroupBiases,
-  buildGroupBiasOverlap, type NumberGroupKey,
+  GROUP_MODES, GROUP_MODE_LABELS, GROUP_SIZE_BY_MODE, fairSharePercent,
+  groupKeys, groupLabel, groupMembers, defaultBiases, anyBiasSet, biasSummary,
+  buildGroupBiasOverlap, type GroupMode,
 } from "./lib/numberGroupBias";
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
@@ -1696,16 +1697,35 @@ function AppInner(): JSX.Element {
 
   // Equal group bias: the same signed scale as decade bias, over five groups of nine.
   // Separate from decade bias rather than replacing it, so saved presets keep their meaning.
-  const [mainGroupBiases, setMainGroupBiases] = useState<Record<NumberGroupKey, number>>(defaultMainGroupBiases);
-  const updateMainGroupBias = useCallback((groupKey: NumberGroupKey, nextBias: number) => {
+  const [groupBiasMode, setGroupBiasMode] = useState<GroupMode>("nines");
+  const [mainGroupBiases, setMainGroupBiases] = useState<Record<string, number>>(() => defaultBiases("nines"));
+  const updateMainGroupBias = useCallback((groupKey: string, nextBias: number) => {
     const safeBias = Math.max(-5, Math.min(5, Number.isFinite(nextBias) ? nextBias : 0));
     setMainGroupBiases((prev) => ({ ...prev, [groupKey]: safeBias }));
   }, []);
-  const anyMainGroupBiasSet = GROUP_KEYS.some((key) => (mainGroupBiases[key] ?? 0) !== 0);
+  const anyMainGroupBiasSet = anyBiasSet(groupBiasMode, mainGroupBiases);
   const resetMainGroupBiases = useCallback(() => {
-    setMainGroupBiases({ ...defaultMainGroupBiases });
-    setTraceMaybe((t) => [...t, "[TRACE] Group bias reset: all five groups of nine returned to 0 (neutral)."]);
-  }, []);
+    setMainGroupBiases(defaultBiases(groupBiasMode));
+    setTraceMaybe((t) => [...t, `[TRACE] Group bias reset: all ${groupKeys(groupBiasMode).length}`
+      + ` groups of ${GROUP_SIZE_BY_MODE[groupBiasMode]} returned to 0 (neutral).`]);
+  }, [groupBiasMode]);
+  /**
+   * Switching granularity clears the values of the mode being left. The two modes are
+   * alternatives, so a dormant set could otherwise sit configured out of sight and come
+   * back on a later switch. The cleared values go to the trace so they are recoverable.
+   */
+  const changeGroupBiasMode = useCallback((nextMode: GroupMode) => {
+    setGroupBiasMode((prevMode) => {
+      if (prevMode === nextMode) return prevMode;
+      const cleared = biasSummary(prevMode, mainGroupBiases);
+      setMainGroupBiases(defaultBiases(nextMode));
+      setTraceMaybe((t) => [...t, `[TRACE] Group bias mode: ${GROUP_MODE_LABELS[prevMode]}`
+        + ` -> ${GROUP_MODE_LABELS[nextMode]}.`
+        + (cleared ? ` Cleared on leaving: ${cleared}.` : " Nothing was set, so nothing was cleared.")
+        + " The two modes are alternatives; only one is ever applied."]);
+      return nextMode;
+    });
+  }, [mainGroupBiases]);
 
   // Decade Bias suggestions: a preview the user applies, never an automatic link.
   const [decadeBiasSourceId, setDecadeBiasSourceId] = useState<DecadeBiasSourceId>("neighbour-cloud");
@@ -2910,13 +2930,13 @@ function AppInner(): JSX.Element {
       .join(", ");
   }, [exactConstraintRows]);
 
-  const activeMainGroupBiasSummary = useMemo(() => GROUP_KEYS
-    .filter((key) => (mainGroupBiases[key] ?? 0) !== 0)
-    .map((key) => `${GROUP_LABELS[key]} ${mainGroupBiases[key] > 0 ? "+" : ""}${mainGroupBiases[key]}`)
-    .join(", "), [mainGroupBiases]);
+  const activeMainGroupBiasSummary = useMemo(
+    () => biasSummary(groupBiasMode, mainGroupBiases),
+    [groupBiasMode, mainGroupBiases],
+  );
   const groupBiasOverlap = useMemo(
-    () => buildGroupBiasOverlap(mainDecadeBiases, mainGroupBiases),
-    [mainDecadeBiases, mainGroupBiases],
+    () => buildGroupBiasOverlap(mainDecadeBiases, groupBiasMode, mainGroupBiases),
+    [mainDecadeBiases, groupBiasMode, mainGroupBiases],
   );
   const activeMainDecadeBiasSummary = useMemo(() => {
     return mainDecadeConstraintRows
@@ -3022,7 +3042,10 @@ function AppInner(): JSX.Element {
   ]);
 
   const mainDecadeGenerationBiases = useMemo(() => ({ ...mainDecadeBiases }), [mainDecadeBiases]);
-  const mainGroupGenerationBiases = useMemo(() => ({ ...mainGroupBiases }), [mainGroupBiases]);
+  const mainGroupGenerationBiases = useMemo(
+    () => ({ mode: groupBiasMode, biases: { ...mainGroupBiases } }),
+    [groupBiasMode, mainGroupBiases],
+  );
 
   const activeWindowSize = realFilteredHistory.length;
   const latestObservedMonthDrawCount = useMemo(
@@ -7419,7 +7442,7 @@ function AppInner(): JSX.Element {
         { label: "End boosts", value: activeMainDigitBoostSummary || "none" },
         { label: "Selected ending boost", value: `${terminalDigitBoost.enabled ? "On" : "Off"} · ${terminalDigitBoost.digits.join(", ") || "none selected"}` },
         { label: "Decade bias", value: activeMainDecadeBiasSummary || "none" },
-        { label: "Group bias (equal ninths)", value: activeMainGroupBiasSummary || "none" },
+        { label: `Group bias (${GROUP_MODE_LABELS[groupBiasMode].toLowerCase()})`, value: activeMainGroupBiasSummary || "none" },
       ],
     },
     {
@@ -10336,11 +10359,14 @@ function AppInner(): JSX.Element {
 
                   <section className="windfall-constraint-section" aria-labelledby="group-bias-title">
                     <div className="windfall-constraint-section__header">
-                      <div id="group-bias-title" className="windfall-constraint-section__title">Group Bias (equal ninths)</div>
+                      <div id="group-bias-title" className="windfall-constraint-section__title">
+                        Group Bias &mdash; {GROUP_MODE_LABELS[groupBiasMode].toLowerCase()}
+                      </div>
                       <div className="windfall-constraint-section__subtitle">
-                        The same scale as Decade Bias, over five groups of nine instead of decades. Each group holds
-                        nine of the 45, so its fair share of an eight-number draw is 9/45 = 20% &mdash; the same in every
-                        group. Decades cannot be compared that way, because 40&ndash;45 holds only six numbers.
+                        The same scale as Decade Bias, over equal groups instead of decades. Each group holds{" "}
+                        {GROUP_SIZE_BY_MODE[groupBiasMode]} of the 45, so its fair share of an eight-number draw is{" "}
+                        {GROUP_SIZE_BY_MODE[groupBiasMode]}/45 = {fairSharePercent(groupBiasMode).toFixed(1)}% &mdash; the
+                        same in every group. Decades cannot be set or read that way, because 40&ndash;45 holds only six numbers.
                       </div>
                     </div>
                     <div
@@ -10348,18 +10374,47 @@ function AppInner(): JSX.Element {
                       style={{ display: "grid", gap: 6, margin: "0 0 10px", padding: 8, borderRadius: 6,
                         border: "1px solid #e2e8f0", background: "#fbfdff", fontSize: 12 }}
                     >
+                      <div
+                        role="radiogroup"
+                        aria-label="Group size for the group bias and the grid band guides"
+                        style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}
+                      >
+                        {GROUP_MODES.map((mode) => (
+                          <label key={mode} style={{ display: "flex", gap: 5, alignItems: "center" }}>
+                            <input
+                              type="radio"
+                              name="windfall-group-bias-mode"
+                              value={mode}
+                              checked={groupBiasMode === mode}
+                              onChange={() => changeGroupBiasMode(mode)}
+                            />
+                            {GROUP_MODE_LABELS[mode]}
+                            <span style={{ color: "#94a3b8" }}>
+                              ({groupKeys(mode).length}&times;{GROUP_SIZE_BY_MODE[mode]})
+                            </span>
+                          </label>
+                        ))}
+                      </div>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                         <HigButton
                           size="compact"
                           disabled={!anyMainGroupBiasSet}
                           onClick={resetMainGroupBiases}
-                          title={anyMainGroupBiasSet ? "Return all five groups to 0" : "All five groups are already 0"}
+                          title={anyMainGroupBiasSet
+                            ? `Return all ${groupKeys(groupBiasMode).length} groups to 0`
+                            : `All ${groupKeys(groupBiasMode).length} groups are already 0`}
                         >
                           Reset all to 0
                         </HigButton>
                         <span style={{ color: "#64748b" }}>
-                          {anyMainGroupBiasSet ? `Active: ${activeMainGroupBiasSummary}` : "All five groups neutral"}
+                          {anyMainGroupBiasSet
+                            ? `Active: ${activeMainGroupBiasSummary}`
+                            : `All ${groupKeys(groupBiasMode).length} groups neutral`}
                         </span>
+                      </div>
+                      <div style={{ color: "#64748b" }}>
+                        The grid&rsquo;s band guides follow this choice, so the bands you see are the groups you are
+                        setting. Switching clears the values of the mode you leave, and records them in the trace.
                       </div>
                       {groupBiasOverlap.active && (
                         <GuardrailNote block>
@@ -10370,21 +10425,25 @@ function AppInner(): JSX.Element {
                       )}
                       <GuardrailNote block>
                         Group bias changes which candidate sets are produced, never the chance of any number being
-                        drawn, which stays 8/45 whatever group it sits in. There is no &ldquo;suggest&rdquo; source here
-                        on purpose: testing across 395 draws in 31 complete months found no relationship between a
-                        group&rsquo;s share of a draw and where that draw falls in its month, and no partition of 1&ndash;45
-                        into five blocks survived correction for having tried many.
+                        drawn, which stays 8/45 whatever group it sits in. The two group sizes are alternatives rather
+                        than a pair, because running both would stack on top of the decade bias and put far more between
+                        the most and least favoured number than any of the three dials would show. There is no
+                        &ldquo;suggest&rdquo; source here on purpose: across 395 draws in 31 complete months neither
+                        grouping showed any relationship between a group&rsquo;s share of a draw and where that draw
+                        falls in its month, and in both cases the best-looking cut of 1&ndash;45 lost its significance
+                        once corrected for how many cuts had been tried.
                       </GuardrailNote>
                     </div>
                     <div className="windfall-constraint-section__grid windfall-constraint-section__grid--decade">
-                      {GROUP_KEYS.map((key) => {
+                      {groupKeys(groupBiasMode).map((key) => {
                         const bias = mainGroupBiases[key] ?? 0;
                         const isBoosted = bias > 0;
                         const isPunished = bias < 0;
+                        const label = groupLabel(groupBiasMode, key);
                         return (
                           <div
                             key={key}
-                            title={`Adjust generation weighting for candidate numbers ${GROUP_LABELS[key]} across main and supplementary picks.`}
+                            title={`Adjust generation weighting for candidate numbers ${label} across main and supplementary picks.`}
                             style={{
                               display: "grid", alignContent: "start", gap: 8, padding: "6px 8px",
                               border: `1px solid ${isBoosted ? "#fbbf24" : isPunished ? "#93c5fd" : "#eee"}`,
@@ -10394,8 +10453,10 @@ function AppInner(): JSX.Element {
                             }}
                           >
                             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: "#333" }}>{GROUP_LABELS[key]}</span>
-                              <span style={{ fontSize: 11, color: "#666" }}>({GROUP_MEMBERS[key].join(", ")})</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color: "#333" }}>{label}</span>
+                              <span style={{ fontSize: 11, color: "#666" }}>
+                                ({groupMembers(groupBiasMode, key).join(", ")})
+                              </span>
                               {bias !== 0 && (
                                 <span
                                   style={{
@@ -10406,8 +10467,8 @@ function AppInner(): JSX.Element {
                                     borderRadius: 999, padding: "1px 7px", whiteSpace: "nowrap",
                                   }}
                                   title={isBoosted
-                                    ? `Boost ${bias}: these nine numbers get extra generation weight.`
-                                    : `Punish ${bias}: these nine numbers get reduced generation weight.`}
+                                    ? `Boost ${bias}: these ${GROUP_SIZE_BY_MODE[groupBiasMode]} numbers get extra generation weight.`
+                                    : `Punish ${bias}: these ${GROUP_SIZE_BY_MODE[groupBiasMode]} numbers get reduced generation weight.`}
                                 >
                                   {isBoosted ? `Boost +${bias}` : `Punish ${bias}`}
                                 </span>
@@ -10421,7 +10482,7 @@ function AppInner(): JSX.Element {
                                 max={5}
                                 step={1}
                                 value={bias}
-                                aria-label={`Generation bias for numbers ${GROUP_LABELS[key]}`}
+                                aria-label={`Generation bias for numbers ${label}`}
                                 onChange={(event) => updateMainGroupBias(key, Math.max(-5, Math.min(5, Number(event.target.value) || 0)))}
                                 style={{ width: 64 }}
                               />
@@ -12376,6 +12437,7 @@ function AppInner(): JSX.Element {
 
                 {dgaGrid.length > 0 ? (
                   <DGAVisualizer
+                    guideBandSize={GROUP_SIZE_BY_MODE[groupBiasMode]}
                     grid={dgaGrid}
                     diamonds={dgaDiamonds}
                     predictions={dgaPredictions}
@@ -12739,6 +12801,7 @@ function AppInner(): JSX.Element {
       mainNineSetMode,
       mainBucketBoosts: { ...mainBucketBoosts },
       mainDecadeBiases: { ...mainDecadeBiases },
+      mainGroupBiasMode: groupBiasMode,
       mainGroupBiases: { ...mainGroupBiases },
       terminalDigitBoost,
       digitWidthConstraintEnabled,
@@ -13134,12 +13197,14 @@ function AppInner(): JSX.Element {
       nextMainDecadeBiases[bucketKey as GenerationConstraintDecadeKey] = Math.max(-5, Math.min(5, Number.isFinite(numericBias) ? numericBias : 0));
     });
     setMainDecadeBiases(nextMainDecadeBiases);
-    const nextMainGroupBiases: Record<NumberGroupKey, number> = { ...defaultMainGroupBiases };
+    const nextGroupBiasMode: GroupMode = s.mainGroupBiasMode === "fives" ? "fives" : "nines";
+    const nextMainGroupBiases: Record<string, number> = defaultBiases(nextGroupBiasMode);
     Object.entries(s.mainGroupBiases ?? {}).forEach(([groupKey, bias]) => {
       if (!(groupKey in nextMainGroupBiases)) return;
       const numericBias = typeof bias === "number" ? bias : Number(bias);
-      nextMainGroupBiases[groupKey as NumberGroupKey] = Math.max(-5, Math.min(5, Number.isFinite(numericBias) ? numericBias : 0));
+      nextMainGroupBiases[groupKey] = Math.max(-5, Math.min(5, Number.isFinite(numericBias) ? numericBias : 0));
     });
+    setGroupBiasMode(nextGroupBiasMode);
     setMainGroupBiases(nextMainGroupBiases);
     setDigitWidthConstraintEnabled(!!s.digitWidthConstraintEnabled);
     setDigitWidthSingleDigitPercent(Math.max(0, Math.min(100, Math.round((s.digitWidthSingleDigitPercent ?? 0) / 5) * 5)));

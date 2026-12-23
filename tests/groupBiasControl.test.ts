@@ -11,7 +11,7 @@ const HOOK = read("src", "hooks", "useGenerateWorker.ts");
 describe("group bias reaches generation", () => {
   it("is a trailing parameter, so the existing call sites keep working", () => {
     const sig = GEN.slice(GEN.indexOf("export function generateCandidates("), GEN.indexOf("): GenerateCandidatesResult {"));
-    expect(sig).toContain("mainGroupBiases?: MainGroupBiases,");
+    expect(sig).toContain("mainGroupBiases?: MainGroupBiasOptions,");
     // it must come after suppExcludedNumbers, i.e. at the very end
     expect(sig.indexOf("mainGroupBiases?:")).toBeGreaterThan(sig.indexOf("suppExcludedNumbers?:"));
   });
@@ -56,9 +56,11 @@ describe("group bias reaches generation", () => {
 
 describe("group bias control", () => {
   it("starts neutral and can be reset", () => {
-    expect(APP).toContain("useState<Record<NumberGroupKey, number>>(defaultMainGroupBiases)");
+    expect(APP).toContain('useState<Record<string, number>>(() => defaultBiases("nines"))');
     expect(APP).toContain("const resetMainGroupBiases");
-    expect(APP).toContain("[TRACE] Group bias reset: all five groups of nine returned to 0 (neutral).");
+    expect(APP).toContain("setMainGroupBiases(defaultBiases(groupBiasMode));");
+    // the reset message names the mode's own group count and size rather than hard-coding five and nine
+    expect(APP).toContain("[TRACE] Group bias reset: all ${groupKeys(groupBiasMode).length}");
   });
 
   it("is a separate control, not a replacement for decade bias", () => {
@@ -77,14 +79,16 @@ describe("group bias control", () => {
   it("offers no suggestion source, and says why", () => {
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
     expect(card).not.toContain("Suggest from");
-    expect(card).toMatch(/no relationship between a\s*\n?\s*group/);
+    expect(card).toMatch(/neither[\s\S]{0,80}grouping showed any relationship/);
     expect(card).toContain("395 draws");
     expect(card).toContain("8/45");
   });
 
-  it("states each group's fair share, and why decades cannot be read that way", () => {
+  it("states the active mode's fair share, computed rather than written out", () => {
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
-    expect(card).toContain("9/45 = 20%");
+    // 20% for nines and 11.1% for fives, so the figure cannot be a literal
+    expect(card).toContain("fairSharePercent(groupBiasMode).toFixed(1)");
+    expect(card).toContain("{GROUP_SIZE_BY_MODE[groupBiasMode]}/45 =");
     expect(card).toContain("only six numbers");
   });
 
@@ -102,7 +106,60 @@ describe("group bias control", () => {
   });
 
   it("shows up in the active-settings receipt", () => {
-    expect(APP).toContain('{ label: "Group bias (equal ninths)", value: activeMainGroupBiasSummary || "none" },');
     expect(APP).toContain('if (activeMainGroupBiasSummary) fragments.push("group bias");');
+  });
+
+  it("chooses the granularity with radio buttons, not checkboxes", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain('role="radiogroup"');
+    expect(card).toContain('type="radio"');
+    expect(card).toContain('name="windfall-group-bias-mode"');
+    expect(card).not.toContain('type="checkbox"');
+  });
+
+  it("clears the values of the mode being left, and records them", () => {
+    const fn = APP.slice(APP.indexOf("const changeGroupBiasMode"), APP.indexOf("const changeGroupBiasMode") + 1200);
+    expect(fn).toContain("setMainGroupBiases(defaultBiases(nextMode));");
+    expect(fn).toContain("Cleared on leaving:");
+    expect(fn).toContain("The two modes are alternatives; only one is ever applied.");
+  });
+
+  it("does nothing when the chosen mode is already active", () => {
+    const fn = APP.slice(APP.indexOf("const changeGroupBiasMode"), APP.indexOf("const changeGroupBiasMode") + 1200);
+    // otherwise re-selecting the current radio would wipe the values
+    expect(fn).toContain("if (prevMode === nextMode) return prevMode;");
+  });
+
+  it("drives the grid's band guides from the same choice", () => {
+    expect(APP).toContain("guideBandSize={GROUP_SIZE_BY_MODE[groupBiasMode]}");
+  });
+
+  it("sends the mode to generation alongside the values", () => {
+    expect(APP).toContain("() => ({ mode: groupBiasMode, biases: { ...mainGroupBiases } }),");
+  });
+
+  it("carries the mode through a preset round trip", () => {
+    expect(APP).toContain("mainGroupBiasMode: groupBiasMode,");
+    expect(APP).toContain('const nextGroupBiasMode: GroupMode = s.mainGroupBiasMode === "fives" ? "fives" : "nines";');
+    expect(APP).toContain("setGroupBiasMode(nextGroupBiasMode);");
+    // restoring must key the defaults to the restored mode, not the current one
+    expect(APP).toContain("const nextMainGroupBiases: Record<string, number> = defaultBiases(nextGroupBiasMode);");
+  });
+
+  it("names the active mode in the settings receipt", () => {
+    expect(APP).toContain('{ label: `Group bias (${GROUP_MODE_LABELS[groupBiasMode].toLowerCase()})`, value: activeMainGroupBiasSummary || "none" },');
+  });
+
+  it("tells the user the guides follow the choice and that switching clears", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("band guides follow this choice");
+    expect(card).toContain("Switching clears the values of the mode you leave");
+  });
+
+  it("states both tested results on the card, not only the weaker-looking one", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("neither");
+    expect(card).toContain("395 draws");
+    expect(card).toContain("corrected for how many cuts had been tried");
   });
 });

@@ -11,7 +11,7 @@
  */
 
 import { generateCandidates } from "../generateCandidates";
-import type { NumberGroupKey } from "../lib/numberGroupBias";
+import type { GroupMode } from "../lib/numberGroupBias";
 import { seededRandom } from "../lib/settingsTransparency";
 import type {
   EmpiricalDroughtQuotaGenerationOptions,
@@ -72,7 +72,7 @@ interface MainDigitConstraintOptions {
 }
 
 type MainDecadeBiases = Partial<Record<"decade0x" | "decade1x" | "decade2x" | "decade3x" | "decade4x", number>>;
-type MainGroupBiases = Partial<Record<NumberGroupKey, number>>;
+type MainGroupBiases = { mode: GroupMode; biases?: Partial<Record<string, number>> };
 
 interface DigitWidthConstraintOptions {
   enabled?: boolean;

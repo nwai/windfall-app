@@ -1,5 +1,5 @@
 import { CandidateSet, Draw, Knobs } from "./types";
-import { GROUP_KEYS, groupKeyForNumber, type NumberGroupKey } from "./lib/numberGroupBias";
+import { groupKeys, groupKeyForNumber, type GroupMode } from "./lib/numberGroupBias";
 import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
 import {
   CompositionQuotaCollector, buildTerminalShapeQuotas, compositionFeasibleCount,
@@ -165,7 +165,15 @@ export interface GeneratorSamplingAuditOptions {
 }
 
 type MainDecadeBiases = Partial<Record<'decade0x' | 'decade1x' | 'decade2x' | 'decade3x' | 'decade4x', number>>;
-type MainGroupBiases = Partial<Record<NumberGroupKey, number>>;
+/**
+ * The mode travels with the values, so the generator cannot apply two granularities at
+ * once even if a caller sent both sets. Exclusivity is structural here, not a convention
+ * the UI is trusted to keep.
+ */
+type MainGroupBiasOptions = {
+  mode: GroupMode;
+  biases?: Partial<Record<string, number>>;
+};
 
 const DEBUG = false;
 const MONTHLY_SELECTED_NUMBER_BIAS_REPEATS = 3;
@@ -291,7 +299,7 @@ export function generateCandidates(
    * soft-weight mechanism as the decade bias above; equal group sizes mean a setting means
    * the same thing in every group, which is not true of decades.
    */
-  mainGroupBiases?: MainGroupBiases,
+  mainGroupBiases?: MainGroupBiasOptions,
 ): GenerateCandidatesResult {
   if (terminalDigitBoost) traceSetter(terminalDigitBoostTrace("Main generator", terminalDigitBoost, "sampling weight for eligible mains and supps"));
 
@@ -490,9 +498,10 @@ export function generateCandidates(
     decade3x: clampSignedDecadeBias(mainDecadeBiases?.decade3x),
     decade4x: clampSignedDecadeBias(mainDecadeBiases?.decade4x),
   };
-  const normalizedMainGroupBiases = Object.fromEntries(
-    GROUP_KEYS.map((key) => [key, clampSignedDecadeBias(mainGroupBiases?.[key])]),
-  ) as Record<NumberGroupKey, number>;
+  const groupBiasMode: GroupMode = mainGroupBiases?.mode === "fives" ? "fives" : "nines";
+  const normalizedMainGroupBiases: Record<string, number> = Object.fromEntries(
+    groupKeys(groupBiasMode).map((key) => [key, clampSignedDecadeBias(mainGroupBiases?.biases?.[key])]),
+  );
   const getDecadeKey = (n: number): keyof typeof normalizedMainDecadeBiases => {
     if (n >= 1 && n <= 9) return 'decade0x';
     if (n >= 10 && n <= 19) return 'decade1x';
@@ -510,7 +519,7 @@ export function generateCandidates(
     return signedBiasMultiplier(bias);
   };
   const mainGroupBiasMultiplier = (n: number): number => {
-    const key = groupKeyForNumber(n);
+    const key = groupKeyForNumber(groupBiasMode, n);
     return signedBiasMultiplier(key ? normalizedMainGroupBiases[key] ?? 0 : 0);
   };
 
@@ -928,8 +937,10 @@ export function generateCandidates(
     traceSetter(
       `[TRACE] Equal group bias enabled: ${activeMainGroupBiases
         .map(([key, bias]) => `${key}:${bias > 0 ? "+" : ""}${bias}`)
-        .join(", ")}; soft sampling weight only, never a hard quota. Each group holds nine of the 45,`
-      + " so a setting means the same thing in every group. Does not change any number's 8/45 chance of being drawn.",
+        .join(", ")}; soft sampling weight only, never a hard quota.`
+      + ` Mode ${groupBiasMode === "fives" ? "nine groups of five" : "five groups of nine"}:`
+      + ` each group holds ${groupBiasMode === "fives" ? "five" : "nine"} of the 45, so a setting means the same`
+      + " thing in every group. Does not change any number's 8/45 chance of being drawn.",
     );
   }
   const activeMainDecadeBiases = Object.entries(normalizedMainDecadeBiases)

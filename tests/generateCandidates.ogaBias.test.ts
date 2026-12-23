@@ -33,7 +33,7 @@ type ForcedCandidateOptions = {
   mainEightOptions?: { maxCount?: number; countMode?: "atLeast" | "exactly" | "atMost"; targetCount?: number; boost?: number; singleDigitBoost?: number; twoDigitBoost?: number };
   mainNineOptions?: { maxCount?: number; countMode?: "atLeast" | "exactly" | "atMost"; targetCount?: number; boost?: number; singleDigitBoost?: number; twoDigitBoost?: number };
   mainDecadeBiases?: Partial<Record<"decade0x" | "decade1x" | "decade2x" | "decade3x" | "decade4x", number>>;
-  mainGroupBiases?: Partial<Record<"group1" | "group2" | "group3" | "group4" | "group5", number>>;
+  mainGroupBiases?: { mode: "nines" | "fives"; biases?: Partial<Record<string, number>> };
   digitWidthConstraint?: { enabled?: boolean; singleDigitPercent?: number; scope?: "main" | "mainAndSupp" };
 };
 
@@ -114,11 +114,13 @@ function generateSampledCandidates(
 
 function countCandidateGroupHits(
   candidates: Array<{ main: number[]; supp: number[] }>,
-  group: "group1" | "group2" | "group3" | "group4" | "group5",
+  group: string,
+  mode: "nines" | "fives" = "nines",
 ): number {
-  const index = Number(group.slice(5)) - 1;
+  const size = mode === "fives" ? 5 : 9;
+  const index = Number(group.replace(/\D+/g, "")) - 1;
   return candidates.reduce((sum, candidate) => sum + [...candidate.main, ...candidate.supp]
-    .filter((n) => n >= 1 && n <= 45 && Math.floor((n - 1) / 9) === index).length, 0);
+    .filter((n) => n >= 1 && n <= 45 && Math.floor((n - 1) / size) === index).length, 0);
 }
 
 function countBucketScopeHits(
@@ -631,7 +633,7 @@ describe("equal group bias", () => {
     // trusting any count, here or in the signature.
     const traces: string[] = [];
     withSeededRandom(202506, () => generateSampledCandidates(
-      { mainGroupBiases: { group1: 4, group5: -2 } },
+      { mainGroupBiases: { mode: "nines", biases: { group1: 4, group5: -2 } } },
       (msg) => traces.push(msg),
     ));
     const joined = traces.join("\n");
@@ -649,20 +651,20 @@ describe("equal group bias", () => {
   it("boosts a group of nine when the bias is positive", () => {
     const baseline = withSeededRandom(202501, () => countCandidateGroupHits(generateSampledCandidates(), "group1"));
     const boosted = withSeededRandom(202501, () =>
-      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group1: 5 } }), "group1"));
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { mode: "nines", biases: { group1: 5 } } }), "group1"));
     expect(boosted).toBeGreaterThan(baseline);
   });
 
   it("punishes a group of nine when the bias is negative", () => {
     const baseline = withSeededRandom(202502, () => countCandidateGroupHits(generateSampledCandidates(), "group4"));
     const punished = withSeededRandom(202502, () =>
-      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group4: -5 } }), "group4"));
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { mode: "nines", biases: { group4: -5 } } }), "group4"));
     expect(punished).toBeLessThan(baseline);
   });
 
   it("stays a soft weighting, never a quota: a punished group is not barred", () => {
     const candidates = withSeededRandom(202503, () =>
-      generateSampledCandidates({ mainGroupBiases: { group2: -5 } }));
+      generateSampledCandidates({ mainGroupBiases: { mode: "nines", biases: { group2: -5 } } }));
     expect(candidates.length).toBeGreaterThan(0);
     // -5 is the strongest punish available, and it must still leave the group reachable
     expect(countCandidateGroupHits(candidates, "group2")).toBeGreaterThan(0);
@@ -673,17 +675,72 @@ describe("equal group bias", () => {
     // which a decade control could only move by also moving 10-18.
     const baseline = withSeededRandom(202504, () => generateSampledCandidates()
       .reduce((n, c) => n + [...c.main, ...c.supp].filter((v) => v === 19).length, 0));
-    const boosted = withSeededRandom(202504, () => generateSampledCandidates({ mainGroupBiases: { group3: 5 } })
+    const boosted = withSeededRandom(202504, () => generateSampledCandidates({ mainGroupBiases: { mode: "nines", biases: { group3: 5 } } })
       .reduce((n, c) => n + [...c.main, ...c.supp].filter((v) => v === 19).length, 0));
     expect(boosted).toBeGreaterThan(baseline);
   });
 
   it("combines with decade bias rather than overriding it", () => {
     const groupOnly = withSeededRandom(202505, () =>
-      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group1: 5 } }), "group1"));
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { mode: "nines", biases: { group1: 5 } } }), "group1"));
     const both = withSeededRandom(202505, () =>
-      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { group1: 5 }, mainDecadeBiases: { decade0x: -5 } }), "group1"));
+      countCandidateGroupHits(generateSampledCandidates({ mainGroupBiases: { mode: "nines", biases: { group1: 5 } }, mainDecadeBiases: { decade0x: -5 } }), "group1"));
     // group1 is 1-9 and decade0x is 1-9, so an opposing decade bias must pull the same numbers back
     expect(both).toBeLessThan(groupOnly);
+  });
+
+  it("applies nine groups of five when that mode is chosen", () => {
+    const baseline = withSeededRandom(202601, () =>
+      countCandidateGroupHits(generateSampledCandidates(), "fifth2", "fives"));
+    const boosted = withSeededRandom(202601, () =>
+      countCandidateGroupHits(generateSampledCandidates(
+        { mainGroupBiases: { mode: "fives", biases: { fifth2: 5 } } }), "fifth2", "fives"));
+    expect(boosted).toBeGreaterThan(baseline);
+  });
+
+  it("ignores values belonging to the mode that is not chosen", () => {
+    // fifth2 is 6-10. Sent under the nines mode it names no group, so nothing must move.
+    const traces: string[] = [];
+    const hits = withSeededRandom(202602, () => countCandidateGroupHits(generateSampledCandidates(
+      { mainGroupBiases: { mode: "nines", biases: { fifth2: 5 } } },
+      (msg) => traces.push(msg),
+    ), "fifth2", "fives"));
+    const baseline = withSeededRandom(202602, () =>
+      countCandidateGroupHits(generateSampledCandidates(), "fifth2", "fives"));
+    expect(hits).toBe(baseline);
+    expect(traces.join("\n")).not.toContain("Equal group bias enabled");
+  });
+
+  it("cannot be made to apply both granularities at once", () => {
+    // The mode travels with the values, so a caller holding both sets can only ever
+    // deliver one of them. This is the structural half of the either-or decision.
+    const traces: string[] = [];
+    withSeededRandom(202603, () => generateSampledCandidates(
+      { mainGroupBiases: { mode: "fives", biases: { group1: 5, fifth9: -3 } } },
+      (msg) => traces.push(msg),
+    ));
+    const line = traces.filter((t) => t.includes("Equal group bias enabled")).join("\n");
+    expect(line).toContain("fifth9:-3");
+    expect(line).not.toContain("group1");
+    expect(line).toContain("nine groups of five");
+  });
+
+  it("names the active mode in its trace", () => {
+    const traces: string[] = [];
+    withSeededRandom(202604, () => generateSampledCandidates(
+      { mainGroupBiases: { mode: "nines", biases: { group3: 2 } } },
+      (msg) => traces.push(msg),
+    ));
+    expect(traces.join("\n")).toContain("five groups of nine");
+  });
+
+  it("defaults to five groups of nine when no mode is given", () => {
+    const traces: string[] = [];
+    withSeededRandom(202605, () => generateSampledCandidates(
+      { mainGroupBiases: { mode: undefined as never, biases: { group2: 3 } } },
+      (msg) => traces.push(msg),
+    ));
+    expect(traces.join("\n")).toContain("five groups of nine");
+    expect(traces.join("\n")).toContain("group2:+3");
   });
 });

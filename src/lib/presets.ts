@@ -4,7 +4,7 @@
 import { normalizeBatesParameters, type BatesParameterSet } from "./batesWeightsCore";
 import { normalizeHotColdRankingSettings, type HotColdRankingSettings } from "./hotColdRanking";
 import { normalizeFavoritePanelIds } from "./panelFavorites";
-import type { NumberGroupKey } from "./numberGroupBias";
+import type { GroupMode } from "./numberGroupBias";
 import {
   normalizeRepeatedTerminalDigitFamilyMode,
   normalizeRepeatedTerminalDigitFamilyScope,
@@ -290,7 +290,8 @@ export interface AppPresetSnapshot {
   mainNineSetMode?: "off" | "atLeast" | "exactly" | "atMost";
   mainBucketBoosts?: Partial<Record<MainEndingDigitBucketKey, number | MainBucketBoostSnapshot>>;
   mainDecadeBiases?: Partial<Record<MainDecadeBucketKey, number>>;
-  mainGroupBiases?: Partial<Record<NumberGroupKey, number>>;
+  mainGroupBiasMode?: GroupMode;
+  mainGroupBiases?: Partial<Record<string, number>>;
   terminalDigitBoost?: TerminalDigitSelectionBoost;
   digitWidthConstraintEnabled?: boolean;
   digitWidthSingleDigitPercent?: number;
