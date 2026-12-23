@@ -162,4 +162,47 @@ describe("group bias control", () => {
     expect(card).toContain("395 draws");
     expect(card).toContain("corrected for how many cuts had been tried");
   });
+
+  it("shows each group's window appearances in the corner of its card", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("{groupWfmqyhHits[key] ?? 0}");
+    // pushed to the right-hand end of the card's header row
+    expect(card).toContain('marginLeft: "auto"');
+  });
+
+  it("counts supplementaries as well as mains, because that is what the bias weights", () => {
+    expect(APP).toContain("buildWfmqyhNumberCounts(realFilteredHistory, { includeSupp: true })");
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("mains and supplementaries together, which is what this bias weights");
+  });
+
+  it("leaves the decade cards' mains-only counts alone", () => {
+    // the two figures use different scopes, so both must keep their own source
+    expect(APP).toContain("const wfmqyhMainNumberCounts");
+    expect(APP).toContain("const wfmqyhAllNumberCounts");
+    expect(APP).toContain("numberCounts: bucketNumbers.map((number) => ({ number, count: wfmqyhMainNumberCounts.get(number) ?? 0 })),");
+  });
+
+  it("follows the chosen granularity", () => {
+    expect(APP).toContain("groupWindowHits(groupBiasMode, wfmqyhAllNumberCounts)");
+    expect(APP).toContain("groupWindowExpected(groupBiasMode, wfmqyhAllNumberCounts)");
+  });
+
+  it("gives the even-split figure beside the count, so the number can be judged", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("{groupWfmqyhExpected.toFixed(1)} even");
+  });
+
+  it("says in the tooltip that the totals carry no claim about the next draw", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    // counts sitting next to a bias input invite treating a quiet group as due
+    expect(card).toContain("say nothing about the next draw");
+    expect(card).toContain("every number stays 8/45 whatever its group has done");
+  });
+
+  it("names the window size, so a small window is not read as a cold group", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("across the active WFMQYH window");
+    expect(card).toContain("realFilteredHistory.length");
+  });
 });

@@ -93,6 +93,44 @@ export function biasSummary(mode: GroupMode, biases: Partial<Record<string, numb
     .join(", ");
 }
 
+/**
+ * Total appearances per group across a window, from a per-number count map.
+ *
+ * Counts mains and supplementaries together, because that is what a group bias weights:
+ * showing mains alone beside the control would understate what the setting acts on.
+ *
+ * Equal group sizes are what make these totals worth putting side by side. Decade totals
+ * cannot be compared directly, since 40-45 has six numbers to the others' nine or ten.
+ * The totals describe the window and nothing else: a group's count says nothing about
+ * what the next draw will contain.
+ */
+export function groupWindowHits(
+  mode: GroupMode,
+  counts: Map<number, number> | undefined,
+): Record<string, number> {
+  const totals = Object.fromEntries(GROUP_KEYS_BY_MODE[mode].map((key) => [key, 0]));
+  if (!counts) return totals;
+  counts.forEach((count, n) => {
+    if (!Number.isFinite(count) || count <= 0) return;
+    const key = groupKeyForNumber(mode, n);
+    if (key) totals[key] += count;
+  });
+  return totals;
+}
+
+/** What a group would hold if the window's numbers fell evenly by group size. */
+export function groupWindowExpected(
+  mode: GroupMode,
+  counts: Map<number, number> | undefined,
+): number {
+  if (!counts) return 0;
+  let total = 0;
+  counts.forEach((count, n) => {
+    if (Number.isFinite(count) && count > 0 && groupKeyForNumber(mode, n)) total += count;
+  });
+  return total / GROUP_KEYS_BY_MODE[mode].length;
+}
+
 function decadeKeyForNumber(n: number): string {
   if (n >= 1 && n <= 9) return "decade0x";
   if (n >= 10 && n <= 19) return "decade1x";

@@ -18,7 +18,7 @@ import {
 import {
   GROUP_MODES, GROUP_MODE_LABELS, GROUP_SIZE_BY_MODE, fairSharePercent,
   groupKeys, groupLabel, groupMembers, defaultBiases, anyBiasSet, biasSummary,
-  buildGroupBiasOverlap, type GroupMode,
+  groupWindowHits, groupWindowExpected, buildGroupBiasOverlap, type GroupMode,
 } from "./lib/numberGroupBias";
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
@@ -2817,6 +2817,25 @@ function AppInner(): JSX.Element {
   const wfmqyhMainNumberCounts = useMemo(
     () => buildWfmqyhNumberCounts(realFilteredHistory),
     [realFilteredHistory],
+  );
+
+  /**
+   * Window appearances per group, shown on each group's card so the bias can be set
+   * without scrolling away to find them. Mains and supplementaries together, because
+   * that is what a group bias weights; the decade cards count mains only, so the two
+   * figures are deliberately labelled differently rather than quietly disagreeing.
+   */
+  const wfmqyhAllNumberCounts = useMemo(
+    () => buildWfmqyhNumberCounts(realFilteredHistory, { includeSupp: true }),
+    [realFilteredHistory],
+  );
+  const groupWfmqyhHits = useMemo(
+    () => groupWindowHits(groupBiasMode, wfmqyhAllNumberCounts),
+    [groupBiasMode, wfmqyhAllNumberCounts],
+  );
+  const groupWfmqyhExpected = useMemo(
+    () => groupWindowExpected(groupBiasMode, wfmqyhAllNumberCounts),
+    [groupBiasMode, wfmqyhAllNumberCounts],
   );
 
   const generationConstraintBucketSummaries = useMemo(() => {
@@ -10452,10 +10471,24 @@ function AppInner(): JSX.Element {
                               background: isBoosted ? "#fffaf0" : isPunished ? "#f8fbff" : "#fcfcfc",
                             }}
                           >
-                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
                               <span style={{ fontSize: 12, fontWeight: 600, color: "#333" }}>{label}</span>
                               <span style={{ fontSize: 11, color: "#666" }}>
                                 ({groupMembers(groupBiasMode, key).join(", ")})
+                              </span>
+                              <span
+                                style={{ marginLeft: "auto", fontSize: 11, color: "#475569", whiteSpace: "nowrap",
+                                  fontVariantNumeric: "tabular-nums" }}
+                                title={`${groupWfmqyhHits[key] ?? 0} appearance${(groupWfmqyhHits[key] ?? 0) === 1 ? "" : "s"}`
+                                  + ` of ${label} across the active WFMQYH window`
+                                  + ` (${realFilteredHistory.length} draw${realFilteredHistory.length === 1 ? "" : "s"}),`
+                                  + " mains and supplementaries together, which is what this bias weights."
+                                  + ` Even by group size the window would give each group ${groupWfmqyhExpected.toFixed(1)}.`
+                                  + " These are the window's own totals and say nothing about the next draw:"
+                                  + " every number stays 8/45 whatever its group has done."}
+                              >
+                                <b style={{ fontWeight: 700, color: "#0f172a" }}>{groupWfmqyhHits[key] ?? 0}</b>
+                                <span style={{ color: "#94a3b8" }}> / {groupWfmqyhExpected.toFixed(1)} even</span>
                               </span>
                               {bias !== 0 && (
                                 <span

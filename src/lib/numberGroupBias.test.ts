@@ -5,6 +5,7 @@ import {
   GROUP_MODES, GROUP_SIZE_BY_MODE, GROUP_MODE_LABELS, fairSharePercent,
   groupKeys, groupMembers, groupLabel, groupKeyForNumber,
   defaultBiases, anyBiasSet, biasSummary, buildGroupBiasOverlap,
+  groupWindowHits, groupWindowExpected,
 } from "./numberGroupBias";
 
 describe("equal groups at both granularities", () => {
@@ -174,5 +175,61 @@ describe("the module's own claims", () => {
   it("explains why the modes are alternatives rather than a pair", () => {
     expect(src).toMatch(/never both at once/i);
     expect(src).toContain("43x");
+  });
+});
+
+describe("window hit totals per group", () => {
+  const counts = (pairs: [number, number][]) => new Map<number, number>(pairs);
+
+  it("totals the counts of the numbers in each group", () => {
+    const t = groupWindowHits("nines", counts([[1, 3], [9, 2], [10, 5], [45, 1]]));
+    expect(t.group1).toBe(5);   // 1 and 9
+    expect(t.group2).toBe(5);   // 10
+    expect(t.group5).toBe(1);   // 45
+    expect(t.group3).toBe(0);
+  });
+
+  it("totals against the active mode's boundaries", () => {
+    // 10 is in group2 under nines (10-18) but fifth2 under fives (6-10)
+    expect(groupWindowHits("nines", counts([[10, 4]])).group2).toBe(4);
+    expect(groupWindowHits("fives", counts([[10, 4]])).fifth2).toBe(4);
+    expect(groupWindowHits("fives", counts([[10, 4]])).fifth3).toBe(0);
+  });
+
+  it("returns a zero for every group when the window is empty", () => {
+    for (const mode of GROUP_MODES) {
+      const t = groupWindowHits(mode, counts([]));
+      expect(Object.keys(t).length).toBe(groupKeys(mode).length);
+      expect(Object.values(t).every((v) => v === 0)).toBe(true);
+      expect(groupWindowExpected(mode, counts([]))).toBe(0);
+    }
+  });
+
+  it("survives a missing map rather than throwing", () => {
+    expect(Object.values(groupWindowHits("fives", undefined)).every((v) => v === 0)).toBe(true);
+    expect(groupWindowExpected("fives", undefined)).toBe(0);
+  });
+
+  it("ignores numbers outside 1-45 and non-counts", () => {
+    const t = groupWindowHits("nines", counts([[0, 9], [46, 9], [100, 9], [5, 2]]));
+    expect(t.group1).toBe(2);
+    expect(Object.values(t).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(groupWindowHits("nines", counts([[5, NaN], [6, -3]])).group1).toBe(0);
+  });
+
+  it("spreads the window total evenly across the groups as the expected figure", () => {
+    const c = counts([[1, 4], [20, 4], [44, 2]]);           // 10 appearances in all
+    expect(groupWindowExpected("nines", c)).toBeCloseTo(2, 10);   // 10 / 5
+    expect(groupWindowExpected("fives", c)).toBeCloseTo(10 / 9, 10);
+  });
+
+  it("makes the totals sum to the window total, so nothing is double counted", () => {
+    const c = counts(Array.from({ length: 45 }, (_, i) => [i + 1, i + 1] as [number, number]));
+    const want = (45 * 46) / 2;
+    for (const mode of GROUP_MODES) {
+      const t = groupWindowHits(mode, c);
+      expect(Object.values(t).reduce((a, b) => a + b, 0)).toBe(want);
+      expect(groupWindowExpected(mode, c)).toBeCloseTo(want / groupKeys(mode).length, 10);
+    }
   });
 });
