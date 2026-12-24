@@ -118,17 +118,39 @@ export function groupWindowHits(
   return totals;
 }
 
-/** What a group would hold if the window's numbers fell evenly by group size. */
-export function groupWindowExpected(
+/** A group's share of the window's appearances, as a percentage. */
+export function groupWindowSharePercent(
   mode: GroupMode,
+  key: string,
   counts: Map<number, number> | undefined,
 ): number {
-  if (!counts) return 0;
-  let total = 0;
-  counts.forEach((count, n) => {
-    if (Number.isFinite(count) && count > 0 && groupKeyForNumber(mode, n)) total += count;
-  });
-  return total / GROUP_KEYS_BY_MODE[mode].length;
+  const totals = groupWindowHits(mode, counts);
+  const all = Object.values(totals).reduce((a, b) => a + b, 0);
+  return all > 0 ? ((totals[key] ?? 0) / all) * 100 : 0;
+}
+
+/** Every group of a mode is the same size, so each is entitled to the same share. */
+export function fairGroupSharePercent(mode: GroupMode): number {
+  return 100 / GROUP_KEYS_BY_MODE[mode].length;
+}
+
+/**
+ * How far a group's share typically strays from its fair share by chance alone, in percentage
+ * points, for a window of this many draws.
+ *
+ * A draw takes 8 of the 45 without replacement, so a group of `size` has a hypergeometric
+ * count per draw: variance 8 p (1 - p) (45 - 8) / (45 - 1) with p = size / 45. Over `draws`
+ * independent draws the variance adds, and the total appearances are 8 x draws.
+ *
+ * Reported so a small departure is not read as a finding. In a nine-draw window a single
+ * appearance moves a share by 1.4 points, and the typical swing is larger than that, so a
+ * group a few points off its fair share is the ordinary state of affairs.
+ */
+export function typicalSharePercentSwing(mode: GroupMode, draws: number): number {
+  if (!Number.isFinite(draws) || draws <= 0) return 0;
+  const p = GROUP_SIZE_BY_MODE[mode] / 45;
+  const perDraw = 8 * p * (1 - p) * ((45 - 8) / (45 - 1));
+  return (Math.sqrt(perDraw * draws) / (8 * draws)) * 100;
 }
 
 function decadeKeyForNumber(n: number): string {

@@ -163,17 +163,22 @@ describe("group bias control", () => {
     expect(card).toContain("corrected for how many cuts had been tried");
   });
 
-  it("shows each group's window appearances in the corner of its card", () => {
+  it("shows each group's share of the window as a percentage in its card corner", () => {
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
-    expect(card).toContain("{groupWfmqyhHits[key] ?? 0}");
-    // pushed to the right-hand end of the card's header row
+    expect(card).toContain("groupWindowSharePercent(groupBiasMode, key, wfmqyhAllNumberCounts)");
+    expect(card).toContain("{share.toFixed(1)}%");
+    // one decimal: in a nine-draw window a single appearance is worth 1.4 points, so a
+    // second decimal would advertise precision the quantity cannot have
+    expect(card).not.toContain("share.toFixed(2)");
     expect(card).toContain('marginLeft: "auto"');
   });
+
 
   it("counts supplementaries as well as mains, because that is what the bias weights", () => {
     expect(APP).toContain("buildWfmqyhNumberCounts(realFilteredHistory, { includeSupp: true })");
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
-    expect(card).toContain("mains and supplementaries together, which is what this bias weights");
+    expect(card).toContain("counting mains and supplementaries together,");
+    expect(card).toContain("which is what this bias weights.");
   });
 
   it("leaves the decade cards' mains-only counts alone", () => {
@@ -185,24 +190,38 @@ describe("group bias control", () => {
 
   it("follows the chosen granularity", () => {
     expect(APP).toContain("groupWindowHits(groupBiasMode, wfmqyhAllNumberCounts)");
-    expect(APP).toContain("groupWindowExpected(groupBiasMode, wfmqyhAllNumberCounts)");
+    expect(APP).toContain("groupWindowSharePercent(groupBiasMode, key, wfmqyhAllNumberCounts)");
+    expect(APP).toContain("fairGroupSharePercent(groupBiasMode)");
+    expect(APP).toContain("typicalSharePercentSwing(groupBiasMode, realFilteredHistory.length)");
   });
 
-  it("gives the even-split figure beside the count, so the number can be judged", () => {
+  it("shows the departure from fair share, which differs per card", () => {
+    // the fair share itself is one figure for the whole mode and belongs in the header, not
+    // repeated down every card where it reads as though it should vary
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
-    expect(card).toContain("{groupWfmqyhExpected.toFixed(1)} even");
+    expect(card).toContain("const gap = share - groupFairSharePercent;");
+    expect(card).toContain("{gap.toFixed(1)}");
+    expect(card).not.toContain("groupWfmqyhExpected.toFixed(1)} even");
   });
+
+  it("names the noise scale, so a small gap is not read as a finding", () => {
+    const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
+    expect(card).toContain("Chance alone moves a share about ${groupTypicalSwing.toFixed(1)} points");
+    expect(card).toContain("one appearance is worth");
+    expect(card).toContain("still not a finding");
+  });
+
 
   it("says in the tooltip that the totals carry no claim about the next draw", () => {
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
     // counts sitting next to a bias input invite treating a quiet group as due
-    expect(card).toContain("say nothing about the next draw");
+    expect(card).toContain("says nothing about the next draw");
     expect(card).toContain("every number stays 8/45 whatever its group has done");
   });
 
   it("names the window size, so a small window is not read as a cold group", () => {
     const card = APP.slice(APP.indexOf('aria-labelledby="group-bias-title"'), APP.indexOf('aria-labelledby="shape-bucket-quotas-title"'));
-    expect(card).toContain("across the active WFMQYH window");
+    expect(card).toContain("in the active WFMQYH window");
     expect(card).toContain("realFilteredHistory.length");
   });
 });

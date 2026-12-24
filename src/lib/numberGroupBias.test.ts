@@ -5,7 +5,8 @@ import {
   GROUP_MODES, GROUP_SIZE_BY_MODE, GROUP_MODE_LABELS, fairSharePercent,
   groupKeys, groupMembers, groupLabel, groupKeyForNumber,
   defaultBiases, anyBiasSet, biasSummary, buildGroupBiasOverlap,
-  groupWindowHits, groupWindowExpected,
+  groupWindowHits,
+  groupWindowSharePercent, fairGroupSharePercent, typicalSharePercentSwing,
 } from "./numberGroupBias";
 
 describe("equal groups at both granularities", () => {
@@ -201,13 +202,11 @@ describe("window hit totals per group", () => {
       const t = groupWindowHits(mode, counts([]));
       expect(Object.keys(t).length).toBe(groupKeys(mode).length);
       expect(Object.values(t).every((v) => v === 0)).toBe(true);
-      expect(groupWindowExpected(mode, counts([]))).toBe(0);
     }
   });
 
   it("survives a missing map rather than throwing", () => {
     expect(Object.values(groupWindowHits("fives", undefined)).every((v) => v === 0)).toBe(true);
-    expect(groupWindowExpected("fives", undefined)).toBe(0);
   });
 
   it("ignores numbers outside 1-45 and non-counts", () => {
@@ -217,19 +216,63 @@ describe("window hit totals per group", () => {
     expect(groupWindowHits("nines", counts([[5, NaN], [6, -3]])).group1).toBe(0);
   });
 
-  it("spreads the window total evenly across the groups as the expected figure", () => {
-    const c = counts([[1, 4], [20, 4], [44, 2]]);           // 10 appearances in all
-    expect(groupWindowExpected("nines", c)).toBeCloseTo(2, 10);   // 10 / 5
-    expect(groupWindowExpected("fives", c)).toBeCloseTo(10 / 9, 10);
-  });
-
   it("makes the totals sum to the window total, so nothing is double counted", () => {
     const c = counts(Array.from({ length: 45 }, (_, i) => [i + 1, i + 1] as [number, number]));
     const want = (45 * 46) / 2;
     for (const mode of GROUP_MODES) {
       const t = groupWindowHits(mode, c);
       expect(Object.values(t).reduce((a, b) => a + b, 0)).toBe(want);
-      expect(groupWindowExpected(mode, c)).toBeCloseTo(want / groupKeys(mode).length, 10);
+    }
+  });
+});
+
+describe("group shares as percentages", () => {
+  const counts = (pairs: [number, number][]) => new Map<number, number>(pairs);
+
+  it("gives a group's share of the window's appearances", () => {
+    // 72 appearances, 10 of them in 11-15: 13.888...%
+    const c = counts([[11, 4], [12, 3], [13, 3], [1, 30], [20, 32]]);
+    expect(groupWindowSharePercent("fives", "fifth3", c)).toBeCloseTo(1000 / 72, 10);
+  });
+
+  it("is zero for an empty window rather than NaN", () => {
+    expect(groupWindowSharePercent("fives", "fifth3", counts([]))).toBe(0);
+    expect(groupWindowSharePercent("nines", "group1", undefined)).toBe(0);
+  });
+
+  it("has all the groups' shares sum to 100", () => {
+    const c = counts(Array.from({ length: 45 }, (_, i) => [i + 1, (i % 4) + 1] as [number, number]));
+    for (const mode of GROUP_MODES) {
+      const total = groupKeys(mode).reduce((sum, k) => sum + groupWindowSharePercent(mode, k, c), 0);
+      expect(total).toBeCloseTo(100, 8);
+    }
+  });
+
+  it("gives the fair share from the number of groups", () => {
+    expect(fairGroupSharePercent("nines")).toBeCloseTo(20, 10);
+    expect(fairGroupSharePercent("fives")).toBeCloseTo(100 / 9, 10);
+  });
+
+  it("reports a typical swing that shrinks as the window grows", () => {
+    const small = typicalSharePercentSwing("fives", 9);
+    const large = typicalSharePercentSwing("fives", 400);
+    expect(small).toBeGreaterThan(large);
+    // a nine-draw window: one appearance is 1.39 points, and the swing exceeds it
+    expect(small).toBeGreaterThan(100 / 72);
+    expect(small).toBeCloseTo(3.396, 2);
+  });
+
+  it("scales as one over the square root of the window", () => {
+    const a = typicalSharePercentSwing("nines", 25);
+    const b = typicalSharePercentSwing("nines", 100);
+    expect(a / b).toBeCloseTo(2, 6);
+  });
+
+  it("is zero for a window with no draws", () => {
+    for (const mode of GROUP_MODES) {
+      expect(typicalSharePercentSwing(mode, 0)).toBe(0);
+      expect(typicalSharePercentSwing(mode, -1)).toBe(0);
+      expect(typicalSharePercentSwing(mode, NaN)).toBe(0);
     }
   });
 });

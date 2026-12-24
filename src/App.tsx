@@ -18,7 +18,8 @@ import {
 import {
   GROUP_MODES, GROUP_MODE_LABELS, GROUP_SIZE_BY_MODE, fairSharePercent,
   groupKeys, groupLabel, groupMembers, defaultBiases, anyBiasSet, biasSummary,
-  groupWindowHits, groupWindowExpected, buildGroupBiasOverlap, type GroupMode,
+  groupWindowHits, groupWindowSharePercent, fairGroupSharePercent,
+  typicalSharePercentSwing, buildGroupBiasOverlap, type GroupMode,
 } from "./lib/numberGroupBias";
 import { NumberConstraintSourcesSummary } from "./components/shared/NumberConstraintSourcesSummary";
 import { type NumberConstraintSource, type NumberConstraintKind, type ClearedNumberConstraintSource } from "./lib/numberConstraintSources";
@@ -2868,9 +2869,14 @@ function AppInner(): JSX.Element {
     () => groupWindowHits(groupBiasMode, wfmqyhAllNumberCounts),
     [groupBiasMode, wfmqyhAllNumberCounts],
   );
-  const groupWfmqyhExpected = useMemo(
-    () => groupWindowExpected(groupBiasMode, wfmqyhAllNumberCounts),
-    [groupBiasMode, wfmqyhAllNumberCounts],
+  const groupWfmqyhTotal = useMemo(
+    () => Object.values(groupWfmqyhHits).reduce((sum, value) => sum + value, 0),
+    [groupWfmqyhHits],
+  );
+  const groupFairSharePercent = fairGroupSharePercent(groupBiasMode);
+  const groupTypicalSwing = useMemo(
+    () => typicalSharePercentSwing(groupBiasMode, realFilteredHistory.length),
+    [groupBiasMode, realFilteredHistory.length],
   );
 
   const generationConstraintBucketSummaries = useMemo(() => {
@@ -10542,20 +10548,37 @@ function AppInner(): JSX.Element {
                               <span style={{ fontSize: 11, color: "#666" }}>
                                 ({groupMembers(groupBiasMode, key).join(", ")})
                               </span>
-                              <span
-                                style={{ marginLeft: "auto", fontSize: 11, color: "#475569", whiteSpace: "nowrap",
-                                  fontVariantNumeric: "tabular-nums" }}
-                                title={`${groupWfmqyhHits[key] ?? 0} appearance${(groupWfmqyhHits[key] ?? 0) === 1 ? "" : "s"}`
-                                  + ` of ${label} across the active WFMQYH window`
-                                  + ` (${realFilteredHistory.length} draw${realFilteredHistory.length === 1 ? "" : "s"}),`
-                                  + " mains and supplementaries together, which is what this bias weights."
-                                  + ` Even by group size the window would give each group ${groupWfmqyhExpected.toFixed(1)}.`
-                                  + " These are the window's own totals and say nothing about the next draw:"
-                                  + " every number stays 8/45 whatever its group has done."}
-                              >
-                                <b style={{ fontWeight: 700, color: "#0f172a" }}>{groupWfmqyhHits[key] ?? 0}</b>
-                                <span style={{ color: "#94a3b8" }}> / {groupWfmqyhExpected.toFixed(1)} even</span>
-                              </span>
+                              {(() => {
+                                const hits = groupWfmqyhHits[key] ?? 0;
+                                const share = groupWindowSharePercent(groupBiasMode, key, wfmqyhAllNumberCounts);
+                                const gap = share - groupFairSharePercent;
+                                const notable = groupTypicalSwing > 0 && Math.abs(gap) > groupTypicalSwing;
+                                return (
+                                  <span
+                                    style={{ marginLeft: "auto", fontSize: 11, color: "#475569", whiteSpace: "nowrap",
+                                      fontVariantNumeric: "tabular-nums" }}
+                                    title={`${label} took ${share.toFixed(1)}% of the ${groupWfmqyhTotal} number`
+                                      + ` appearance${groupWfmqyhTotal === 1 ? "" : "s"} in the active WFMQYH window`
+                                      + ` (${realFilteredHistory.length} draw${realFilteredHistory.length === 1 ? "" : "s"}),`
+                                      + ` which is ${hits} of them, counting mains and supplementaries together,`
+                                      + " which is what this bias weights."
+                                      + ` Every group is the same size, so each is entitled to ${groupFairSharePercent.toFixed(1)}%.`
+                                      + (groupTypicalSwing > 0
+                                        ? ` Chance alone moves a share about ${groupTypicalSwing.toFixed(1)} points either way`
+                                          + ` in a window this size, and one appearance is worth`
+                                          + ` ${groupWfmqyhTotal > 0 ? (100 / groupWfmqyhTotal).toFixed(1) : "0"} points,`
+                                          + ` so ${notable ? "this gap is larger than the usual swing but still not a finding" : "a gap of this size is the ordinary state of affairs"}.`
+                                        : "")
+                                      + " The share describes the window only and says nothing about the next draw:"
+                                      + " every number stays 8/45 whatever its group has done."}
+                                  >
+                                    <b style={{ fontWeight: 700, color: "#0f172a" }}>{share.toFixed(1)}%</b>
+                                    <span style={{ color: gap > 0 ? "#8a5a00" : gap < 0 ? "#1d4ed8" : "#94a3b8" }}>
+                                      {" "}{gap > 0 ? "+" : ""}{gap.toFixed(1)}
+                                    </span>
+                                  </span>
+                                );
+                              })()}
                               {bias !== 0 && (
                                 <span
                                   style={{
