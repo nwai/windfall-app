@@ -171,7 +171,7 @@ import {
 } from "./generateCandidates";
 import { computeOddEvenRatioOptions } from "./lib/oddEvenRatios";
 import { buildOddEvenRatioFeasibility, describeOddEvenRatioFeasibility } from "./lib/oddEvenRatioFeasibility";
-import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
+import { buildMonthlyBucketQuotaRule, drawMeetsMonthlyQuotas } from "./lib/monthlyBucketQuotas";
 import { useGenerateWorker, serializeMonthlyBuckets, serializeTrendMap } from "./hooks/useGenerateWorker";
 import { usePlanningDrawContext } from "./hooks/usePlanningDrawContext";
 import TerminalShapeQuotaControls from "./components/TerminalShapeQuotaControls";
@@ -2314,11 +2314,11 @@ function AppInner(): JSX.Element {
 
   /** Acceptance Needs and MiAN counts as caps on the six played numbers. */
   const monthlyEntryCapRule = useMemo(
-    () => buildMonthlyEntryCapRule(monthlyConstraintPayload?.constraints),
+    () => buildMonthlyBucketQuotaRule(monthlyConstraintPayload?.constraints),
     [monthlyConstraintPayload],
   );
   const mianEntryCapRule = useMemo(
-    () => buildMonthlyEntryCapRule(effectiveMianCounts),
+    () => buildMonthlyBucketQuotaRule(effectiveMianCounts),
     [effectiveMianCounts],
   );
 
@@ -5305,23 +5305,23 @@ function AppInner(): JSX.Element {
   }
 
   /**
-   * Acceptance Needs read as caps on the six numbers actually played. A selection can describe a
-   * whole draw (up to eight numbers) while an entry plays six of them, so the clicked counts are
-   * ceilings rather than floors. See lib/monthlyEntryCaps.ts for the rule.
+   * Acceptance Needs read as minimums over the eight numbers a draw supplies. The counts come
+   * from a panel describing a whole draw, and candidates are built as eight numbers, so the
+   * check covers mains and supplementaries together. See lib/monthlyBucketQuotas.ts.
    */
   function meetsMonthlyConstraints(candidate: CandidateSet): boolean {
     if (monthlyOriginEnabled && !matchesMonthlyOriginMix(monthlyOriginProfile, [...candidate.main, ...candidate.supp])) return false;
     if (!monthlyConstraintPayload) return true;
     const { buckets } = monthlyConstraintPayload;
-    return entryMeetsMonthlyCaps(candidate.main, buckets, monthlyEntryCapRule);
+    return drawMeetsMonthlyQuotas([...candidate.main, ...candidate.supp], buckets, monthlyEntryCapRule);
   }
 
-  /** MiAN counts, read as caps on the played six for the same reason as above. */
+  /** MiAN counts, read as minimums over the drawn eight for the same reason as above. */
   function meetsAcceptanceNeeds(candidate: CandidateSet): boolean {
     if (!acceptanceNeedsEnabled) return true;
     const buckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null;
     if (!buckets) return true; // no bucket data available — skip filter
-    return entryMeetsMonthlyCaps(candidate.main, buckets, mianEntryCapRule);
+    return drawMeetsMonthlyQuotas([...candidate.main, ...candidate.supp], buckets, mianEntryCapRule);
   }
 
   /** Compute hard-exclusion numbers for MiAN: numbers in buckets where required count is 0 */
@@ -6274,7 +6274,8 @@ function AppInner(): JSX.Element {
       fillScope: (monthlyOriginEnabled ? "draw" : "entry") as "draw" | "entry",
       constraints: bucketCoveragePlannerCounts,
       buckets: bucketCoveragePlannerBuckets,
-      allowShortfall: true,
+      // Minimums are enforced; an unmeetable selection is reported by the generator instead.
+      allowShortfall: false,
       boostPenalize: monthlyConstructiveEnabled ? monthlyConstraintPayload?.boostPenalize ?? false : false,
       selectedNumbersByBucket: monthlyConstructiveEnabled ? monthlyConstraintPayload?.selectedNumbersByBucket : undefined,
       selectedNumberBiasEnabled: monthlyConstructiveEnabled ? monthlyConstraintPayload?.selectedNumberBiasEnabled : false,
@@ -6288,7 +6289,8 @@ function AppInner(): JSX.Element {
     const monthlyBucketOptions = activeMonthlyBucketOptions ? activeMonthlyBucketOptions : latestNeighbourSupportEnabled ? {
       constraints: zeroMonthlyFrequencyConstraints(),
       buckets: latestNeighbourMonthlyBuckets,
-      allowShortfall: true,
+      // Minimums are enforced; an unmeetable selection is reported by the generator instead.
+      allowShortfall: false,
       boostPenalize: false,
     } : undefined;
 
@@ -6765,7 +6767,8 @@ function AppInner(): JSX.Element {
       fillScope: "entry" as const,
       constraints: monthlyOverride.constraints,
       buckets: monthlyOverride.buckets,
-      allowShortfall: true,
+      // Minimums are enforced; an unmeetable selection is reported by the generator instead.
+      allowShortfall: false,
       boostPenalize: false,
       bucketCoveragePlanner: {
         enabled: bucketCoveragePlannerEnabled,
@@ -6780,7 +6783,8 @@ function AppInner(): JSX.Element {
       fillScope: (monthlyOriginEnabled ? "draw" : "entry") as "draw" | "entry",
       constraints: bucketCoveragePlannerCounts,
       buckets: bucketCoveragePlannerBuckets,
-      allowShortfall: true,
+      // Minimums are enforced; an unmeetable selection is reported by the generator instead.
+      allowShortfall: false,
       boostPenalize: monthlyConstructiveEnabled ? monthlyConstraintPayload?.boostPenalize ?? false : false,
       selectedNumbersByBucket: monthlyConstructiveEnabled ? monthlyConstraintPayload?.selectedNumbersByBucket : undefined,
       selectedNumberBiasEnabled: monthlyConstructiveEnabled ? monthlyConstraintPayload?.selectedNumberBiasEnabled : false,
@@ -6794,7 +6798,8 @@ function AppInner(): JSX.Element {
     const monthlyBucketOptions = activeMonthlyBucketOptions ? activeMonthlyBucketOptions : latestNeighbourSupportEnabled ? {
       constraints: zeroMonthlyFrequencyConstraints(),
       buckets: latestNeighbourMonthlyBuckets,
-      allowShortfall: true,
+      // Minimums are enforced; an unmeetable selection is reported by the generator instead.
+      allowShortfall: false,
       boostPenalize: false,
     } : undefined;
 
@@ -7077,7 +7082,8 @@ function AppInner(): JSX.Element {
           fillScope: "entry" as const,
           constraints: mix.counts,
           buckets: request.buckets,
-          allowShortfall: true,
+          // Minimums are enforced; an unmeetable selection is reported by the generator instead.
+      allowShortfall: false,
           boostPenalize: false,
           bucketCoveragePlanner: {
             enabled: bucketCoveragePlannerEnabled,

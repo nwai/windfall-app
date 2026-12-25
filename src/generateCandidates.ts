@@ -1,6 +1,9 @@
 import { CandidateSet, Draw, Knobs } from "./types";
 import { groupKeys, groupKeyForNumber, type GroupMode } from "./lib/numberGroupBias";
-import { buildMonthlyEntryCapRule, entryMeetsMonthlyCaps } from "./lib/monthlyEntryCaps";
+import {
+  buildMonthlyBucketQuotaRule, drawMeetsMonthlyQuotas, monthlyQuotaShortfalls,
+  monthlyQuotasSatisfiable,
+} from "./lib/monthlyBucketQuotas";
 import {
   CompositionQuotaCollector, buildTerminalShapeQuotas, compositionFeasibleCount,
   terminalRepetitionShape, terminalShapeSelectionError, applyCompositionQuotas,
@@ -819,8 +822,13 @@ export function generateCandidates(
   }
 
   /** Whether the monthly counts describe the six played numbers or a whole eight-number draw. */
-  const monthlyFillScope = monthlyBucketOptions?.fillScope ?? "entry";
-  const monthlySlots = monthlyFillScope === "draw" ? 8 : 6;
+  /**
+   * The counts come from the Monthly Draws Summary, which describes a whole draw, so the fill
+   * works across all eight numbers and may use the supplementary slots. It used to work on the
+   * six mains alone, which made a selection totalling more than six unreachable and silently
+   * short; see lib/monthlyBucketQuotas.ts for the reversal and its reason.
+   */
+  const monthlySlots = 8;
 
   const bucketCoveragePreview = analyzeBucketCoveragePlanner({
     enabled: !!monthlyBucketOptions?.bucketCoveragePlanner?.enabled,
@@ -960,9 +968,23 @@ export function generateCandidates(
     );
   }
   /** Acceptance Needs read as caps on the six played numbers; not used in draw scope. */
-  const monthlyEntryCapRule = monthlyBucketOptions?.constraints && monthlyFillScope === "entry"
-    ? buildMonthlyEntryCapRule(monthlyBucketOptions.constraints)
+  const monthlyQuotaShortfallTotals: Partial<Record<MonthlyBucketKey, number>> = {};
+  let monthlyQuotaShortfallKept = 0;
+  const monthlyQuotaRule = monthlyBucketOptions?.constraints
+    ? buildMonthlyBucketQuotaRule(monthlyBucketOptions.constraints)
     : null;
+  /** When set, a candidate short of the clicked minimums is kept and counted rather than rejected. */
+  const monthlyAllowShortfallRequested = monthlyBucketOptions?.allowShortfall === true;
+  /**
+   * A selection can ask for something no draw could satisfy - more than eight in total, or more
+   * from a bucket than the bucket holds. Enforcing a minimum that cannot be met would return
+   * nothing and look like a broken generator, which is what the caps workaround was avoiding.
+   * So an impossible selection is reported in the trace and not enforced; a possible one is.
+   */
+  const monthlyQuotaSatisfiable = monthlyQuotaRule && monthlyBucketOptions?.buckets
+    ? monthlyQuotasSatisfiable(monthlyBucketOptions.buckets, monthlyQuotaRule, fullExcludedSet)
+    : true;
+  const monthlyAllowShortfall = monthlyAllowShortfallRequested || !monthlyQuotaSatisfiable;
   const monthlySelectedNumbersByBucket = monthlyBucketOptions?.selectedNumbersByBucket;
   const monthlySelectedNumberBiasEnabled = !!monthlyBucketOptions?.selectedNumberBiasEnabled && !!monthlySelectedNumbersByBucket;
   if (monthlySelectedNumberBiasEnabled && monthlySelectedNumbersByBucket) {
@@ -1050,7 +1072,7 @@ export function generateCandidates(
     needed: number,
     seededMains: readonly number[],
     buckets: MonthlyBucketSets,
-    rule: ReturnType<typeof buildMonthlyEntryCapRule>,
+    rule: ReturnType<typeof buildMonthlyBucketQuotaRule>,
   ): number[] => {
     if (needed <= 0) return [];
     const used = {} as Record<MonthlyBucketKey, number>;
@@ -1059,7 +1081,9 @@ export function generateCandidates(
     }
     const allows = (n: number) => MONTHLY_BUCKET_KEYS.every((key) => {
       if (!buckets[key]?.has(n)) return true;
-      if (rule.caps[key] > 0) return used[key] < rule.caps[key];
+      // Used only when the selection fills a whole draw, where each minimum is also a ceiling:
+      // taking an extra from one bucket necessarily leaves another short.
+      if (rule.required[key] > 0) return used[key] < rule.required[key];
       return !rule.clickedBucketsOnly;
     });
     const picked: number[] = [];
@@ -1272,17 +1296,15 @@ export function generateCandidates(
     // Constructive bucket fill (monthly) — pick as many as available up to requested counts
     if (monthlyBucketOptions?.constraints && monthlyBucketOptions?.buckets) {
       const { constraints, buckets } = monthlyBucketOptions;
-      // In entry scope, Acceptance Needs describes a whole draw (up to eight numbers) while an
-      // entry plays six, so the fill works on the mains only, never spills into the supplementary
-      // slots, and treats the clicked counts as ceilings (see lib/monthlyEntryCaps.ts). Draw scope
-      // keeps the original eight-slot behaviour for the Monthly Origin replay.
-      const drawScope = monthlyFillScope === "draw";
+      // Acceptance Needs describes a whole draw, so the fill works across all eight numbers and
+      // uses the supplementary slots once the six mains are taken. Confining it to the mains made
+      // any selection totalling more than six silently short of what it asked for.
       const maxSlots = monthlySlots;
       const tryFill = (bucketKey: MonthlyBucketKey, needed: number) => {
         if (needed <= 0) return;
-        const usedSlots = drawScope ? main.length + supp.length : main.length;
+        const usedSlots = main.length + supp.length;
         if (usedSlots >= maxSlots) return;
-        const scopeNumbers = drawScope ? [...main, ...supp] : main;
+        const scopeNumbers = [...main, ...supp];
         const currentBucketHits = scopeNumbers.filter((n) => buckets[bucketKey].has(n)).length;
         const remainingNeed = Math.max(0, needed - currentBucketHits);
         if (remainingNeed <= 0) return;
@@ -1309,16 +1331,15 @@ export function generateCandidates(
         }
         for (const n of picks) {
           if (main.length < 6) main.push(n);
-          else if (drawScope && supp.length < 2) supp.push(n);
+          else if (supp.length < 2) supp.push(n);
         }
       };
-      // In entry scope a selection totalling more than six cannot all be played, so which buckets
-      // lose numbers must vary between candidates: a fixed key order would always drop the same
-      // buckets and every line would carry the same shape. Draw scope fills every bucket, so the
-      // order makes no difference and the original sequence is kept.
+      // A selection totalling more than eight cannot all be drawn, so which buckets lose numbers
+      // must vary between candidates: a fixed key order would always drop the same buckets and
+      // every candidate would carry the same shape. Within eight the order makes no difference.
       const fillOrder = MONTHLY_BUCKET_KEYS.filter((key) => (constraints[key] ?? 0) > 0);
       const constraintTotal = fillOrder.reduce((sum, key) => sum + (constraints[key] ?? 0), 0);
-      if (!drawScope && constraintTotal > maxSlots) {
+      if (constraintTotal > maxSlots) {
         for (let i = fillOrder.length - 1; i > 0; i--) {
           const j = Math.floor(rng() * (i + 1));
           [fillOrder[i], fillOrder[j]] = [fillOrder[j], fillOrder[i]];
@@ -1336,7 +1357,7 @@ export function generateCandidates(
       const seededHits = main.filter((n) => strictDroughtQuotaSet.has(n)).length;
       const remainingNeeded = strictDroughtQuotaMin - seededHits;
       if (remainingNeeded > 0) {
-        const availableSlots = monthlySlots - (monthlyFillScope === "draw" ? main.length + supp.length : main.length);
+        const availableSlots = monthlySlots - (main.length + supp.length);
         if (availableSlots < remainingNeeded) {
           stats.strictDroughtQuota++;
           continue;
@@ -1349,7 +1370,7 @@ export function generateCandidates(
         }
         for (const n of strictPicks) {
           if (main.length < 6) main.push(n);
-          else if (monthlyFillScope === "draw" && supp.length < 2) supp.push(n);
+          else if (supp.length < 2) supp.push(n);
         }
       }
     }
@@ -1358,7 +1379,7 @@ export function generateCandidates(
       const seededHits = main.filter((n) => empiricalDroughtQuotaSet.has(n)).length;
       const remainingNeeded = empiricalDroughtQuotaMin - seededHits;
       if (remainingNeeded > 0) {
-        const availableSlots = monthlySlots - (monthlyFillScope === "draw" ? main.length + supp.length : main.length);
+        const availableSlots = monthlySlots - (main.length + supp.length);
         if (availableSlots < remainingNeeded) {
           stats.empiricalDroughtQuota++;
           continue;
@@ -1371,7 +1392,7 @@ export function generateCandidates(
         }
         for (const n of empiricalPicks) {
           if (main.length < 6) main.push(n);
-          else if (monthlyFillScope === "draw" && supp.length < 2) supp.push(n);
+          else if (supp.length < 2) supp.push(n);
         }
       }
     }
@@ -1509,8 +1530,8 @@ export function generateCandidates(
         // already at its ceiling. Drawing the whole remainder from an unrestricted pool and
         // rejecting afterwards wastes nearly every attempt once the caps are tight, which makes a
         // working constraint look like a broken generator.
-        const drawnMain = monthlyEntryCapRule && monthlyBucketOptions?.buckets
-          ? drawMainsWithinMonthlyCaps(restPool, mainSlots, main, monthlyBucketOptions.buckets, monthlyEntryCapRule)
+        const drawnMain = monthlyQuotaRule?.clickedBucketsOnly && monthlyBucketOptions?.buckets
+          ? drawMainsWithinMonthlyCaps(restPool, mainSlots, main, monthlyBucketOptions.buckets, monthlyQuotaRule)
           : drawWeightedUnique(restPool, mainSlots, true);
         main = [...main, ...drawnMain];
       }
@@ -1527,12 +1548,23 @@ export function generateCandidates(
     main.sort((a, b) => a - b);
     supp.sort((a, b) => a - b);
 
-    // The played six must sit inside the Acceptance Needs caps. Construction aims for this, but a
-    // planner pick, a forced number or a drought quota can still push a bucket over its ceiling.
-    if (monthlyEntryCapRule && monthlyBucketOptions?.buckets
-      && !entryMeetsMonthlyCaps(main, monthlyBucketOptions.buckets, monthlyEntryCapRule)) {
-      stats.monthlyCaps++;
-      continue;
+    // The eight numbers must meet every clicked minimum. Construction aims for this, but a forced
+    // number, a drought quota or an exhausted bucket can still leave it short, and a shortfall that
+    // goes unreported is what made the counts look like they were being ignored.
+    if (monthlyQuotaRule && !monthlyQuotaRule.inactive && monthlyBucketOptions?.buckets) {
+      const all8 = [...main, ...supp];
+      if (!drawMeetsMonthlyQuotas(all8, monthlyBucketOptions.buckets, monthlyQuotaRule)) {
+        const short = monthlyQuotaShortfalls(all8, monthlyBucketOptions.buckets, monthlyQuotaRule);
+        for (const [key, amount] of Object.entries(short)) {
+          monthlyQuotaShortfallTotals[key as MonthlyBucketKey] =
+            (monthlyQuotaShortfallTotals[key as MonthlyBucketKey] ?? 0) + Math.abs(amount);
+        }
+        if (!monthlyAllowShortfall) {
+          stats.monthlyCaps++;
+          continue;
+        }
+        monthlyQuotaShortfallKept += 1;
+      }
     }
 
     if (suppExcludedSet.size > 0 && supp.some(n => suppExcludedSet.has(n))) {
@@ -1945,6 +1977,32 @@ export function generateCandidates(
       : `${bucketCoverageAcceptedSignatures.size} accepted sampled coverage signature${bucketCoverageAcceptedSignatures.size === 1 ? "" : "s"}`;
     traceSetter(
       `[TRACE] Bucket Coverage Planner results: mode ${bucketCoveragePreview.mode}; planned attempts ${bucketCoveragePlannedAttempts}; ${coverageText}; planner fallbacks ${bucketCoverageFallbacks}. Final filters can still reduce coverage.`
+    );
+  }
+  if (monthlyQuotaRule && !monthlyQuotaRule.inactive) {
+    const shortfalls = Object.entries(monthlyQuotaShortfallTotals)
+      .filter(([, amount]) => (amount ?? 0) > 0)
+      .map(([key, amount]) => `${key}:${amount}`);
+    traceSetter(
+      `[TRACE] Acceptance Needs minimums over the drawn eight: required `
+      + MONTHLY_BUCKET_KEYS.filter((key) => monthlyQuotaRule.required[key] > 0)
+        .map((key) => `${key}>=${monthlyQuotaRule.required[key]}`).join(" ")
+      + `; clicked total ${monthlyQuotaRule.clickedTotal} of 8`
+      + (monthlyQuotaRule.clickedBucketsOnly
+        ? "; the selection fills a whole draw, so every number must come from a clicked bucket and each minimum is also a ceiling"
+        : "; unclicked buckets stay open")
+      + (shortfalls.length
+        ? `; candidates rejected or kept short by bucket: ${shortfalls.join(", ")}`
+        : "; no candidate fell short of a minimum")
+      + (monthlyQuotaSatisfiable
+        ? ""
+        : "; THIS SELECTION CANNOT BE MET: it asks for more than eight numbers in total, or for more"
+          + " from a bucket than that bucket holds after exclusions, so the minimums are reported"
+          + " rather than enforced and the candidates below fall short of what was asked")
+      + (monthlyAllowShortfall
+        ? `; shortfall allowed, ${monthlyQuotaShortfallKept} kept short`
+        : "; shortfall rejected")
+      + ". Minimums shape which candidates are produced, never the chance of any number being drawn.",
     );
   }
   if (strictDroughtQuotaOptions?.enabled) {
