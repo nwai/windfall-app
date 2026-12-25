@@ -1153,11 +1153,8 @@ export function generateCandidates(
   const suppExcludedSet = new Set((suppExcludedNumbers ?? []).filter(
     n => Number.isInteger(n) && n >= 1 && n <= 45,
   ));
-  const suppDrawPool = suppExcludedSet.size > 0
-    ? suppBasePool.filter(n => !suppExcludedSet.has(n))
-    : suppBasePool;
   if (suppExcludedSet.size > 0) {
-    traceSetter(`[TRACE] Supp-only exclusions: ${[...suppExcludedSet].sort((a, b) => a - b).join(", ")} barred from the two supplementary slots, still available to the played six; ${suppDrawPool.length} numbers remain for supp slots. Manual setting: a number is a supplementary with chance 2/45 in every draw regardless of what it did earlier.`);
+    traceSetter(`[TRACE] Supp-only exclusions: ${[...suppExcludedSet].sort((a, b) => a - b).join(", ")} barred from the two supplementary slots, still available to the played six. The eight numbers are now drawn from one pool, so the bar is enforced by rejecting a candidate that lands a barred number in a supp slot rather than by withholding it from a separate supplementary pool. Manual setting: a number is a supplementary with chance 2/45 in every draw regardless of what it did earlier.`);
   }
 
   const exactNeighbourPlan = latestNeighbourExactCounts
@@ -1453,7 +1450,8 @@ export function generateCandidates(
       }
       if (main.length < 6) { stats.exclusions++; continue; }
       const usedSet = new Set([...main, ...supp]);
-      const suppPool = suppDrawPool.filter(n => !usedSet.has(n));
+      // same pool as the mains: the supplementaries are two of the same eight
+      const suppPool = suppBasePool.filter(n => !usedSet.has(n));
       supp = [...supp, ...drawWeightedUnique(suppPool, 2 - supp.length, true)];
       if (supp.length < 2) { stats.exclusions++; continue; }
     } else if (digitWidthTargets.enabled && digitWidthTargets.scope === "mainAndSupp") {
@@ -1486,7 +1484,9 @@ export function generateCandidates(
 
         const candidateMain = [...main, ...drawnMain];
         const usedAfterMain = new Set([...candidateMain, ...supp]);
-        const suppPool = suppDrawPool.filter((n) => !usedAfterMain.has(n));
+        // part of the same eight, so the same pool as the mains; which two end up as
+        // supplementaries is decided by the split below, not by a pool of their own
+        const suppPool = suppBasePool.filter((n) => !usedAfterMain.has(n));
         const drawnSupp = drawDigitWidthConstrainedUnique(
           suppPool,
           suppSingleDigitsNeeded,
@@ -1537,9 +1537,10 @@ export function generateCandidates(
       }
       if (main.length < 6) { stats.exclusions++; continue; }
 
-      // Build supp pool (exclude already used; static exclusions already removed in suppBasePool)
+      // The last two numbers of the eight, drawn from the same pool as the mains. Which two of
+      // the eight are the supplementaries is decided by the split below.
       const usedSet = new Set([...main, ...supp]);
-      const suppPool = suppDrawPool.filter(n => !usedSet.has(n));
+      const suppPool = suppBasePool.filter(n => !usedSet.has(n));
       const drawnSupp = drawWeightedUnique(suppPool, 2 - supp.length, true);
       supp = [...supp, ...drawnSupp];
       if (supp.length < 2) { stats.exclusions++; continue; }
@@ -1945,7 +1946,7 @@ export function generateCandidates(
     );
   }
   if (suppExcludedSet.size > 0 && stats.suppExcluded > 0) {
-    traceSetter(`[TRACE] Supp-only exclusions: rejected ${stats.suppExcluded} row(s) that put a barred number in a supp slot. Only the exact-count neighbour mode builds supp slots that way; every other path draws supps from the restricted pool.`);
+    traceSetter(`[TRACE] Supp-only exclusions: rejected ${stats.suppExcluded} row(s) that put a barred number in a supp slot. Every path now draws all eight numbers from one pool, so the bar is enforced here rather than by a separate supplementary pool.`);
   }
   if (neighbourProfilePlan) {
     const accepted = Object.entries(neighbourProfileQuotaCounts)

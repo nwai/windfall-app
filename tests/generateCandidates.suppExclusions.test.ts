@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { generateCandidates } from "../src/generateCandidates";
 import { seededRandom } from "../src/lib/settingsTransparency";
 import type { Draw, Knobs } from "../src/types";
@@ -45,7 +47,11 @@ describe("supplementary-only exclusions", () => {
     const inMains = result.candidates.some(row => row.main.some(n => barred.includes(n)));
     expect(inMains).toBe(true);
     expect(trace).toContain("barred from the two supplementary slots, still available to the played six");
-    expect(trace).toContain("41 numbers remain for supp slots");
+    // There is no longer a separate supplementary pool to report a size for: all eight numbers
+    // come from one pool, so the bar is enforced by rejecting a candidate that breaks it.
+    expect(trace).toContain("drawn from one pool");
+    expect(trace).toContain("enforced by rejecting a candidate");
+    expect(trace).not.toContain("numbers remain for supp slots");
     // The trace states the arithmetic rather than implying the bar improves anything.
     expect(trace).toContain("chance 2/45 in every draw regardless of what it did earlier");
   });
@@ -93,5 +99,28 @@ describe("supplementary-only exclusions", () => {
     // Forced into mains and barred from supps are compatible instructions, not a contradiction.
     expect(result.candidates.every(row => row.main.includes(7))).toBe(true);
     expect(result.candidates.every(row => !row.supp.includes(7))).toBe(true);
+  });
+
+  it("draws all eight numbers from one pool, with no separate supplementary pool", () => {
+    // Kono: "I do want the 2 supps to come from a generated pool of 8. There shouldn't be a
+    // separate pool for the supplementary numbers." Every branch of the generator now fills the
+    // supp slots from the same pool as the mains; suppDrawPool is gone.
+    const src = readFileSync(resolve(process.cwd(), "src/generateCandidates.ts"), "utf8");
+    expect(src).not.toContain("suppDrawPool");
+    const suppPoolLines = [...src.matchAll(/const suppPool = (\w+)\.filter/g)].map((m) => m[1]);
+    expect(suppPoolLines.length).toBeGreaterThanOrEqual(2);
+    for (const source of suppPoolLines) expect(source).toBe("suppBasePool");
+  });
+
+  it("still bars a number from the supp slots, now by rejection rather than by a pool", () => {
+    const barred = [3, 5, 7];
+    const { result, trace } = run(40, barred);
+    expect(result.candidates.length).toBeGreaterThan(0);
+    for (const row of result.candidates) {
+      expect(row.supp.some((n) => barred.includes(n))).toBe(false);
+      // and the barred numbers are still reachable by the played six
+      expect([...row.main, ...row.supp]).toHaveLength(8);
+    }
+    expect(trace).toContain("barred from the two supplementary slots");
   });
 });
