@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { zeroMonthlyFrequencyConstraints } from "../src/lib/monthlyCountsGate";
 
 const readAppSource = () => readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
 
@@ -8,7 +9,13 @@ describe("Monthly acceptance-needs MiAN wiring", () => {
   it("keeps MiAN counts at zero while disabled and syncs only selected Acceptance needs", () => {
     const appSource = readAppSource();
 
-    expect(appSource).toContain("const zeroMonthlyFrequencyConstraints = (): MonthlyFrequencyConstraints =>");
+    // The helper now lives in src/lib/monthlyCountsGate.ts, which owns the gate that
+    // decides whether monthly minimums reach the generator; App imports it instead of
+    // keeping a second copy. Assert that App still reaches it, and - stronger than the
+    // source-text match this replaces - that it does return all zeros.
+    expect(appSource).toContain("zeroMonthlyFrequencyConstraints,");
+    expect(appSource).toContain('from "./lib/monthlyCountsGate"');
+    expect(Object.values(zeroMonthlyFrequencyConstraints())).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(appSource).toContain("if (!acceptanceNeedsEnabled) {");
     expect(appSource).toContain("setAcceptanceNeedsCounts((previous) =>");
     expect(appSource).toContain("monthlyFrequencyConstraintsSignature(previous)");

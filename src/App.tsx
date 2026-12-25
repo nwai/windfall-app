@@ -274,6 +274,14 @@ import { NextHotBlocksPanel } from "./components/NextHotBlocksPanel";
 import { TattslottoTicketGridReplayPanel } from "./components/TattslottoTicketGridReplayPanel";
 import UndrawnPatternsPanel from "./components/UndrawnPatternsPanel";
 import MonthlyOverlapPanel from "./components/MonthlyOverlapPanel";
+import {
+  MONTHLY_FREQUENCY_KEYS,
+  zeroMonthlyFrequencyConstraints,
+  maxMonthlyFrequencyConstraints,
+  formatMonthlyConstraintCountsForTrace,
+  resolveMonthlyCountsGate,
+  describeMonthlyCountsGate,
+} from "./lib/monthlyCountsGate";
 import MonthlyDrawsSummaryPanel, { MONTHLY_DRAWS_STAGE_IDM_TARGET_ID, type AppliedBucketMixTarget, type MonthlyConstraintPayload, type MonthlyFrequencyConstraints, type MonthlyBucketSets, type MonthlyIdealDrawState, type StageIdealDrawState } from "./components/MonthlyDrawsSummaryPanel";
 import { computeIdealMonthlyDraw, type MonthlyBucketKey } from "./lib/monthlyDrawSummary";
 import MonthlyBucketTransitionLabPanel from "./components/MonthlyBucketTransitionLabPanel";
@@ -924,10 +932,6 @@ const formatTraceNumberPreview = (numbers: readonly number[], limit = 18): strin
   return sorted.length > limit ? `${preview}, +${sorted.length - limit} more` : preview;
 };
 
-const formatMonthlyConstraintCountsForTrace = (counts: MonthlyFrequencyConstraints): string => (
-  `0x>=${counts.undrawn} 1x>=${counts.times1} 2x>=${counts.times2} 3x>=${counts.times3} 4x>=${counts.times4} 5x>=${counts.times5} 6x>=${counts.times6} 7x>=${counts.times7} 8x+>=${counts.times8}`
-);
-
 const formatGenerationTraceLines = (options: {
   label: string;
   requested: number;
@@ -1089,30 +1093,6 @@ const DroughtQuotaCountReplayRows: React.FC<{ rows: DroughtQuotaCountSummary[] }
   );
 };
 
-const zeroMonthlyFrequencyConstraints = (): MonthlyFrequencyConstraints => ({
-  undrawn: 0,
-  times1: 0,
-  times2: 0,
-  times3: 0,
-  times4: 0,
-  times5: 0,
-  times6: 0,
-  times7: 0,
-  times8: 0,
-});
-
-const MONTHLY_FREQUENCY_KEYS: (keyof MonthlyFrequencyConstraints)[] = [
-  "undrawn",
-  "times1",
-  "times2",
-  "times3",
-  "times4",
-  "times5",
-  "times6",
-  "times7",
-  "times8",
-];
-
 const MONTHLY_FREQUENCY_SHORT_LABELS: Record<keyof MonthlyFrequencyConstraints, string> = {
   undrawn: "0x",
   times1: "1x",
@@ -1123,19 +1103,6 @@ const MONTHLY_FREQUENCY_SHORT_LABELS: Record<keyof MonthlyFrequencyConstraints, 
   times6: "6x",
   times7: "7x",
   times8: "8x+",
-};
-
-const maxMonthlyFrequencyConstraints = (
-  ...constraints: (MonthlyFrequencyConstraints | null | undefined)[]
-): MonthlyFrequencyConstraints => {
-  const merged = zeroMonthlyFrequencyConstraints();
-  for (const constraint of constraints) {
-    if (!constraint) continue;
-    for (const key of MONTHLY_FREQUENCY_KEYS) {
-      merged[key] = Math.max(merged[key], Math.max(0, constraint[key] ?? 0));
-    }
-  }
-  return merged;
 };
 
 const monthlyFrequencyConstraintsSignature = (constraints: MonthlyFrequencyConstraints | null | undefined): string => (
@@ -3235,18 +3202,19 @@ function AppInner(): JSX.Element {
     () => Array.from(new Set([...generationExcludedNumbers, ...sde1Exclusions, ...hc3Exclusions])).sort((a, b) => a - b),
     [generationExcludedNumbers, hc3Exclusions, sde1Exclusions]
   );
-  const bucketCoveragePlannerCounts = useMemo(() => (
-    maxMonthlyFrequencyConstraints(
-      monthlyConstructiveEnabled ? monthlyConstraintPayload?.constraints : null,
-      acceptanceNeedsEnabled ? effectiveMianCounts : null,
-      monthlyOriginCounts,
-    )
-  ), [acceptanceNeedsEnabled, effectiveMianCounts, monthlyConstraintPayload, monthlyConstructiveEnabled, monthlyOriginCounts]);
-  const bucketCoveragePlannerCountTotal = useMemo(
-    () => MONTHLY_FREQUENCY_KEYS.reduce((sum, key) => sum + Math.max(0, bucketCoveragePlannerCounts[key] ?? 0), 0),
-    [bucketCoveragePlannerCounts],
-  );
   const bucketCoveragePlannerBuckets = monthlyOriginEnabled ? monthlyOriginProfile.currentBuckets : monthlyConstraintPayload?.buckets ?? monthlyBucketSetsAlways ?? null;
+  // Single source of truth for "do monthly minimums actually reach the generator".
+  // Both generation call sites and the receipt read this; nothing re-derives it.
+  const monthlyCountsGate = useMemo(() => resolveMonthlyCountsGate({
+    construction: monthlyConstructiveEnabled ? monthlyConstraintPayload?.constraints : null,
+    acceptanceNeeds: acceptanceNeedsEnabled ? effectiveMianCounts : null,
+    monthlyOrigin: monthlyOriginCounts,
+    buckets: bucketCoveragePlannerBuckets,
+    fillScope: monthlyOriginEnabled ? "draw" : "entry",
+  }), [acceptanceNeedsEnabled, bucketCoveragePlannerBuckets, effectiveMianCounts, monthlyConstraintPayload,
+    monthlyConstructiveEnabled, monthlyOriginCounts, monthlyOriginEnabled]);
+  const bucketCoveragePlannerCounts = monthlyCountsGate.counts;
+  const bucketCoveragePlannerCountTotal = monthlyCountsGate.total;
   const bucketCoveragePlannerPoolSize = rwr45Enabled
     ? RWR45_CANDIDATE_COUNT
     : numCandidates * Math.max(1, overgenFactor);
@@ -5492,7 +5460,7 @@ function AppInner(): JSX.Element {
     ? [...new Set(terminalPlanPreview.cells.filter(cell => !selectedRatios.length || selectedRatios.includes(cell.ratio)).map(cell => cell.shape))] : undefined,
   [terminalPlanPreview, selectedRatios]);
 
-  const latestNeighbourUsesConstructiveBuckets = bucketCoveragePlannerCountTotal > 0 && !!bucketCoveragePlannerBuckets;
+  const latestNeighbourUsesConstructiveBuckets = monthlyCountsGate.open;
   const latestNeighbourAnalysisBuckets = latestNeighbourUsesConstructiveBuckets ? bucketCoveragePlannerBuckets : dgaEffectiveMonthlyBuckets;
   const latestNeighbourPlanningLast = planningDrawContext.isPlanningLastDraw;
   const latestNeighbourExactPreview = useMemo(() => {
@@ -6268,12 +6236,12 @@ function AppInner(): JSX.Element {
 
     const monthEndCarryOverWeights = monthEndCarryOverBiasEnabled ? monthEndCarryOverWeightsForGeneration : undefined;
     const latestNeighbourMonthlyBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? dgaLiveMonthlyBuckets;
-    const activeMonthlyBucketOptions = bucketCoveragePlannerCountTotal > 0 && bucketCoveragePlannerBuckets ? {
+    const activeMonthlyBucketOptions = monthlyCountsGate.open ? {
       // Monthly Origin replays a whole historical eight-number mix, so it fills all eight slots.
       // Everything else describes the six numbers played, with the counts acting as ceilings.
       fillScope: (monthlyOriginEnabled ? "draw" : "entry") as "draw" | "entry",
-      constraints: bucketCoveragePlannerCounts,
-      buckets: bucketCoveragePlannerBuckets,
+      constraints: monthlyCountsGate.counts,
+      buckets: monthlyCountsGate.buckets,
       // Minimums are enforced; an unmeetable selection is reported by the generator instead.
       allowShortfall: false,
       boostPenalize: monthlyConstructiveEnabled ? monthlyConstraintPayload?.boostPenalize ?? false : false,
@@ -6777,12 +6745,12 @@ function AppInner(): JSX.Element {
         maxSampledCoverage: BUCKET_COVERAGE_SAMPLED_LIMIT,
       },
     } : null;
-    const activeMonthlyBucketOptions = overrideMonthlyBucketOptions ?? (bucketCoveragePlannerCountTotal > 0 && bucketCoveragePlannerBuckets ? {
+    const activeMonthlyBucketOptions = overrideMonthlyBucketOptions ?? (monthlyCountsGate.open ? {
       // Monthly Origin replays a whole historical eight-number mix, so it fills all eight slots.
       // Everything else describes the six numbers played, with the counts acting as ceilings.
       fillScope: (monthlyOriginEnabled ? "draw" : "entry") as "draw" | "entry",
-      constraints: bucketCoveragePlannerCounts,
-      buckets: bucketCoveragePlannerBuckets,
+      constraints: monthlyCountsGate.counts,
+      buckets: monthlyCountsGate.buckets,
       // Minimums are enforced; an unmeetable selection is reported by the generator instead.
       allowShortfall: false,
       boostPenalize: monthlyConstructiveEnabled ? monthlyConstraintPayload?.boostPenalize ?? false : false,
@@ -7562,7 +7530,7 @@ function AppInner(): JSX.Element {
       { id: "numbers", label: "Numbers diagnostic influence", requested: scoringGenerationInfluence, applied: activeScoringGenerationProfile ? activeScoringGenerationProfile.traceLabel : "Off", source: "Control", effect: "Sampling and survivor ranking", scope: historyWindowName, reason: "Number ranks use Light 0.9-1.2x, Normal 0.75-1.55x, Strong 0.55-2.2x; tied scores are neutral. Diagnostic support, not win probability." },
       { id: "selected", label: "Selected-number boost", requested: selectedBoostEnabled ? `${selectedBoostFactor}x` : "Off", applied: selectedBoostEnabled ? `${selectedBoostFactor}x for [${userSelectedNumbers.join(", ") || "none"}]` : "Off", source: "Control", effect: "Sampling", scope: "User selection", reason: "Selection alone does not enable this boost. Forced inclusion is a separate constraint." },
       { id: "forced", label: "Forced / excluded numbers", requested: `Forced [${generationForcedNumbers.join(", ") || "none"}]; exclusions [${allExclusions.join(", ") || "none"}]`, applied: `MiAN exclusions [${getMianHardExclusions().join(", ") || "none"}]; SDE1 ${knobs.enableSDE1 ? "On" : "Off"}; HC3 ${knobs.enableHC3 ? "On" : "Off"}; exclude-unselected ${autoExcludeUnselected ? "On" : "Off"}`, source: "Control", effect: "Hard inclusion / exclusion", scope: "Main generator", reason: "Current derived lists reflect the enabled rules. Compatibility checks flag conflicts; runtime Trace also records row-specific pool changes." },
-      { id: "monthly-counts", label: "Monthly construction", requested: `Constructive ${monthlyConstructiveEnabled ? "On" : "Off"}; MiAN ${acceptanceNeedsEnabled ? "On" : "Off"}`, applied: `Construction: ${monthlyConstructiveEnabled && monthlyConstraintPayload ? formatMonthlyConstraintCountsForTrace(monthlyConstraintPayload.constraints) : "Off"}; MiAN: ${acceptanceNeedsEnabled ? formatMonthlyConstraintCountsForTrace(effectiveMianCounts) : "Off"}`, source: "Control", effect: "Construction and hard minimums", scope: planningDrawContext.targetMonthLabel, reason: `Coverage ${bucketCoveragePlannerEnabled ? bucketCoveragePlannerPreview.label : "Off"}; ignored undrawn coverage ${bucketCoveragePlannerIgnoreUndrawn ? "On" : "Off"}.` },
+      { id: "monthly-counts", label: "Monthly construction", requested: `Constructive ${monthlyConstructiveEnabled ? "On" : "Off"}; MiAN ${acceptanceNeedsEnabled ? "On" : "Off"}`, applied: describeMonthlyCountsGate(monthlyCountsGate), source: "Control", effect: "Construction and hard minimums", scope: planningDrawContext.targetMonthLabel, reason: `Coverage ${bucketCoveragePlannerEnabled ? bucketCoveragePlannerPreview.label : "Off"}; ignored undrawn coverage ${bucketCoveragePlannerIgnoreUndrawn ? "On" : "Off"}.` },
       { id: "survivors", label: "Survivor ranking", requested: `OGA ${knobs.enableOGA ? rankingWeights.oga : 0}; SelHits ${rankingWeights.selHitsEnabled ? rankingWeights.sel : 0}; RecentHits ${rankingWeights.recentHitsEnabled ? rankingWeights.recent : 0}`, applied: `Numbers ${activeScoringGenerationProfile ? scoringGenerationInfluence : "Off"}; carry-over ${monthEndCarryOverBiasEnabled ? monthEndCarryOverStrength : "Off"}`, source: "Control", effect: "Final pool selection", scope: "Main generator", reason: "These signals operate after hard filters. Odd/even quotas remain enforced; a construction boost does not guarantee survival into the displayed rows." },
       { id: "sel-bonus", label: "SelHits threshold bonus", requested: `+${rankingWeights.selBonusWeight} at >=${rankingWeights.selBonusThreshold}`, applied: getSurvivorSelectionState().boosts.selectedActive ? `+${getSurvivorSelectionState().boosts.selectedBonus} at >=${getSurvivorSelectionState().boosts.selectedThreshold}` : "Off", source: "Control", effect: "Final survivor ranking", scope: "User selection", reason: "Added after weight normalization. Requires SelHits On, user-selected numbers and a positive bonus; ordinary SelHits weight may be 0. Never bypasses hard filters." },
       { id: "pattern-bonus", label: "Window Stats pattern bonus", requested: `${patternConstraintMode}; +${patternBoostFactor} per match; ${selectedWindowPatterns.length} patterns`, applied: getSurvivorSelectionState().boosts.patternActive ? `+${getSurvivorSelectionState().boosts.patternBonusPerMatch} per distinct match; sum tolerance +/-${patternSumTolerance}` : patternConstraintMode === "restrict" && selectedWindowPatterns.length > 0 ? "Restrict (no ranking bonus)" : "Off", source: "Control", effect: "Final survivor ranking; Restrict is a hard gate", scope: "Captured six-main or eight-number patterns", reason: "Bonus is additive after normalization; 0 is neutral. Pattern counts preserve captured scope. No sampling-weight change or quota bypass." },
