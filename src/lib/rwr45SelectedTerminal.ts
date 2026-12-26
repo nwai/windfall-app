@@ -1,4 +1,5 @@
 import type { CandidateSet } from "../types";
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import { compositionFeasibleCount } from "./terminalShapeQuotas";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
 import { monthlyDigitVectorFeasible } from "./terminalCompositionPlanner";
@@ -100,7 +101,7 @@ function constructRow(vector: number[], options: Options, mainUse: Map<number, n
     trace: ["STC-1 selected terminal template honored across all 8 numbers; not forced source-number selection."],
   };
   const numbers = [...row.main, ...row.supp];
-  return row.main.length === 6 && row.supp.length === 2 && new Set(numbers).size === 8
+  return followsWindfallDrawRule(row.main, row.supp)
     && matchesSelectedTerminalRule(numbers, options.rule)
     && groups.every((group) => group.numbers.filter((n) => numbers.includes(n)).length >= group.minimum) ? row : null;
 }

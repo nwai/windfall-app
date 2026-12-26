@@ -1,4 +1,5 @@
 import { weightedSampleWithoutReplacement } from "./weightedSample";
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 
 export interface BatesCandidate {
   main: number[];
@@ -69,7 +70,7 @@ export function buildBatesCandidate({
   const main = [...forcedMain, ...pickedMain].slice(0, 6).sort((a, b) => a - b);
   const supp = [...forcedSupp, ...pickedSupp].slice(0, 2).sort((a, b) => a - b);
   const all = [...main, ...supp];
-  if (main.length !== 6 || supp.length !== 2 || new Set(all).size !== 8) {
+  if (!followsWindfallDrawRule(main, supp)) {
     return {
       ok: false,
       reason: "Bates candidate construction did not produce eight unique numbers.",

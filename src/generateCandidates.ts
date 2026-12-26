@@ -1,5 +1,6 @@
 import { CandidateSet, Draw, Knobs } from "./types";
 import { groupKeys, groupKeyForNumber, type GroupMode } from "./lib/numberGroupBias";
+import { describeDrawRuleFailure } from "./lib/windfallDrawRule";
 import {
   buildMonthlyBucketQuotaRule, drawMeetsMonthlyQuotas, monthlyQuotaShortfalls,
   monthlyQuotasSatisfiable,
@@ -386,6 +387,7 @@ export function generateCandidates(
     mainNineSet: 0,
     digitWidth: 0,
     monthlyCaps: 0,
+    drawRule: 0,
     repeatedTerminalFamilies: 0,
     terminalShapes: 0,
     terminalRuns: 0,
@@ -2121,7 +2123,31 @@ export function generateCandidates(
     console.log('[generateCandidates] rejection stats', stats);
   }
 
-  const acceptedCandidates = candidates.slice(0, num);
+  // Final guard on the draw rule, placed here because it is the one point every
+  // path into `candidates` passes through - the direct push and the composition
+  // collector alike. Six mains and two supplementaries, all eight distinct, all
+  // from the one pool of 45. A candidate that breaks it means a constructor above
+  // is wrong, so it is discarded and said out loud rather than handed back. Run
+  // before the slice, so a discard costs a candidate from the surplus rather than
+  // from the count the user asked for.
+  const drawRuleBreaches: string[] = [];
+  const lawfulCandidates = candidates.filter((candidate) => {
+    const failure = describeDrawRuleFailure(candidate.main, candidate.supp);
+    if (!failure) return true;
+    drawRuleBreaches.push(`${candidate.main.join(",")} + ${candidate.supp.join(",")} (${failure})`);
+    return false;
+  });
+  if (drawRuleBreaches.length > 0) {
+    stats.drawRule = drawRuleBreaches.length;
+    traceSetter(
+      `[TRACE] DRAW RULE BREACH: ${drawRuleBreaches.length} candidate(s) discarded before returning. `
+      + `A candidate must be six mains and two supplementaries, all eight distinct, drawn from the one pool of 45; `
+      + `the supplementaries come from the 39 the mains leave, never from a pool of their own. `
+      + `This is a fault in candidate construction, not a user setting: ${drawRuleBreaches.slice(0, 3).join("; ")}`
+      + `${drawRuleBreaches.length > 3 ? ` and ${drawRuleBreaches.length - 3} more` : ""}.`,
+    );
+  }
+  const acceptedCandidates = lawfulCandidates.slice(0, num);
   stats.accepted = acceptedCandidates.length;
   const ratioSummary = summarizeOddEvenRatios(
     acceptedCandidates,
