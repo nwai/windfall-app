@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import { setupSaveTiming, type SetupSaveTiming } from "./automaticSetupReceipt";
 import { findNextHistoryDrawDate } from "./drawHistoryNextDraw";
@@ -665,7 +666,7 @@ const normalizeDgaAutoSuppProvenanceForJournal = (
   const suppNumbers = normalizeNumberList(setup.dgaSuggestedSuppNumbers, 1, 45) ?? [];
   const pair = normalizeNumberList(setup.dgaSuggestedSuppPair, 1, 45) ?? suppNumbers;
   const selectedNumbers = uniqueDraftNumbers(mainNumbers, suppNumbers);
-  if (mainNumbers.length !== 6 || suppNumbers.length !== 2 || pair.length !== 2 || selectedNumbers.length !== 8) {
+  if (!followsWindfallDrawRule(mainNumbers, suppNumbers) || pair.length !== 2 || selectedNumbers.length !== 8) {
     return undefined;
   }
 

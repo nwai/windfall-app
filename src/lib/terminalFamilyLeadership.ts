@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import { filterRowsForHistoryBaselines } from "./monthlyAverageScope";
 import { isParseableDrawDate } from "./strictDrawValidation";
@@ -302,9 +303,7 @@ function prepareHistory(history: readonly Draw[]): { rows: PreparedDraw[]; warni
     const key = datePartsToIso(parts);
     counts.set(key, (counts.get(key) ?? 0) + 1);
     if (!Array.isArray(draw.main) || !Array.isArray(draw.supp)) { malformed += 1; return; }
-    const all = drawNumbers(draw);
-    if (draw.main.length !== 6 || draw.supp.length !== 2 || new Set(all).size !== 8
-      || all.some(number => !Number.isInteger(number) || number < 1 || number > 45)) { malformed += 1; return; }
+    if (!followsWindfallDrawRule(draw.main, draw.supp)) { malformed += 1; return; }
     candidates.push({ ...draw, key, month: key.slice(0, 7) });
   });
   const duplicateRows = [...counts.values()].filter(count => count > 1).reduce((sum, count) => sum + count, 0);

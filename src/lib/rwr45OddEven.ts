@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { CandidateSet } from "../types";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
 import { buildOddEvenRatioQuotas, candidateOddEvenRatio, parseOddEvenRatio, type OddEvenRatioOption } from "./oddEvenRatios";
@@ -214,8 +215,7 @@ export function generateRwR45OddEven(options: RwR45OddEvenOptions, rng: () => nu
     return counts;
   }, {});
   const valid = candidates.length === 7 && Object.entries(analysis.quotas).every(([ratio, count]) => (actual[ratio] ?? 0) === count)
-    && candidates.every((row) => row.main.length === 6 && row.supp.length === 2
-      && new Set([...row.main, ...row.supp]).size === 8
+    && candidates.every((row) => followsWindfallDrawRule(row.main, row.supp)
       && [...row.main, ...row.supp].every((n) => options.eligibleNumbers.includes(n))
       && options.forcedNumbers.every((n) => row.main.includes(n) || row.supp.includes(n)) && meetsMonthly(row, options));
   return { candidates: valid ? candidates : [], quotas: analysis.quotas, rebuiltRows, partitioned: !!partition,

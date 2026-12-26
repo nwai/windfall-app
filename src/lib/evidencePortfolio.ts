@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import type { AppPresetSnapshot } from "./presets";
 import { EVIDENCE_FAMILY_REGISTRY, EVIDENCE_PORTFOLIO_VERSION, type EvidenceFamilyId } from "./evidenceFamilyRegistry";
@@ -410,8 +411,7 @@ export const isEvidencePortfolioSnapshot = (value: unknown): value is EvidencePo
   const targetParts = parseDrawDateParts(item.targetDate)!;
   if (item.monthLength !== countScheduledDrawsInMonth(item.targetDate.slice(0, 7)) || item.targetOrdinal !== countScheduledDrawsInMonth(item.targetDate.slice(0, 7), targetParts.day)) return false;
   if (!record(item.cutoffDraw) || !numbers(item.cutoffDraw.main) || !numbers(item.cutoffDraw.supp)
-    || item.cutoffDraw.main.length !== 6 || item.cutoffDraw.supp.length !== 2
-    || new Set([...item.cutoffDraw.main, ...item.cutoffDraw.supp]).size !== 8 || item.cutoffDraw.isSimulated
+    || !followsWindfallDrawRule(item.cutoffDraw.main, item.cutoffDraw.supp) || item.cutoffDraw.isSimulated
     || typeof item.cutoffDraw.date !== "string" || portfolioIsoDate(item.cutoffDraw.date) !== item.cutoffDate) return false;
   if (!record(item.scopes) || !integer(item.scopes.allReal, 24, Number.MAX_SAFE_INTEGER)
     || !integer(item.scopes.baseline, 0, item.scopes.allReal as number) || !integer(item.scopes.active, 1, item.scopes.allReal as number)

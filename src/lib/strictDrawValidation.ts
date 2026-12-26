@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { Draw } from "../types";
 
 const isRoundTripDate = (year: number, month: number, day: number): boolean => {
@@ -39,12 +40,11 @@ export function strictValidateDraws(draws: Draw[]): Draw[] {
   return draws.filter((draw) => {
     if (!isParseableDrawDate(draw.date)) return false;
     if (!Array.isArray(draw.main) || !Array.isArray(draw.supp)) return false;
-    if (draw.main.length !== 6 || draw.supp.length !== 2) return false;
-    const allNumbers = [...draw.main, ...draw.supp];
-    if (!allNumbers.every((n) => Number.isInteger(n) && n >= 1 && n <= 45)) return false;
-    const hasDupes = (arr: number[]) => new Set(arr).size !== arr.length;
-    if (hasDupes(draw.main) || hasDupes(draw.supp)) return false;
-    if (draw.supp.some((n) => draw.main.includes(n))) return false;
-    return true;
+    // Conditions 1 to 4 of the draw rule - six mains, two supplementaries, every
+    // number whole and in 1 to 45, nothing repeated, and no supplementary that is
+    // also a main - are stated once in ./windfallDrawRule and read from there. The
+    // date check above is this function's own, because a generated candidate has no
+    // date to check.
+    return followsWindfallDrawRule(draw.main, draw.supp);
   });
 }

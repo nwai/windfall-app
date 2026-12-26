@@ -1,3 +1,4 @@
+import { describeEightNumbersFailure } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import { buildSpokeRanges, computeOGA } from "../utils/oga";
 import { strictValidateDraws } from "./strictDrawValidation";
@@ -86,7 +87,8 @@ function nextScheduled(date: string): string {
 export function numberGroupBrier(probabilities: readonly number[], actual: readonly number[]): number {
   if (probabilities.length !== 45 || probabilities.some(p => !Number.isFinite(p) || p < 0 || p > 1)) throw new RangeError("45 finite appearance estimates between zero and one are required");
   const drawn = new Set(actual);
-  if (drawn.size !== 8 || actual.length !== 8 || actual.some(n => !Number.isInteger(n) || n < 1 || n > 45)) throw new RangeError("Eight unique actual draw numbers are required");
+  const actualFailure = describeEightNumbersFailure(actual);
+  if (actualFailure) throw new RangeError(`Eight unique actual draw numbers are required: ${actualFailure}`);
   return probabilities.reduce((sum, p, index) => sum + (p - Number(drawn.has(index + 1))) ** 2, 0) / 45;
 }
 

@@ -84,6 +84,12 @@ export const supplementaryPoolFrom = (
   return poolTheMainsCameFrom.filter((number) => !taken.has(number));
 };
 
+const outOfRangeIn = (numbers: readonly number[]): number[] => numbers.filter(
+  (number) => !Number.isInteger(number) || number < 1 || number > WINDFALL_POOL,
+);
+
+const hasRepeat = (numbers: readonly number[]): boolean => new Set(numbers).size !== numbers.length;
+
 /**
  * Why a candidate breaks the rule, or null when it does not. One place, so that a
  * generator cannot quietly settle for a weaker check than its neighbours.
@@ -98,16 +104,14 @@ export const describeDrawRuleFailure = (
   if (supp.length !== WINDFALL_SUPPLEMENTARIES) {
     return `${supp.length} supplementary numbers, and a draw has exactly ${WINDFALL_SUPPLEMENTARIES}`;
   }
-  const outOfRange = [...main, ...supp].filter(
-    (number) => !Number.isInteger(number) || number < 1 || number > WINDFALL_POOL,
-  );
+  const outOfRange = outOfRangeIn([...main, ...supp]);
   if (outOfRange.length > 0) {
     return `${outOfRange.join(", ")} is not a whole number from 1 to ${WINDFALL_POOL}`;
   }
-  if (new Set(main).size !== main.length) {
+  if (hasRepeat(main)) {
     return `a main number is repeated: ${main.join(", ")}`;
   }
-  if (new Set(supp).size !== supp.length) {
+  if (hasRepeat(supp)) {
     return `a supplementary number is repeated: ${supp.join(", ")}`;
   }
   const clash = supp.filter((number) => main.includes(number));
@@ -116,6 +120,66 @@ export const describeDrawRuleFailure = (
   }
   return null;
 };
+
+/**
+ * THE OTHER SHAPE. Some producers build a played ENTRY rather than a whole draw:
+ * the six numbers a ticket plays, designating no supplementaries at all. Paste
+ * Weighted is one, and returns `supp: []` on purpose.
+ *
+ * That is a different shape, not a breach of the draw rule, and applying the draw
+ * rule to it would reject every row it makes. A player chooses six numbers; the
+ * supplementaries are the lottery's to draw, not the ticket's to nominate. So an
+ * entry has its own conditions: exactly six mains, every one a whole number from
+ * 1 to 45, none repeated, and no supplementaries claimed.
+ */
+export const describePlayedEntryFailure = (
+  main: readonly number[],
+  supp: readonly number[] = [],
+): string | null => {
+  if (supp.length !== 0) {
+    return `${supp.length} supplementary numbers, and a played entry designates none`;
+  }
+  if (main.length !== WINDFALL_MAINS) {
+    return `${main.length} numbers, and an entry plays exactly ${WINDFALL_MAINS}`;
+  }
+  const outOfRange = outOfRangeIn(main);
+  if (outOfRange.length > 0) {
+    return `${outOfRange.join(", ")} is not a whole number from 1 to ${WINDFALL_POOL}`;
+  }
+  if (hasRepeat(main)) {
+    return `a number is repeated: ${main.join(", ")}`;
+  }
+  return null;
+};
+
+/**
+ * THE THIRD SHAPE. Much of the app works with a draw's eight numbers as one flat
+ * list, the main and supplementary roles having already been put aside: audits,
+ * replays, bucket counts, drought calibration. The same rule applies, minus the
+ * split - exactly eight numbers, all whole, all from 1 to 45, none repeated.
+ */
+export const describeEightNumbersFailure = (numbers: readonly number[]): string | null => {
+  if (numbers.length !== WINDFALL_DRAWN) {
+    return `${numbers.length} numbers, and a draw has exactly ${WINDFALL_DRAWN}`;
+  }
+  const outOfRange = outOfRangeIn(numbers);
+  if (outOfRange.length > 0) {
+    return `${outOfRange.join(", ")} is not a whole number from 1 to ${WINDFALL_POOL}`;
+  }
+  if (hasRepeat(numbers)) {
+    return `a number is repeated: ${numbers.join(", ")}`;
+  }
+  return null;
+};
+
+export const isWindfallEight = (numbers: readonly number[]): boolean => (
+  describeEightNumbersFailure(numbers) === null
+);
+
+export const followsPlayedEntryRule = (
+  main: readonly number[],
+  supp: readonly number[] = [],
+): boolean => describePlayedEntryFailure(main, supp) === null;
 
 export const followsWindfallDrawRule = (
   main: readonly number[],

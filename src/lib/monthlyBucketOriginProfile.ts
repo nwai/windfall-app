@@ -1,3 +1,4 @@
+import { isWindfallEight } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import { prepareBucketReachHistory } from "./monthlyBucketReach";
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
@@ -161,7 +162,7 @@ export function monthlyOriginGenerationError(profile: MonthlyBucketOriginProfile
 }
 
 export function matchesMonthlyOriginMix(profile: MonthlyBucketOriginProfile, numbers: readonly number[]): boolean {
-  if (!profile.currentBuckets || !profile.targetRow || numbers.length !== 8 || new Set(numbers).size !== 8) return false;
+  if (!profile.currentBuckets || !profile.targetRow || !isWindfallEight(numbers)) return false;
   return MONTHLY_BUCKET_KEYS.every((key, bucket) => numbers.filter(number => profile.currentBuckets![key].has(number)).length === profile.targetRow!.recipe.counts[bucket]);
 }
 

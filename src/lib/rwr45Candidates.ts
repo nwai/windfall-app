@@ -1,4 +1,5 @@
 import type { CandidateSet } from "../types";
+import { describeDrawRuleFailure } from "./windfallDrawRule";
 import { generateRwR45OddEven } from "./rwr45OddEven";
 import type { OddEvenRatioOption } from "./oddEvenRatios";
 import { selectedTerminalRuleSummary, type SelectedTerminalRule } from "./selectedTerminalRule";
@@ -471,6 +472,21 @@ export function generateRwR45Candidates(
   options: RwR45GenerationOptions = {},
 ): RwR45GenerationResult {
   const result = constructRwR45Candidates(rng, options);
+  // Every row must be six mains and two supplementaries, all eight distinct and in
+  // range. RwR45 additionally spreads numbers across its seven rows without
+  // replacement, so a number used in one row is unavailable to the others - but that
+  // restriction falls on main and supplementary roles alike, which is why it is a
+  // coverage design and not a narrowing of the supplementary pool. The per-row shape
+  // is what the draw rule governs, and it is checked here for every row returned.
+  for (const row of result.candidates) {
+    const failure = describeDrawRuleFailure(row.main, row.supp);
+    if (failure) {
+      result.traceLines.push(
+        `[TRACE] DRAW RULE BREACH in RwR45 / PNUaRW45: ${row.main.join(",")} + ${row.supp.join(",")} (${failure}). `
+        + "This is a fault in row construction, not a user setting.",
+      );
+    }
+  }
   if (options.terminalDigitBoost) result.traceLines.unshift(terminalDigitBoostTrace(
     "RwR45 / PNUaRW45", options.terminalDigitBoost, "preference for supplementary pools and discretionary constrained picks; coverage rules kept",
     result.candidates.length > 0,

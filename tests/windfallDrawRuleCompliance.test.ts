@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { generateCandidates } from "../src/generateCandidates";
 import { buildBatesCandidate } from "../src/lib/batesCandidate";
+import { generateRwR45Candidates } from "../src/lib/rwr45Candidates";
+import { generatePasteWeightedCandidates } from "../src/lib/pasteWeightedCandidates";
 import { seededRandom } from "../src/lib/settingsTransparency";
 import {
   SUPPLEMENTARY_POOL_FROM_FULL_FIELD,
   UNDRAWN_AFTER_A_DRAW,
   describeDrawRuleFailure,
+  describePlayedEntryFailure,
+  followsPlayedEntryRule,
   followsWindfallDrawRule,
   supplementaryPoolFrom,
 } from "../src/lib/windfallDrawRule";
@@ -149,6 +153,102 @@ describe("every generator obeys the rule", () => {
       if (!built.ok) continue;
       expect(describeDrawRuleFailure(built.candidate.main, built.candidate.supp), `seed ${seed}`).toBeNull();
     }
+  });
+});
+
+describe("RwR45, which spreads numbers across seven rows without replacement", () => {
+  it("still gives every row six mains and two supplementaries, all eight distinct", () => {
+    for (const seed of [1, 9, 44, 256]) {
+      const result = generateRwR45Candidates(seededRandom(seed));
+      expect(result.candidates.length, `seed ${seed}`).toBeGreaterThan(0);
+      for (const row of result.candidates) {
+        expect(describeDrawRuleFailure(row.main, row.supp), `seed ${seed}: ${row.main} / ${row.supp}`).toBeNull();
+      }
+      expect(result.traceLines.join("\n")).not.toContain("DRAW RULE BREACH");
+    }
+  });
+
+  it("holds the shape with forced and excluded numbers in play", () => {
+    const result = generateRwR45Candidates(seededRandom(31), {
+      forcedNumbers: [7, 19],
+      excludedNumbers: [1, 2, 3, 4, 5],
+    });
+    for (const row of result.candidates) {
+      expect(describeDrawRuleFailure(row.main, row.supp)).toBeNull();
+      for (const excluded of [1, 2, 3, 4, 5]) {
+        expect([...row.main, ...row.supp]).not.toContain(excluded);
+      }
+    }
+    expect(result.traceLines.join("\n")).not.toContain("DRAW RULE BREACH");
+  });
+
+  it("splits the 45 into main-only and supplementary-only roles, which the draw rule otherwise forbids", () => {
+    // THE ONE DECLARED EXCEPTION, pinned here so it cannot drift unnoticed.
+    //
+    // Seven rows need 7 x 6 = 42 main placements, and RwR45 fills them without
+    // replacement, which uses 42 of the 45 numbers. That leaves exactly 3 for all
+    // 14 supplementary placements, so the supplementaries repeat across rows and
+    // the two roles never meet: 42 numbers can never be a supplementary here, and
+    // 3 can never be a main. Each row's supplementary pool is 3, not 39.
+    //
+    // Within a row the draw rule holds, which the tests above establish. Across the
+    // seven it does not, and that is the price of covering all 45. The generator
+    // says so per row rather than leaving it to be discovered.
+    for (const seed of [1, 5, 9, 44]) {
+      const result = generateRwR45Candidates(seededRandom(seed));
+      const mains = result.candidates.flatMap((row) => row.main);
+      const supps = result.candidates.flatMap((row) => row.supp);
+      const mainRoles = new Set(mains);
+      const suppRoles = new Set(supps);
+
+      expect(mains, `seed ${seed}`).toHaveLength(42);
+      expect(mainRoles.size, `seed ${seed}`).toBe(42);
+      expect(supps, `seed ${seed}`).toHaveLength(14);
+      expect(suppRoles.size, `seed ${seed}`).toBe(3);
+
+      // the hard role boundary: no number is ever both
+      expect([...suppRoles].filter((number) => mainRoles.has(number)), `seed ${seed}`).toEqual([]);
+      // and between them they cover the whole field, which is the point of the mode
+      expect(new Set([...mainRoles, ...suppRoles]).size, `seed ${seed}`).toBe(45);
+
+      // the deviation is disclosed to the user, not left implicit
+      const rowTraces = result.candidates.flatMap((row) => row.trace ?? []).join("\n");
+      expect(rowTraces, `seed ${seed}`).toContain("leftover 3-number pool");
+    }
+  });
+});
+
+describe("Paste Weighted, which builds a played entry rather than a whole draw", () => {
+  const paste = [
+    "1,5,12,19,27,33", "2,5,14,19,28,35", "3,8,12,22,27,41",
+    "1,9,16,23,30,38", "4,5,12,20,27,44", "7,11,18,25,31,42",
+  ].join("\n");
+
+  it("produces six numbers and claims no supplementaries", () => {
+    for (const seed of [7, 21, 88]) {
+      const result = generatePasteWeightedCandidates(paste, { candidateCount: 5, rng: seededRandom(seed) });
+      expect(result.candidates.length, `seed ${seed}`).toBeGreaterThan(0);
+      for (const row of result.candidates) {
+        expect(describePlayedEntryFailure(row.main, row.supp ?? []), `seed ${seed}: ${row.main}`).toBeNull();
+        expect(row.trace?.join("\n") ?? "").not.toContain("ENTRY RULE BREACH");
+      }
+    }
+  });
+
+  it("is measured against the entry shape, because the draw rule would reject every row", () => {
+    const row = generatePasteWeightedCandidates(paste, { candidateCount: 1, rng: seededRandom(3) }).candidates[0];
+    expect(followsPlayedEntryRule(row.main, row.supp ?? [])).toBe(true);
+    // the same row against the 6 + 2 rule: not a breach, a different shape
+    expect(followsWindfallDrawRule(row.main, row.supp ?? [])).toBe(false);
+    expect(describeDrawRuleFailure(row.main, row.supp ?? [])).toContain("0 supplementary numbers");
+  });
+
+  it("knows what breaks an entry", () => {
+    expect(describePlayedEntryFailure([1, 2, 3, 4, 5])).toContain("5 numbers");
+    expect(describePlayedEntryFailure([1, 2, 3, 4, 5, 46])).toContain("not a whole number");
+    expect(describePlayedEntryFailure([1, 1, 3, 4, 5, 6])).toContain("is repeated");
+    expect(describePlayedEntryFailure([1, 2, 3, 4, 5, 6], [7, 8])).toContain("designates none");
+    expect(describePlayedEntryFailure([1, 2, 3, 4, 5, 6])).toBeNull();
   });
 });
 

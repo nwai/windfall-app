@@ -1,3 +1,4 @@
+import { describeEightNumbersFailure } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import { tCritical99 } from "./tCritical";
 import {
@@ -109,7 +110,8 @@ const scoreAssignment = (numbers: readonly number[], pair: readonly number[], ta
 
 // Exact enumeration of the 28 assignments is a random reference, not synthetic draw data.
 export const exactRandomAssignmentReference = (numbers: readonly number[], target: Draw): RandomAssignmentReference => {
-  if (numbers.length !== 8 || new Set(numbers).size !== 8) throw new Error("Random role reference requires eight unique numbers.");
+  const shapeFailure = describeEightNumbersFailure(numbers);
+  if (shapeFailure) throw new Error(`Random role reference requires eight unique numbers from a draw: ${shapeFailure}.`);
   const outcomes: SupplementaryReplayOutcome[] = [];
   for (let left = 0; left < numbers.length; left += 1) {
     for (let right = left + 1; right < numbers.length; right += 1) outcomes.push(scoreAssignment(numbers, [numbers[left], numbers[right]], target));

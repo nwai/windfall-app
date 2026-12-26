@@ -1,4 +1,5 @@
 import type { CandidateSet } from "../types";
+import { describePlayedEntryFailure } from "./windfallDrawRule";
 import { candidateShapeProfile } from "./adaptiveCandidateShapes";
 import {
   bucketLabelForTimes,
@@ -804,6 +805,14 @@ export function generatePasteWeightedCandidates(
     }
     if (monthlyAcceptanceNeedsConstraint?.enabled) {
       trace.push("Monthly Acceptance Needs: played six sit within the selected bucket ceilings.");
+    }
+    // A played entry, not a whole draw: six numbers and no supplementaries claimed,
+    // since the supplementaries are the lottery's to draw and not a ticket's to
+    // nominate. Checked against that shape rather than the 6 + 2 draw rule, which
+    // would reject every row here.
+    const entryFailure = describePlayedEntryFailure(main, []);
+    if (entryFailure) {
+      trace.push(`ENTRY RULE BREACH: ${main.join(",")} (${entryFailure}). This is a fault in construction, not a user setting.`);
     }
     candidates.push({
       main,

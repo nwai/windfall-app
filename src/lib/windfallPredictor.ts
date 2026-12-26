@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { Draw } from "../types";
 import { tCritical99 } from "./tCritical";
 import { buildDgaSuppSuggestion } from "./dgaSuppSuggestion";
@@ -328,7 +329,7 @@ export function isWindfallPredictorSnapshot(value: unknown): value is WindfallPr
     || !strings(item.liveDates) || item.liveDates.length !== item.ordinal - 1 || new Set(item.liveDates).size !== item.liveDates.length || !item.liveDates.every(date => iso(date) && date.startsWith(item.month) && date < item.targetDate)
     || !strings(item.trainingMonths) || new Set(item.trainingMonths).size !== item.trainingMonths.length || !item.trainingMonths.every(month => /^\d{4}-\d{2}$/.test(month) && month < item.month) || !strings(item.excludedMonths) || !strings(item.warnings)
     || !Number.isInteger(item.trainingDraws) || item.trainingDraws !== item.trainingMonths.reduce((sum, month) => sum + countScheduledDrawsInMonth(month), 0)
-    || !item.cutoffDraw || item.cutoffDraw.isSimulated || portfolioIsoDate(item.cutoffDraw.date) !== item.cutoffDate || !valid(item.cutoffDraw.main, 6) || !valid(item.cutoffDraw.supp, 2) || new Set(drawn(item.cutoffDraw)).size !== 8
+    || !item.cutoffDraw || item.cutoffDraw.isSimulated || portfolioIsoDate(item.cutoffDraw.date) !== item.cutoffDate || !followsWindfallDrawRule(item.cutoffDraw.main, item.cutoffDraw.supp)
     || !item.constraints || !valid(item.constraints.forced) || !valid(item.constraints.excluded) || item.constraints.forced.length > 8 || item.constraints.forced.some(n => item.constraints.excluded.includes(n))) return false;
   if (!Array.isArray(item.audits) || item.audits.length !== 3 || !PREDICTOR_FAMILIES.every((family, i) => {
     const row = item.audits[i];
@@ -350,7 +351,7 @@ export function isWindfallPredictorSnapshot(value: unknown): value is WindfallPr
     || !(role.interval === null || Array.isArray(role.interval) && role.interval.length === 2 && role.interval.every(Number.isFinite))
     || role.cleared && !(role.targets >= 60 && role.months >= 6 && role.interval !== null && role.interval[0] > 0 && role.exactPairRate !== null && role.exactPairRate >= 1 / 28)) return false;
   return [item.games, item.controls].every(rows => Array.isArray(rows) && rows.length === count
-    && rows.every((row, i) => row?.recipe === PREDICTOR_RECIPES[i % PREDICTOR_RECIPES.length] && valid(row.main, 6) && valid(row.supp, 2) && new Set([...row.main, ...row.supp]).size === 8 && typeof row.suppMethod === "string"
+    && rows.every((row, i) => row?.recipe === PREDICTOR_RECIPES[i % PREDICTOR_RECIPES.length] && followsWindfallDrawRule(row.main, row.supp) && typeof row.suppMethod === "string"
       && item.constraints.forced.every(n => [...row.main, ...row.supp].includes(n)) && !item.constraints.excluded.some(n => [...row.main, ...row.supp].includes(n)))
     && new Set(rows.map(row => row.main.slice().sort((a, b) => a - b).join(","))).size === count
     && new Set(rows.map(row => [...row.main, ...row.supp].sort((a, b) => a - b).join(","))).size === count

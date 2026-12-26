@@ -1,3 +1,4 @@
+import { followsWindfallDrawRule } from "./windfallDrawRule";
 import type { DrawRow } from "./drawHistory";
 import { isParseableDrawDate } from "./strictDrawValidation";
 
@@ -26,10 +27,7 @@ function isValidRow(value: unknown): value is DrawRow {
   const allNumbers = [...mains, ...supps];
   return (
     isParseableDrawDate(candidate.date)
-    && mains.length === 6
-    && supps.length === 2
-    && allNumbers.every((number) => number >= 1 && number <= 45)
-    && new Set(allNumbers).size === 8
+    && followsWindfallDrawRule(mains, supps)
   );
 }
 
