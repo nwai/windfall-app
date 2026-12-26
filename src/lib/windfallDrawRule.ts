@@ -10,15 +10,26 @@
  *
  *     45  numbers in the pool
  *   -  6  mains, once they are chosen
- *   = 39  the pool the two supplementaries are chosen FROM
- *   -  2  supplementaries, once they are chosen
+ *   = 39  the FIRST supplementary is chosen from these
+ *   -  1  the first supplementary, once it is chosen
+ *   = 38  the SECOND supplementary is chosen from these
+ *   -  1  the second supplementary, once it is chosen
  *   = 37  numbers left undrawn AFTER the whole draw
  *
- * So the supplementaries come out of 39, not 37. Thirty-seven is the remainder
- * after they have already been taken, and a rule that waited for the pool to reach
- * 37 before choosing them would be choosing from a pool that had already had them
- * removed, barring two numbers that were legitimately available. 39 is the number
- * that governs selection; 37 is only ever a result.
+ * Step by step, because the balls come out one at a time and the second
+ * supplementary really is chosen from 38: the first one has gone by then. A shorter
+ * form that takes 2 off 39 in one step reaches the same 37, but hides that.
+ *
+ * So supplementary selection BEGINS at 39, and never at 37. Thirty-seven is the
+ * remainder after both have already been taken. A rule that waited for the pool to
+ * reach 37 before choosing them would be choosing from a pool that had already had
+ * them removed, barring two numbers that were legitimately available. 39 is the
+ * number that governs selection; 37 is only ever a result.
+ *
+ * There is deliberately no constant for the 38. The draw is without replacement, so
+ * the second pick comes from whatever the first left as a matter of course; a 38
+ * that only exists midway through one draw would be a value to keep in step rather
+ * than a fact to rely on.
  *
  * WHAT EVERY CANDIDATE AND EVERY RECORDED DRAW MUST SATISFY
  *

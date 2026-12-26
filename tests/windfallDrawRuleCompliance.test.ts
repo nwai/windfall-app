@@ -37,6 +37,32 @@ describe("the arithmetic the rule rests on", () => {
     expect(UNDRAWN_AFTER_A_DRAW).toBe(37);
   });
 
+  it("steps 45, 39, 38, 37 as the eight come out one at a time", () => {
+    // The balls come out singly, so the second supplementary really is chosen from
+    // 38. Taking 2 off 39 in one step reaches the same 37 but hides that, and the
+    // rule document sets it out this way, so the chain is pinned rather than prose.
+    const pool = Array.from({ length: 45 }, (_, index) => index + 1);
+    expect(pool).toHaveLength(45);
+
+    const mains = [3, 9, 14, 22, 31, 40];
+    const beforeFirstSupplementary = supplementaryPoolFrom(pool, mains);
+    expect(beforeFirstSupplementary).toHaveLength(SUPPLEMENTARY_POOL_FROM_FULL_FIELD);
+    expect(beforeFirstSupplementary).toHaveLength(39);
+
+    const firstSupplementary = beforeFirstSupplementary[0];
+    const beforeSecondSupplementary = supplementaryPoolFrom(beforeFirstSupplementary, [firstSupplementary]);
+    expect(beforeSecondSupplementary).toHaveLength(38);
+    expect(beforeSecondSupplementary).not.toContain(firstSupplementary);
+
+    const secondSupplementary = beforeSecondSupplementary[0];
+    const undrawn = supplementaryPoolFrom(beforeSecondSupplementary, [secondSupplementary]);
+    expect(undrawn).toHaveLength(UNDRAWN_AFTER_A_DRAW);
+    expect(undrawn).toHaveLength(37);
+
+    // and the eight that came out are exactly the pool less what is left
+    expect(45 - undrawn.length).toBe(8);
+  });
+
   it("builds the supplementary pool as the mains' own pool minus the mains", () => {
     const pool = Array.from({ length: 45 }, (_, index) => index + 1);
     const mains = [3, 9, 14, 22, 31, 40];

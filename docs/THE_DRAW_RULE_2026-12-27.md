@@ -12,17 +12,28 @@ came out last.
 ```
     45   numbers in the pool
   -  6   mains, once they are chosen
-  = 39   the pool the two supplementaries are chosen FROM
-  -  2   supplementaries, once they are chosen
+  = 39   the FIRST supplementary is chosen from these
+  -  1   the first supplementary, once it is chosen
+  = 38   the SECOND supplementary is chosen from these
+  -  1   the second supplementary, once it is chosen
   = 37   numbers left undrawn AFTER the whole draw
 ```
 
-**The supplementaries are chosen from 39, not 37.** This is worth stating twice
-because it is easy to land one step wrong, and the request that prompted this file
-had it as 37. Thirty-seven is the remainder *after* the supplementaries have already
-been taken. A rule that waited for the pool to reach 37 before choosing them would be
-choosing from a pool that had already had them removed, and would bar two numbers
-that were legitimately available. **39 governs selection; 37 is only ever a result.**
+Set out step by step, because the balls come out one at a time and **the second
+supplementary really is chosen from 38** — the first has gone by then. A shorter form
+that takes 2 off 39 in a single step arrives at the same 37, but hides that.
+
+**Supplementary selection begins at 39, and never at 37.** This is worth stating twice
+because it is easy to land one step wrong, and the request that prompted this file had
+it as 37. Thirty-seven is the remainder *after* both supplementaries have been taken. A
+rule that waited for the pool to reach 37 before choosing them would be choosing from a
+pool that had already had them removed, and would bar two numbers that were legitimately
+available. **39 governs selection; 37 is only ever a result.**
+
+There is deliberately no constant for the 38. The draw is without replacement, so the
+second pick comes from whatever the first left as a matter of course; a 38 that exists
+only midway through a single draw would be a value to keep in step rather than a fact to
+rely on.
 
 ## What every candidate and every recorded draw must satisfy
 
