@@ -1,0 +1,192 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { Draw } from "../types";
+import {
+  buildCoOccurrenceReport,
+  chanceOfAtLeast,
+  chanceSetAppearsInOneDraw,
+  countCombinations,
+} from "./numberSetCoOccurrence";
+
+const realHistory = (): Draw[] => readFileSync(resolve(process.cwd(), "src/windfall_history_lottolyzer.csv"), "utf8")
+  .trim().split("\n").slice(1)
+  .map((line) => {
+    const f = line.split(",");
+    return { date: f[0], main: f.slice(1, 7).map(Number), supp: f.slice(7, 9).map(Number) };
+  })
+  .filter((d) => [...d.main, ...d.supp].every((n) => Number.isInteger(n) && n >= 1 && n <= 45));
+
+const draw = (date: string, main: number[], supp: number[], isSimulated = false): Draw => ({ date, main, supp, isSimulated });
+
+describe("the exact chance arithmetic", () => {
+  it("gives the chance one draw holds a given pair or triple", () => {
+    expect(chanceSetAppearsInOneDraw(2, "eight")).toBeCloseTo((8 * 7) / (45 * 44), 12);
+    expect(chanceSetAppearsInOneDraw(3, "eight")).toBeCloseTo((8 * 7 * 6) / (45 * 44 * 43), 12);
+    expect(chanceSetAppearsInOneDraw(2, "mains")).toBeCloseTo((6 * 5) / (45 * 44), 12);
+    expect(chanceSetAppearsInOneDraw(3, "mains")).toBeCloseTo((6 * 5 * 4) / (45 * 44 * 43), 12);
+  });
+
+  it("returns no chance for a set larger than the draw", () => {
+    expect(chanceSetAppearsInOneDraw(7, "mains")).toBe(0);
+    expect(chanceSetAppearsInOneDraw(9, "eight")).toBe(0);
+  });
+
+  it("counts the sets a chooser could have picked", () => {
+    expect(countCombinations(45, 2)).toBe(990);
+    expect(countCombinations(45, 3)).toBe(14190);
+    expect(countCombinations(45, 6)).toBe(8145060);
+    expect(countCombinations(8, 2)).toBe(28);
+  });
+
+  it("gives an exact binomial upper tail", () => {
+    expect(chanceOfAtLeast(407, 0.5, 0)).toBe(1);
+    expect(chanceOfAtLeast(10, 0.5, 11)).toBe(0);
+    // every outcome is 0 or more, and 1 or more plus never equals certainty
+    const chance = chanceSetAppearsInOneDraw(3, "eight");
+    expect(chanceOfAtLeast(407, chance, 1) + (1 - chance) ** 407).toBeCloseTo(1, 12);
+    // a tail can only shrink as the bar rises
+    let previous = 1;
+    for (let bar = 0; bar <= 8; bar += 1) {
+      const tail = chanceOfAtLeast(407, chance, bar);
+      expect(tail).toBeLessThanOrEqual(previous);
+      previous = tail;
+    }
+  });
+});
+
+describe("what it refuses to answer", () => {
+  const history = [draw("1/1/26", [1, 2, 3, 4, 5, 6], [7, 8])];
+  it("needs at least two numbers", () => {
+    expect(buildCoOccurrenceReport([5], history).problem).toContain("at least 2");
+  });
+  it("refuses a set too large to tell from chance", () => {
+    expect(buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7], history).problem).toContain("at most 6");
+  });
+  it("rejects numbers outside 1 to 45", () => {
+    expect(buildCoOccurrenceReport([0, 5], history).problem).toContain("1 to 45");
+    expect(buildCoOccurrenceReport([5, 46], history).problem).toContain("1 to 45");
+    expect(buildCoOccurrenceReport([5, 7.5], history).problem).toContain("1 to 45");
+  });
+  it("says so when no real draws are loaded", () => {
+    expect(buildCoOccurrenceReport([5, 7], []).problem).toContain("No real draws");
+  });
+  it("treats a repeated number as one number", () => {
+    expect(buildCoOccurrenceReport([5, 5, 7], history).numbers).toEqual([5, 7]);
+  });
+});
+
+describe("counting against a known history", () => {
+  const history = [
+    draw("1/1/26", [1, 2, 3, 10, 11, 12], [20, 21]),
+    draw("1/3/26", [1, 2, 30, 31, 32, 33], [40, 41]),
+    draw("1/5/26", [1, 5, 6, 7, 8, 9], [2, 30]),
+    draw("1/7/26", [1, 2, 3, 4, 5, 6], [7, 8], true),
+  ];
+
+  it("counts a pair in the mains and in the eight separately", () => {
+    const report = buildCoOccurrenceReport([1, 2], history);
+    expect(report.mains.together).toBe(2);
+    expect(report.eight.together).toBe(3);
+    expect(report.eight.dates).toEqual(["1/1/26", "1/3/26", "1/5/26"]);
+  });
+
+  it("ignores simulated draws entirely", () => {
+    // the simulated row holds 1, 2, 3 and 4; without it 3 and 4 never meet
+    expect(buildCoOccurrenceReport([3, 4], history).eight.together).toBe(0);
+    expect(buildCoOccurrenceReport([1, 2], history).drawsConsidered).toBe(3);
+  });
+
+  it("requires every number of the set, not just some", () => {
+    // 1, 2 and 11 meet only in the first draw
+    expect(buildCoOccurrenceReport([1, 2, 11], history).eight.together).toBe(1);
+    // each of 1, 2, 11 and 30 appears somewhere, but 11 and 30 never share a draw
+    expect(buildCoOccurrenceReport([1, 2, 11, 30], history).eight.together).toBe(0);
+  });
+
+  it("breaks a set of three or more into its pairs, and leaves a pair whole", () => {
+    expect(buildCoOccurrenceReport([1, 2], history).pairs).toEqual([]);
+    const pairs = buildCoOccurrenceReport([1, 2, 30], history).pairs;
+    expect(pairs.map((p) => p.pair)).toEqual([[1, 2], [1, 30], [2, 30]]);
+    expect(pairs.find((p) => p.pair[0] === 1 && p.pair[1] === 30)?.together).toBe(2);
+  });
+});
+
+describe("no count is reported without the figure that makes it readable", () => {
+  const history = realHistory();
+
+  it("pairs every count with an exact expected count", () => {
+    const report = buildCoOccurrenceReport([19, 35], history);
+    expect(report.eight.expected).toBeCloseTo(history.length * (8 * 7) / (45 * 44), 10);
+    expect(report.mains.expected).toBeCloseTo(history.length * (6 * 5) / (45 * 44), 10);
+  });
+
+  it("always says something about chance in the headline, whatever the count", () => {
+    for (const numbers of [[19, 35], [18, 32, 34], [11, 29, 37], [1, 2, 3, 4, 5]]) {
+      for (const scope of ["eight", "mains"] as const) {
+        const headline = buildCoOccurrenceReport(numbers, history)[scope].headline;
+        expect(headline, `${numbers} ${scope}`).toMatch(/chance|fair machine/i);
+      }
+    }
+  });
+
+  it("tells a never-drawn set how ordinary that is", () => {
+    const report = buildCoOccurrenceReport([18, 32, 34], history);
+    expect(report.eight.verdict).toBe("never");
+    expect(report.eight.headline).toContain("ordinary outcome");
+  });
+
+  it("carries the look-everywhere figure, so a high count can be judged against its chances", () => {
+    const report = buildCoOccurrenceReport([11, 29, 37], history);
+    expect(report.eight.expectedSetsAtLeastThisMany).toBeGreaterThan(0);
+    expect(report.eight.expectedSetsAtLeastThisMany)
+      .toBeCloseTo(14190 * report.eight.atLeastThisMany, 6);
+  });
+});
+
+describe("the real history, cross-checked against an independent count", () => {
+  // These figures were produced separately in Python before this module existed.
+  // If the two ever disagree, one of them is wrong and the test says so.
+  const history = realHistory();
+
+  it("has the 407 draws these figures were taken from", () => {
+    expect(history.length).toBe(407);
+  });
+
+  it.each([
+    { numbers: [17, 31, 33], eight: 2, mains: 1 },
+    { numbers: [18, 32, 34], eight: 0, mains: 0 },
+    { numbers: [19, 35], eight: 11, mains: 6 },
+    { numbers: [14, 22, 30], eight: 0, mains: 0 },
+    { numbers: [19, 33, 35], eight: 3, mains: 0 },
+  ])("counts $numbers as $eight together in the eight and $mains in the mains", ({ numbers, eight, mains }) => {
+    const report = buildCoOccurrenceReport(numbers, history);
+    expect(report.eight.together).toBe(eight);
+    expect(report.mains.together).toBe(mains);
+  });
+
+  it("finds the same triple distribution: 2,850 never together, busiest 8, median 2", () => {
+    const { distribution } = buildCoOccurrenceReport([17, 31, 33], history);
+    expect(distribution.comparableSets).toBe(14190);
+    expect(distribution.neverTogether).toBe(2850);
+    expect(distribution.busiestCount).toBe(8);
+    expect(distribution.medianWhenSeen).toBe(2);
+  });
+
+  it("finds the same pair distribution: none never together, busiest 23, median 11", () => {
+    const { distribution } = buildCoOccurrenceReport([19, 35], history);
+    expect(distribution.comparableSets).toBe(990);
+    expect(distribution.neverTogether).toBe(0);
+    expect(distribution.busiestCount).toBe(23);
+    expect(distribution.medianWhenSeen).toBe(11);
+  });
+
+  it("agrees that a fifth of all triples have never been drawn together, as chance predicts", () => {
+    const { distribution, eight } = buildCoOccurrenceReport([18, 32, 34], history);
+    const observedShare = distribution.neverTogether / distribution.comparableSets;
+    // the exact binomial chance of never, and the observed share, should match closely
+    expect(observedShare).toBeCloseTo(eight.chanceOfNever, 2);
+    expect(observedShare).toBeGreaterThan(0.19);
+    expect(observedShare).toBeLessThan(0.21);
+  });
+});

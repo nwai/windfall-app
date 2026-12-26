@@ -264,6 +264,7 @@
     <a href="#next-hot-blocks">Next Hot Blocks</a>
     <a href="#tattslotto-ticket-grid-replay">Tattslotto Ticket Grid Replay</a>
     <a href="#dga-constellation">DGA Constellation Diagnostic</a>
+    <a href="#number-set-co-occurrence">Number Set Co-occurrence</a>
     <a href="#dga-blank-space">DGA Blank-Space Persistence Lab</a>
     <a href="#dga-columns">Column Structure</a>
     <a href="#dga-next">The Next Column</a>
@@ -3165,6 +3166,30 @@
   <div class="warn-box">
     <strong>Truthfulness note:</strong> a dense constellation is a measured historical shape, not a prediction. The p value is a binomial-style density diagnostic with independence assumptions that are not perfectly true for lottery draws. Treat it as a way to decide which visual patterns deserve replay testing, not as proof that nearby numbers will appear next.
   </div>
+
+  <h3 id="number-set-co-occurrence">Number Set Co-occurrence</h3>
+
+  <p><strong>Number Set Co-occurrence</strong> answers one question: how often has a chosen set of numbers been drawn together? Choose between 2 and 6 numbers and Windfall counts the real draws that contain every one of them. Beside each count it shows what chance alone would have produced, because a count on its own is misleading in both directions.</p>
+
+  <p>Two examples from the recorded history make the point. The pair <strong>19 and 35</strong> has appeared together 11 times, which sounds frequent until you see that chance expects 11.51. The triple <strong>18, 32 and 34</strong> has never appeared together, which sounds like a finding until you see that about a fifth of all 14,190 possible triples have never appeared together either. Neither count says anything that chance does not already explain.</p>
+
+  <table>
+    <thead>
+      <tr><th>Item</th><th>Meaning</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Choosing numbers</strong></td><td>Tap any number from 1 to 45 to add or remove it. Two is the minimum; six is the maximum, because larger sets are expected together so rarely that no count could be told apart from chance. Clear empties the selection.</td></tr>
+      <tr><td><strong>Among all eight drawn numbers</strong></td><td>Draws in which every chosen number appeared, whether as a main or a supplementary.</td></tr>
+      <tr><td><strong>Among the six main numbers only</strong></td><td>The same count restricted to the mains. It is always equal to or lower than the all-eight count.</td></tr>
+      <tr><td><strong>Chance expects</strong></td><td>Exact arithmetic from the draw format, not a simulation. For a pair among the eight it is draws x (8/45) x (7/44); for a triple, draws x (8/45) x (7/44) x (6/43); and so on. The same calculation with 6, 5 and 4 gives the mains figure.</td></tr>
+      <tr><td><strong>The verdict chip</strong></td><td>Never, Ordinary, or one of two High readings. It is set from the exact chance of a fair machine reaching the observed count, not from a count threshold: above 10% is Ordinary, 1% to 10% is high for one set, and below 1% is high enough to be worth noting only if the set was chosen in advance.</td></tr>
+      <tr><td><strong>How this compares</strong></td><td>How many of the possible sets of that size have never been drawn together, the busiest count any of them reaches, the middle count among those that appeared, and how many sets reach the chosen set's count against how many chance would push that high. This last figure is the one that matters when a set was picked because it caught the eye.</td></tr>
+      <tr><td><strong>Its pairs</strong></td><td>For a set of three or more, each pair inside it with its own count and expectation. A set can be rare while every pair inside it is entirely ordinary, which is usually what is happening.</td></tr>
+      <tr><td><strong>Show the draws</strong></td><td>The dates of the draws counted, so any figure can be checked against the history itself.</td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>What this panel is not.</strong> It is a description of what has already happened. Co-occurrence has not been shown to carry any predictive information in this history, and a high count here does not make a set more likely to be drawn again. Choosing a set because it looked striking in a grid is choosing where to look, and across thousands of possible sets some will always look striking; that is what the comparison figures are there to show.</p>
 
   <h3 id="dga-blank-space">DGA Blank-Space Persistence Lab</h3>
   <p>Find this default-closed, observe-only card beneath the DGA grid and Constellation diagnostic, immediately above Monthly Bucket State. It traces the <strong>empty spaces</strong> between drawn points rather than scoring number-group frequencies. Existing OGA, generation, selections, exclusions and saved predictions are unchanged.</p>

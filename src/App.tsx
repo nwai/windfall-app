@@ -62,6 +62,7 @@ import {
 import { DGAVisualizer } from "./components/DGAVisualizer";
 import { dgaActiveDrawIndices } from "./lib/dgaRowFrequency";
 import { DGAConstellationDiagnosticPanel } from "./components/DGAConstellationDiagnosticPanel";
+import { NumberSetCoOccurrencePanel } from "./components/NumberSetCoOccurrencePanel";
 import { DgaBlankSpacePanel } from "./components/DgaBlankSpacePanel";
 import DgaAutoSuppLearningAuditPanel from "./components/DgaAutoSuppLearningAuditPanel";
 import {
@@ -12661,6 +12662,21 @@ function AppInner(): JSX.Element {
             >
               <div style={{ padding: "10px 12px 12px" }}>
                 <DGAConstellationDiagnosticPanel history={realHistory} />
+              </div>
+            </InlineCollapsibleCard>
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            <InlineCollapsibleCard
+              title="Number set co-occurrence"
+              subtitle="How often a chosen set of numbers has been drawn together, beside what chance expects"
+              collapsedSummary="Counts the real draws containing every number of a chosen set of 2 to 6, and shows the exact expected count beside it, because a bare count reads as a pattern when it is not one."
+              defaultExpanded={false}
+              keepMounted={true}
+              collapsedLabel="Show number set co-occurrence ▼"
+            >
+              <div style={{ padding: "10px 12px 12px" }}>
+                <NumberSetCoOccurrencePanel history={realHistory} />
               </div>
             </InlineCollapsibleCard>
           </div>
