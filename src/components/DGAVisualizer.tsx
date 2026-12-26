@@ -1297,7 +1297,7 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
             />
             Show diamonds
           </label>
-          <label style={{ fontSize: 12 }} title="A found diamond is a plus of five filled cells the detector located on its own. Off by default: across the full real history the detector finds none, so one appearing means a simulated pick in the Next column completed it rather than the draws producing it. The predicted-number marks come only from found diamonds and follow this switch. Diamonds you draw or import are unaffected.">
+          <label style={{ fontSize: 12 }} title="A found diamond is a solid diamond of filled cells the detector located on its own: five cells at radius 1, thirteen at radius 2, and so on to radius 4. Off by default, and here is what it actually finds. Across the full real history the detector finds exactly one, a radius-1 plus on number 26 centred on the draw of 30 November 2026 - and its right edge stops ten columns short of the Next column, so no predicted-number mark ever comes from the real draws alone. A mark appearing therefore means a simulated pick in the Next column completed a diamond, not the draws producing it. Marks come only from found diamonds, follow this switch, and show the single number whose own cell sits in the Next column. Diamonds you draw or import are unaffected.">
             <input
               type="checkbox"
               checked={showFoundDiamonds}

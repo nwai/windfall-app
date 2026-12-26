@@ -58,20 +58,34 @@ export function findDiamonds(
   return findDiamondsAllRadii(grid, radius, radius);
 }
 
-// Return the set of numbers on the prediction edge (rightmost column) of any diamond
+// Return the numbers whose own cell sits IN the prediction column, taken from any
+// found diamond whose rightmost tip reaches that column.
+//
+// A found diamond is solid: findDiamondsAllRadii requires every cell within L1
+// distance `radius` of the centre to be filled. So when a diamond's tip reaches
+// predCol, exactly one of its cells is in predCol - the tip itself, at centerRow.
+// The loop walks the diamond's right-hand boundary and keeps only cells in that
+// column, which states the rule in code rather than leaving a reader to re-derive
+// that only dr === 0 can satisfy it, and holds if the detector's shape ever changes.
+//
+// Fixed 26 December 2026. Until then `c` was computed on every iteration and never
+// read, so the function returned EVERY row the diamond spanned - up to 2*radius+1
+// numbers, nine at radius 4. Those other cells sit in earlier columns, which the
+// history has already settled; only the cell in the next draw's column can say
+// anything about the next draw. The unused variable was the half-written filter.
 export function getPredictedNumbers(
   diamonds: Diamond[],
   predCol: number
 ): number[] {
   const predictedRows = new Set<number>();
   for (const d of diamonds) {
-    // Find diamonds whose rightmost edge touches the prediction column
-    if (d.centerCol + d.radius === predCol) {
-      for (let dr = -d.radius; dr <= d.radius; ++dr) {
-        const r = d.centerRow + dr;
-        const c = d.centerCol + (d.radius - Math.abs(dr));
-        predictedRows.add(r + 1); // +1 to match number label
-      }
+    // only a diamond whose rightmost tip reaches the prediction column can speak to it
+    if (d.centerCol + d.radius !== predCol) continue;
+    for (let dr = -d.radius; dr <= d.radius; ++dr) {
+      const r = d.centerRow + dr;
+      const c = d.centerCol + (d.radius - Math.abs(dr));
+      if (c !== predCol) continue;
+      predictedRows.add(r + 1); // +1 to match number label
     }
   }
   return Array.from(predictedRows).sort((a, b) => a - b);
