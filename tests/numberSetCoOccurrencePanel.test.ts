@@ -89,13 +89,28 @@ describe("number set co-occurrence panel", () => {
     expect(text()).not.toContain("Its pairs");
   });
 
-  it("stops at six numbers and says why", async () => {
+  it("stops at eight numbers, the whole of a draw, and says why", async () => {
     await render();
-    await choose([1, 2, 3, 4, 5, 6]);
-    expect(text()).toContain("6 is the most this can tell apart from chance");
-    expect(numberButton(7)?.disabled).toBe(true);
-    await act(async () => numberButton(7)!.click());
-    expect(text()).toContain("Chosen: 1, 2, 3, 4, 5, 6");
+    await choose([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(text()).toContain("8 is the most there can be, because a draw holds eight numbers");
+    expect(numberButton(9)?.disabled).toBe(true);
+    await act(async () => numberButton(9)!.click());
+    expect(text()).toContain("Chosen: 1, 2, 3, 4, 5, 6, 7, 8");
+  });
+
+  it("marks the mains card as impossible for a set of eight rather than showing a bare zero", async () => {
+    await render();
+    await choose([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(text()).toContain("Cannot happen");
+    expect(text()).toContain("only six main numbers");
+    expect(text()).toContain("arithmetic rather than a result");
+  });
+
+  it("answers an eight-number set with a waiting time instead of a share of sets", async () => {
+    await render();
+    await choose([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(text()).toContain("all but certain");
+    expect(text()).toMatch(/years of draws/);
   });
 
   it("removes a number when it is tapped again, and Clear empties the set", async () => {

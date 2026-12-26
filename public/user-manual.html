@@ -3169,7 +3169,7 @@
 
   <h3 id="number-set-co-occurrence">Number Set Co-occurrence</h3>
 
-  <p><strong>Number Set Co-occurrence</strong> answers one question: how often has a chosen set of numbers been drawn together? Choose between 2 and 6 numbers and Windfall counts the real draws that contain every one of them. Beside each count it shows what chance alone would have produced, because a count on its own is misleading in both directions.</p>
+  <p><strong>Number Set Co-occurrence</strong> answers one question: how often has a chosen set of numbers been drawn together? Choose between 2 and 8 numbers and Windfall counts the real draws that contain every one of them. Eight is the ceiling because a draw holds eight numbers, so a larger set could never appear together at all; it also means a whole generated candidate can be checked against the record in one go. Beside each count it shows what chance alone would have produced, because a count on its own is misleading in both directions.</p>
 
   <p>Two examples from the recorded history make the point. The pair <strong>19 and 35</strong> has appeared together 11 times, which sounds frequent until you see that chance expects 11.51. The triple <strong>18, 32 and 34</strong> has never appeared together, which sounds like a finding until you see that about a fifth of all 14,190 possible triples have never appeared together either. Neither count says anything that chance does not already explain.</p>
 
@@ -3178,7 +3178,8 @@
       <tr><th>Item</th><th>Meaning</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Choosing numbers</strong></td><td>Tap any number from 1 to 45 to add or remove it. Two is the minimum; six is the maximum, because larger sets are expected together so rarely that no count could be told apart from chance. Clear empties the selection.</td></tr>
+      <tr><td><strong>Choosing numbers</strong></td><td>Tap any number from 1 to 45 to add or remove it. Two is the minimum and eight the maximum, a draw holding eight numbers. Clear empties the selection.</td></tr>
+      <tr><td><strong>Seven or eight numbers</strong></td><td>The main-number card reads <strong>Cannot happen</strong>, because a draw holds only six mains, so a set of seven or eight can never appear among them. That zero is arithmetic, not a result, and the all-eight figure is the one to read. The all-eight card reports a never with the waiting time instead of a share of sets: a specific pair of numbers comes up together about every 35 draws, a specific triple about every 253, a specific six about every 290,895 - some 1,865 years of draws - and a specific eight about every 215,553,195, or roughly 1,381,751 years. The panel converts draws to years at 156 a year, three a week, so every figure it quotes can be checked against the draw count beside it. At those sizes a count cannot tell you anything, however the numbers were chosen.</td></tr>
       <tr><td><strong>Among all eight drawn numbers</strong></td><td>Draws in which every chosen number appeared, whether as a main or a supplementary.</td></tr>
       <tr><td><strong>Among the six main numbers only</strong></td><td>The same count restricted to the mains. It is always equal to or lower than the all-eight count.</td></tr>
       <tr><td><strong>Chance expects</strong></td><td>Exact arithmetic from the draw format, not a simulation. For a pair among the eight it is draws x (8/45) x (7/44); for a triple, draws x (8/45) x (7/44) x (6/43); and so on. The same calculation with 6, 5 and 4 gives the mains figure.</td></tr>

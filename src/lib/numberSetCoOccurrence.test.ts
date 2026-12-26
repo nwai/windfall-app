@@ -60,8 +60,13 @@ describe("what it refuses to answer", () => {
   it("needs at least two numbers", () => {
     expect(buildCoOccurrenceReport([5], history).problem).toContain("at least 2");
   });
-  it("refuses a set too large to tell from chance", () => {
-    expect(buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7], history).problem).toContain("at most 6");
+  it("accepts a set of eight, the whole of a draw", () => {
+    expect(buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7, 8], history).problem).toBeUndefined();
+  });
+  it("refuses a set of nine, which could never appear at all", () => {
+    const report = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7, 8, 9], history);
+    expect(report.problem).toContain("at most 8");
+    expect(report.problem).toContain("A draw holds eight numbers");
   });
   it("rejects numbers outside 1 to 45", () => {
     expect(buildCoOccurrenceReport([0, 5], history).problem).toContain("1 to 45");
@@ -141,6 +146,67 @@ describe("no count is reported without the figure that makes it readable", () =>
     expect(report.eight.expectedSetsAtLeastThisMany).toBeGreaterThan(0);
     expect(report.eight.expectedSetsAtLeastThisMany)
       .toBeCloseTo(14190 * report.eight.atLeastThisMany, 6);
+  });
+});
+
+describe("sets of seven and eight, where the ground shifts", () => {
+  const history = realHistory();
+
+  it("calls the mains scope impossible, not merely empty, for a set of seven or eight", () => {
+    for (const size of [7, 8]) {
+      const numbers = Array.from({ length: size }, (_, index) => index + 1);
+      const report = buildCoOccurrenceReport(numbers, history);
+      expect(report.mains.verdict, `${size}`).toBe("impossible");
+      expect(report.mains.chancePerDraw, `${size}`).toBe(0);
+      expect(report.mains.headline, `${size}`).toContain("only six main numbers");
+      expect(report.mains.headline, `${size}`).toContain("arithmetic rather than a result");
+    }
+  });
+
+  it("still counts a set of six among the mains, which is unlikely but not impossible", () => {
+    const report = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6], history);
+    expect(report.mains.verdict).not.toBe("impossible");
+    expect(report.mains.chancePerDraw).toBeGreaterThan(0);
+  });
+
+  it("surfaces no look-everywhere figure for a scope where the set cannot appear", () => {
+    const report = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7, 8], history);
+    expect(report.mains.expectedSetsAtLeastThisMany).toBe(0);
+    expect(report.eight.expectedSetsAtLeastThisMany).toBeGreaterThan(0);
+  });
+
+  it("answers a never with a waiting time once an appearance stops being expected", () => {
+    const eight = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7, 8], history).eight;
+    expect(eight.verdict).toBe("never");
+    expect(eight.headline).toContain("all but certain");
+    expect(eight.headline).toMatch(/years of draws/);
+    // and NOT the share-of-sets framing, which is the wrong frame at this size
+    expect(eight.headline).not.toContain("ordinary outcome");
+  });
+
+  it("keeps the share-of-sets framing where it is still the useful one", () => {
+    const three = buildCoOccurrenceReport([18, 32, 34], history).eight;
+    expect(three.headline).toContain("ordinary outcome");
+    expect(three.headline).not.toMatch(/years of draws/);
+  });
+
+  it("gives a draw-count waiting time for a set of eight that matches the pool arithmetic", () => {
+    const eight = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7, 8], history).eight;
+    // one specific eight out of every possible eight
+    expect(eight.drawsForOneAppearance).toBeCloseTo(countCombinations(45, 8), 0);
+    expect(eight.drawsForOneAppearance).toBeCloseTo(215553195, 0);
+  });
+
+  it("reports infinity rather than a number when a set cannot appear in a scope", () => {
+    const report = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7], history);
+    expect(Number.isFinite(report.mains.drawsForOneAppearance)).toBe(false);
+  });
+
+  it("compares a set of eight against every possible eight", () => {
+    const { distribution } = buildCoOccurrenceReport([1, 2, 3, 4, 5, 6, 7, 8], history);
+    expect(distribution.comparableSets).toBe(215553195);
+    expect(distribution.neverTogether).toBe(215553195 - history.length);
+    expect(distribution.busiestCount).toBe(1);
   });
 });
 

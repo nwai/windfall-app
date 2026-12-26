@@ -21,14 +21,16 @@ import type { Draw } from "../types";
 
 export const CO_OCCURRENCE_POOL = 45;
 export const CO_OCCURRENCE_MIN_SET = 2;
-export const CO_OCCURRENCE_MAX_SET = 6;
+export const CO_OCCURRENCE_MAX_SET = 8;
+/** Mon, Wed and Fri: used only to put a waiting time in words. */
+export const DRAWS_PER_YEAR = 156;
 export const MAINS_PER_DRAW = 6;
 export const NUMBERS_PER_DRAW = 8;
 
 /** "eight" counts mains and supplementaries together; "mains" counts the six only. */
 export type CoOccurrenceScope = "eight" | "mains";
 
-export type CoOccurrenceVerdict = "never" | "ordinary" | "high" | "unusual";
+export type CoOccurrenceVerdict = "impossible" | "never" | "ordinary" | "high" | "unusual";
 
 export interface CoOccurrenceScopeResult {
   scope: CoOccurrenceScope;
@@ -42,6 +44,8 @@ export interface CoOccurrenceScopeResult {
   atLeastThisMany: number;
   /** Exact binomial: the chance a fair machine never draws the set together at all. */
   chanceOfNever: number;
+  /** Draws a fair machine would need, on average, for one appearance. Infinity if impossible. */
+  drawsForOneAppearance: number;
   /** How many sets of this size a fair machine would push this high, across all of them. */
   expectedSetsAtLeastThisMany: number;
   verdict: CoOccurrenceVerdict;
@@ -128,7 +132,10 @@ const plainCount = (count: number): string => (
   count === 0 ? "never" : count === 1 ? "once" : count === 2 ? "twice" : `${count} times`
 );
 
-const verdictFor = (together: number, atLeastThisMany: number): CoOccurrenceVerdict => {
+const verdictFor = (together: number, atLeastThisMany: number, chancePerDraw: number): CoOccurrenceVerdict => {
+  // A set larger than the scope's own draw cannot appear in it at all. That is a
+  // different statement from "never happened" and must not be read as a result.
+  if (chancePerDraw <= 0) return "impossible";
   if (together === 0) return "never";
   if (atLeastThisMany > 0.1) return "ordinary";
   if (atLeastThisMany > 0.01) return "high";
@@ -139,6 +146,15 @@ const scopeNoun = (scope: CoOccurrenceScope): string => (
   scope === "mains" ? "among the six main numbers" : "among the eight drawn numbers"
 );
 
+/** A waiting time in plain words, so a vanishing expectation means something. */
+const waitingTime = (drawsForOneAppearance: number): string => {
+  if (!Number.isFinite(drawsForOneAppearance)) return "never";
+  const years = drawsForOneAppearance / DRAWS_PER_YEAR;
+  if (years < 1) return `about ${Math.round(drawsForOneAppearance).toLocaleString()} draws`;
+  if (years < 1000) return `about ${Math.round(drawsForOneAppearance).toLocaleString()} draws, or ${Math.round(years).toLocaleString()} years of them`;
+  return `about ${Math.round(years).toLocaleString()} years of draws`;
+};
+
 const buildHeadline = (
   result: Omit<CoOccurrenceScopeResult, "headline">,
   size: number,
@@ -146,7 +162,17 @@ const buildHeadline = (
   const where = scopeNoun(result.scope);
   const expected = result.expected.toFixed(2);
   switch (result.verdict) {
+    case "impossible":
+      return `A draw holds only six main numbers, so a set of ${size} can never appear ${where}. `
+        + `There is nothing here to count, and the zero is arithmetic rather than a result. The all-eight figure is the one to read.`;
     case "never":
+      // Below about half an expected appearance, the share of untouched sets stops
+      // being the useful frame and the waiting time starts being it.
+      if (result.expected < 0.5) {
+        return `Drawn together ${where} never, which is all but certain for a set of ${size}: chance alone expects `
+          + `${result.expected.toFixed(4)} appearances across this history, and would need ${waitingTime(result.drawsForOneAppearance)} `
+          + `for a single one. A count here cannot tell you anything, however the numbers were chosen.`;
+      }
       return `Drawn together ${where} never. Chance alone would have managed it ${result.expected.toFixed(2)} times, `
         + `and leaves ${(100 * result.chanceOfNever).toFixed(0)}% of all sets of ${size} untouched, so never is an ordinary outcome here, not an absence worth reading.`;
     case "ordinary":
@@ -181,6 +207,7 @@ const scopeResult = (
   const chancePerDraw = chanceSetAppearsInOneDraw(numbers.length, scope);
   const together = dates.length;
   const atLeastThisMany = chanceOfAtLeast(draws.length, chancePerDraw, together);
+  const verdict = verdictFor(together, atLeastThisMany, chancePerDraw);
   const base: Omit<CoOccurrenceScopeResult, "headline"> = {
     scope,
     together,
@@ -189,8 +216,12 @@ const scopeResult = (
     chancePerDraw,
     atLeastThisMany,
     chanceOfNever: (1 - chancePerDraw) ** draws.length,
-    expectedSetsAtLeastThisMany: countCombinations(CO_OCCURRENCE_POOL, numbers.length) * atLeastThisMany,
-    verdict: verdictFor(together, atLeastThisMany),
+    drawsForOneAppearance: chancePerDraw > 0 ? 1 / chancePerDraw : Number.POSITIVE_INFINITY,
+    // Meaningless when a set cannot appear at all, so it is not surfaced for that case.
+    expectedSetsAtLeastThisMany: verdict === "impossible"
+      ? 0
+      : countCombinations(CO_OCCURRENCE_POOL, numbers.length) * atLeastThisMany,
+    verdict,
   };
   return { ...base, headline: buildHeadline(base, numbers.length) };
 };
@@ -263,7 +294,7 @@ export const buildCoOccurrenceReport = (numbers: number[], history: Draw[]): CoO
     return empty(`Choose at least ${CO_OCCURRENCE_MIN_SET} numbers.`);
   }
   if (unique.length > CO_OCCURRENCE_MAX_SET) {
-    return empty(`Choose at most ${CO_OCCURRENCE_MAX_SET} numbers. Larger sets are expected to appear together so rarely that no count could be told apart from chance.`);
+    return empty(`Choose at most ${CO_OCCURRENCE_MAX_SET} numbers. A draw holds eight numbers, so a larger set could never appear together at all.`);
   }
   if (draws.length === 0) {
     return empty("No real draws are loaded, so there is nothing to count.");

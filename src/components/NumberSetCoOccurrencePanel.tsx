@@ -26,6 +26,7 @@ const cardStyle: React.CSSProperties = {
 const figureStyle: React.CSSProperties = { fontVariantNumeric: "tabular-nums", fontWeight: 850, color: "#0f172a" };
 
 const verdictTone: Record<CoOccurrenceScopeResult["verdict"], { background: string; border: string; color: string; label: string }> = {
+  impossible: { background: "#f3f4f6", border: "#d4d8dd", color: "#424a53", label: "Cannot happen" },
   never: { background: "#f3f4f6", border: "#d4d8dd", color: "#424a53", label: "Never" },
   ordinary: { background: "#eef6ff", border: "#cfe3f7", color: "#155a8a", label: "Ordinary" },
   high: { background: "#fff7e6", border: "#f2dcb3", color: "#8a5a11", label: "High for one set" },
@@ -129,7 +130,7 @@ export const NumberSetCoOccurrencePanel: React.FC<NumberSetCoOccurrencePanelProp
         <HigButton onClick={() => setSelected([])} disabled={selected.length === 0}>Clear</HigButton>
         <span style={mutedStyle}>
           {selected.length === 0 ? "Nothing chosen yet." : `Chosen: ${selected.join(", ")}`}
-          {full ? ` — ${CO_OCCURRENCE_MAX_SET} is the most this can tell apart from chance.` : ""}
+          {full ? ` — ${CO_OCCURRENCE_MAX_SET} is the most there can be, because a draw holds eight numbers.` : ""}
         </span>
       </div>
 

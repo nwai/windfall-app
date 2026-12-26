@@ -24,11 +24,11 @@ const guide = (
 
 export const PANEL_HELP: Record<string, PanelHelpDefinition> = {
   "number-set-co-occurrence": guide(
-    "Count how often a chosen set of 2 to 6 numbers has been drawn together, beside the count chance alone would have produced.",
+    "Count how often a chosen set of 2 to 8 numbers has been drawn together, beside the count chance alone would have produced.",
     "Observe-only historical description, not predictive evidence",
     "Starts closed. Tapping numbers only changes this panel: no selection, exclusion, forced number or generation setting is touched. Clear empties the chosen set.",
     "All real draws loaded, including the partial opening month. Simulated rows are excluded and the count of real draws used is shown in the panel.",
-    "Every count is shown against an exact expected count from the draw format, never a simulation. A high count is not evidence: about a fifth of all possible triples have never been drawn together, and across thousands of possible sets a fair machine pushes many of them high, which the panel states as a number. Choosing a set because it caught the eye is choosing where to look.",
+    "Every count is shown against an exact expected count from the draw format, never a simulation. A high count is not evidence: about a fifth of all possible triples have never been drawn together, and across thousands of possible sets a fair machine pushes many of them high, which the panel states as a number. Choosing a set because it caught the eye is choosing where to look. Beyond six numbers the main-number card reads Cannot happen, because a draw holds only six mains, and a never for seven or eight is answered with the waiting time rather than a share of sets.",
     "number-set-co-occurrence",
   ),
   "dga-blank-space": guide("Trace local empty corridors bounded by real drawn points and audit frozen forward projections.", "Observe-only spatial replay, not OGA or a trained predictor", "Starts closed. Inspecting a pocket, changing local depth or switching history source changes this diagnostic only. No selection, exclusion or generation settings change.", "WFMQYH by default; All history includes the partial opening month. Valid scheduled real 6+2 rows only. Missing draws restart contour and drought context. The simulated Next column is never evidence.", "DBSP-1 freezes each corridor before checking the next 1, 3 and 5 real draws. Compare size-aware exact chance and same-drought controls on matched complete checks. Overlapping checks are dependent; no calibrated probability, automatic tuning or prediction advantage is established.", "dga-blank-space"),
