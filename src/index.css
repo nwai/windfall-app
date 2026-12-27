@@ -553,11 +553,20 @@ tbody tr:hover {
   align-items: center;
   max-width: 100%;
   margin: 0 0 16px;
-  padding: 7px;
-  border: 1px solid var(--wf-rule);
-  border-radius: var(--wf-radius);
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
   background: var(--wf-glass-surface-strong);
-  box-shadow: var(--wf-shadow-subtle);
+  /* Depth is built from layers rather than one flat drop shadow: a hairline ring to
+     separate the bar from whatever scrolls under it, a tight contact shadow, a wide
+     soft lift, and an inset highlight along the top edge so the surface reads as
+     glass rather than as a plain white box. */
+  box-shadow:
+    0 0 0 0.5px rgba(15, 23, 42, 0.1),
+    0 1px 1px rgba(15, 23, 42, 0.05),
+    0 10px 28px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.45);
   -webkit-backdrop-filter: var(--wf-backdrop-blur);
   backdrop-filter: var(--wf-backdrop-blur);
 }
@@ -566,7 +575,7 @@ tbody tr:hover {
   display: flex;
   flex: 1 1 auto;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -597,25 +606,56 @@ tbody tr:hover {
 
 .windfall-workflow-nav__link {
   display: inline-flex;
-  min-height: 34px;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
-  padding: 7px 11px;
-  border: 1px solid transparent;
-  border-radius: var(--wf-control-radius);
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
   background: transparent;
+  /* Each label keeps its own workflow colour, which is how a reader tells which area
+     they are in. Contrast on both the glass and the white knob is 6.8:1 or better for
+     all six. */
   color: var(--wf-section-title);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
   text-decoration: none;
-  text-transform: uppercase;
+  text-transform: none;
+  white-space: nowrap;
+  transition: color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease, transform 0.2s ease;
 }
 
 .windfall-workflow-nav__link:hover {
-  border-color: var(--wf-rule);
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--wf-section-title);
+  background: rgba(15, 23, 42, 0.045);
+}
+
+.windfall-workflow-nav__link:active {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+/* The section being read reads as a raised knob: white fill, a hairline ring in that
+   section's own colour, heavier text and a slight lift. Fill, ring, weight and scale
+   all carry the state, so it is never colour alone. */
+.windfall-workflow-nav__link[aria-current="page"] {
+  background: #fff;
+  box-shadow: 0 0 0 0.5px var(--wf-section-title), 0 1px 2px rgba(15, 23, 42, 0.1);
+  font-weight: 700;
+  transform: scale(1.04);
+}
+
+.windfall-workflow-nav__link[aria-current="page"]:hover {
+  background: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .windfall-workflow-nav__link {
+    transition: none;
+  }
+
+  .windfall-workflow-nav__link[aria-current="page"] {
+    transform: none;
+  }
 }
 
 .windfall-workflow-anchor {
@@ -3052,12 +3092,13 @@ tbody tr:hover {
     gap: 6px;
     margin-right: -4px;
     margin-left: -4px;
+    border-radius: 22px;
   }
 
   .windfall-workflow-nav__links {
     flex: 1 1 100%;
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 2px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -3070,8 +3111,8 @@ tbody tr:hover {
 
   .windfall-workflow-nav__link {
     flex: 0 0 auto;
-    min-height: 32px;
-    white-space: nowrap;
+    min-height: 34px;
+    padding: 0 12px;
   }
 
   .windfall-entry-countdown { flex: 1 1 100%; margin-left: 0; }

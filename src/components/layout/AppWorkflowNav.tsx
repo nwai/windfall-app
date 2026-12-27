@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelFavorites } from "../../context/PanelFavoritesContext";
 import { getFavoritePanelDomId } from "../../lib/panelFavorites";
 import { PanelHelp } from "../shared/PanelHelp";
@@ -33,10 +33,49 @@ export const AppWorkflowNav: React.FC = () => {
       if (previous) root.style.setProperty(property, previous); else root.style.removeProperty(property);
     };
   }, []);
+  // Which section is being read, so the bar can show it. The anchors are often
+  // zero-height marker spans, which report an intersection ratio of 0 and so cannot be
+  // ranked by an IntersectionObserver; measuring each one's top against a line just
+  // below the bar works for markers and full elements alike.
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const measureActive = useCallback(() => {
+    const line = (navRef.current?.getBoundingClientRect().bottom ?? 0) + 8;
+    let current: string | null = null;
+    for (const link of WORKFLOW_LINKS) {
+      const anchor = document.getElementById(link.id);
+      if (!anchor) continue;
+      if (anchor.getBoundingClientRect().top <= line) current = link.id;
+    }
+    // Above the first section, the first chip is the honest answer rather than none.
+    setActiveId(current ?? WORKFLOW_LINKS[0].id);
+  }, []);
+
+  useEffect(() => {
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; measureActive(); });
+    };
+    measureActive();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [measureActive]);
+
   return <nav ref={navRef} className="windfall-workflow-nav" aria-label="Workflow sections">
     <div className="windfall-workflow-nav__links">
       {WORKFLOW_LINKS.map((link) => (
-        <a key={link.id} className="windfall-workflow-nav__link" data-workflow-home={link.id.slice("workflow-".length)} href={`#${link.id}`}>
+        <a
+          key={link.id}
+          className="windfall-workflow-nav__link"
+          data-workflow-home={link.id.slice("workflow-".length)}
+          href={`#${link.id}`}
+          aria-current={link.id === activeId ? "page" : undefined}
+        >
           {link.label}
         </a>
       ))}
