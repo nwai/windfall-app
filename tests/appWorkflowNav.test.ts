@@ -25,7 +25,16 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   document.querySelectorAll("[data-test-anchor]").forEach((node) => node.remove());
+  window.location.hash = "";
+  setPage({ scrollY: 0, innerHeight: 800, scrollHeight: 10000 });
 });
+
+/** jsdom has no layout, so the page geometry the spy reads is set explicitly. */
+const setPage = ({ scrollY, innerHeight, scrollHeight }: { scrollY: number; innerHeight: number; scrollHeight: number }) => {
+  Object.defineProperty(window, "scrollY", { value: scrollY, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
+  Object.defineProperty(document.documentElement, "scrollHeight", { value: scrollHeight, configurable: true });
+};
 
 /** Place the six section anchors at known page positions, jsdom having no layout. */
 const placeAnchors = (tops: Record<string, number>) => {
@@ -125,6 +134,46 @@ describe("the bar says which section you are in", () => {
     });
     await act(async () => { window.dispatchEvent(new Event("scroll")); await new Promise((r) => setTimeout(r, 40)); });
     expect(current()).toBe("DGA");
+  });
+
+  it("marks Patterns at the foot of the page, where its anchor can never reach the line", async () => {
+    // The bug Kono found. Patterns is the last section and its panels start closed, so
+    // clicking it bottoms the page out with the anchor still below the bar. The rule
+    // "last anchor above the line" therefore picked DGA, and the knob never moved.
+    placeAnchors({ history: -5000, signals: -4000, validation: -3000, generation: -2000, dga: -900, patterns: 420 });
+    setPage({ scrollY: 9200, innerHeight: 800, scrollHeight: 10000 });
+    await act(async () => root.render(React.createElement(AppWorkflowNav)));
+    expect(current()).toBe("Patterns");
+  });
+
+  it("does not claim the last section merely because it is on screen mid-page", async () => {
+    // Same anchors, but the page has plenty of scroll left: DGA is still the answer.
+    placeAnchors({ history: -5000, signals: -4000, validation: -3000, generation: -2000, dga: -900, patterns: 420 });
+    setPage({ scrollY: 5000, innerHeight: 800, scrollHeight: 20000 });
+    await act(async () => root.render(React.createElement(AppWorkflowNav)));
+    expect(current()).toBe("DGA");
+  });
+
+  it("follows a click whose target is already in view, where no scroll event fires", async () => {
+    placeAnchors({ history: -5000, signals: -4000, validation: -3000, generation: -2000, dga: -900, patterns: 420 });
+    setPage({ scrollY: 9200, innerHeight: 800, scrollHeight: 10000 });
+    await act(async () => root.render(React.createElement(AppWorkflowNav)));
+    await act(async () => {
+      window.location.hash = "#workflow-signals";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(current()).toBe("Signals");
+  });
+
+  it("ignores a hash that is not one of the six sections", async () => {
+    placeAnchors({ history: -2000, signals: -900, validation: -10, generation: 800, dga: 1700, patterns: 2600 });
+    await act(async () => root.render(React.createElement(AppWorkflowNav)));
+    expect(current()).toBe("Validation");
+    await act(async () => {
+      window.location.hash = "#panel-prediction-journal";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(current()).toBe("Validation");
   });
 
   it("survives a page with no section anchors at all", async () => {

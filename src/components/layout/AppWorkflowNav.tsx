@@ -40,14 +40,39 @@ export const AppWorkflowNav: React.FC = () => {
   const [activeId, setActiveId] = useState<string | null>(null);
   const measureActive = useCallback(() => {
     const line = (navRef.current?.getBoundingClientRect().bottom ?? 0) + 8;
-    let current: string | null = null;
+    const viewportBottom = window.innerHeight || document.documentElement.clientHeight;
+    const atBottom = document.documentElement.scrollHeight - (window.scrollY + viewportBottom) <= 4;
+
+    let passedTheLine: string | null = null;
+    let lastOnScreen: string | null = null;
     for (const link of WORKFLOW_LINKS) {
       const anchor = document.getElementById(link.id);
       if (!anchor) continue;
-      if (anchor.getBoundingClientRect().top <= line) current = link.id;
+      const { top } = anchor.getBoundingClientRect();
+      if (top <= line) passedTheLine = link.id;
+      if (top <= viewportBottom) lastOnScreen = link.id;
     }
+
+    // At the foot of the page the last sections can never reach the line, because the
+    // page runs out of scroll before they get there, so the last one actually on screen
+    // is the honest answer. Patterns is always in that position and its panels start
+    // closed, so without this it could never be marked at all: clicking it jumped
+    // correctly and left the knob sitting on DGA.
+    const current = atBottom ? lastOnScreen ?? passedTheLine : passedTheLine;
     // Above the first section, the first chip is the honest answer rather than none.
     setActiveId(current ?? WORKFLOW_LINKS[0].id);
+  }, []);
+
+  // Clicking a chip whose section is already in view scrolls nothing, so no scroll
+  // event arrives to move the knob. The hash is the user saying where they went.
+  useEffect(() => {
+    const followHash = () => {
+      const target = window.location.hash.slice(1);
+      if (WORKFLOW_LINKS.some((link) => link.id === target)) setActiveId(target);
+    };
+    followHash();
+    window.addEventListener("hashchange", followHash);
+    return () => window.removeEventListener("hashchange", followHash);
   }, []);
 
   useEffect(() => {
