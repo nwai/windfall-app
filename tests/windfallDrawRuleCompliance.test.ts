@@ -182,38 +182,36 @@ describe("RwR45, which spreads numbers across seven rows without replacement", (
     expect(result.traceLines.join("\n")).not.toContain("DRAW RULE BREACH");
   });
 
-  it("splits the 45 into main-only and supplementary-only roles, which the draw rule otherwise forbids", () => {
-    // THE ONE DECLARED EXCEPTION, pinned here so it cannot drift unnoticed.
-    //
-    // Seven rows need 7 x 6 = 42 main placements, and RwR45 fills them without
-    // replacement, which uses 42 of the 45 numbers. That leaves exactly 3 for all
-    // 14 supplementary placements, so the supplementaries repeat across rows and
-    // the two roles never meet: 42 numbers can never be a supplementary here, and
-    // 3 can never be a main. Each row's supplementary pool is 3, not 39.
-    //
-    // Within a row the draw rule holds, which the tests above establish. Across the
-    // seven it does not, and that is the price of covering all 45. The generator
-    // says so per row rather than leaving it to be discovered.
+  it("now draws every row's supplementaries from the 39 its own mains leave", () => {
+    // Until 2026-12-27 this was the one declared exception to the draw rule. Seven rows
+    // need 42 main placements, filled without replacement, which left exactly 3 numbers
+    // for all 14 supplementary slots: 42 numbers could never be a supplementary and 3
+    // could never be a main. Kono chose to widen it; this pins the result.
     for (const seed of [1, 5, 9, 44]) {
       const result = generateRwR45Candidates(seededRandom(seed));
       const mains = result.candidates.flatMap((row) => row.main);
       const supps = result.candidates.flatMap((row) => row.supp);
-      const mainRoles = new Set(mains);
-      const suppRoles = new Set(supps);
 
+      // the mains are still a 42-number global no-replacement partition
       expect(mains, `seed ${seed}`).toHaveLength(42);
-      expect(mainRoles.size, `seed ${seed}`).toBe(42);
-      expect(supps, `seed ${seed}`).toHaveLength(14);
-      expect(suppRoles.size, `seed ${seed}`).toBe(3);
+      expect(new Set(mains).size, `seed ${seed}`).toBe(42);
 
-      // the hard role boundary: no number is ever both
-      expect([...suppRoles].filter((number) => mainRoles.has(number)), `seed ${seed}`).toEqual([]);
-      // and between them they cover the whole field, which is the point of the mode
-      expect(new Set([...mainRoles, ...suppRoles]).size, `seed ${seed}`).toBe(45);
+      // but the supplementaries are no longer confined to three leftovers
+      expect(new Set(supps).size, `seed ${seed}`).toBeGreaterThan(3);
 
-      // the deviation is disclosed to the user, not left implicit
+      // every row's pair is drawn from the numbers that row's own mains leave
+      for (const row of result.candidates) {
+        expect(describeDrawRuleFailure(row.main, row.supp), `seed ${seed}`).toBeNull();
+        for (const number of row.supp) expect(row.main).not.toContain(number);
+      }
+
+      // and the mode still does what it is for: all 45 appear across the seven
+      expect(new Set([...mains, ...supps]).size, `seed ${seed}`).toBe(45);
+
+      // the trace states the pool actually used
       const rowTraces = result.candidates.flatMap((row) => row.trace ?? []).join("\n");
-      expect(rowTraces, `seed ${seed}`).toContain("leftover 3-number pool");
+      expect(rowTraces, `seed ${seed}`).toContain("this row's own mains leave");
+      expect(rowTraces, `seed ${seed}`).not.toContain("leftover 3-number pool");
     }
   });
 });

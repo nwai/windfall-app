@@ -611,12 +611,26 @@ function constructRwR45Candidates(rng: RandomSource, options: RwR45GenerationOpt
   const mainFillSlotsPerCandidate = RWR45_MAIN_COUNT - forcedMain.length;
   const totalMainFillSlots = RWR45_CANDIDATE_COUNT * mainFillSlotsPerCandidate;
   const fillable = eligibleNumbers.filter((number) => !forcedSet.has(number));
-  // Weight the leftover pool first so favouring an ending cannot keep it out of repeatable supp slots.
-  const preferredSupp = chooseFromPool(fillable, isActiveTerminalDigitBoost(terminalDigitBoost) && forcedSupp.length < RWR45_SUPP_COUNT
-    ? Math.max(0, fillable.length - totalMainFillSlots) : 0, rng, terminalDigitBoost);
-  const shuffledFillable = [...shuffled(fillable.filter(number => !preferredSupp.includes(number)), rng), ...preferredSupp];
+  // The mains remain a global no-replacement partition: 42 placements across the seven
+  // rows, taken in order from one shuffled list. Only the supplementaries changed on
+  // 2026-12-27 - see the row supplementary fill below. The old code also pushed
+  // ending-weighted numbers to the back of this list so they would land in the leftover
+  // supplementary pool; with no leftover pool to land in, that is gone, and the ending
+  // weighting now reaches the supplementaries directly where they are drawn.
+  const shuffledFillable = shuffled(fillable, rng);
   const globalMainFillPool = shuffledFillable.slice(0, Math.min(totalMainFillSlots, shuffledFillable.length));
-  const supplementaryPool = ascendingNumbers(shuffledFillable.slice(globalMainFillPool.length));
+  // Forty-two main placements cover at most 42 of the 45, so a few numbers will appear
+  // in no row's mains. Drawing supplementaries uniformly from each row's 39 would leave
+  // those few out of the set entirely about 97 times in 100, and covering the whole
+  // field in seven games is what this mode is for. They therefore get first claim on
+  // the 14 supplementary slots. This is a preference WITHIN the row's lawful 39-number
+  // pool, not a narrowing of it: every number remains eligible for either role.
+  const mainPartitionSet = new Set([...globalMainFillPool, ...forcedMain]);
+  // Spent as each one is placed. Preferring them in EVERY row would hand the same few
+  // numbers the first supplementary slot seven times over, which is precisely the
+  // behaviour being replaced; the claim is to one slot each, after which the remaining
+  // supplementary slots draw freely from the row's 39.
+  const awaitingFirstAppearance = new Set(eligibleNumbers.filter((number) => !mainPartitionSet.has(number)));
   let globalMainFillCursor = 0;
   let usedRowSafeFallback = globalMainFillPool.length < totalMainFillSlots;
   let partitionFallbackUsed = usedRowSafeFallback;
@@ -641,16 +655,29 @@ function constructRwR45Candidates(rng: RandomSource, options: RwR45GenerationOpt
 
     const suppFillNeeded = RWR45_SUPP_COUNT - supp.length;
     if (suppFillNeeded > 0) {
+      // THE DRAW RULE, applied per row: the two supplementaries come from the pool
+      // this row's own mains leave - 39 of the 45 before exclusions - and not from
+      // whatever the other six rows happened to leave spare. Until 2026-12-27 they
+      // were drawn from a 3-number global leftover pool, which locked 42 of the 45
+      // out of ever being a supplementary. See docs/THE_DRAW_RULE_2026-12-27.md.
       const usedForCandidate = new Set([...main, ...supp]);
-      const preferredSuppPool = supplementaryPool.filter((number) => !usedForCandidate.has(number));
-      const preferredSuppFill = chooseFromPool(preferredSuppPool, suppFillNeeded, rng, terminalDigitBoost);
-      supp.push(...preferredSuppFill);
+      const rowSupplementaryPool = eligibleNumbers.filter((number) => !usedForCandidate.has(number));
+      // First claim to any number still awaiting its first appearance, then the rest.
+      const awaiting = rowSupplementaryPool.filter((number) => awaitingFirstAppearance.has(number));
+      const claimed = chooseFromPool(awaiting, Math.min(suppFillNeeded, awaiting.length), rng, terminalDigitBoost);
+      for (const number of claimed) awaitingFirstAppearance.delete(number);
+      supp.push(...claimed);
+      if (supp.length < RWR45_SUPP_COUNT) {
+        const remainder = rowSupplementaryPool.filter((number) => !supp.includes(number));
+        supp.push(...chooseFromPool(remainder, RWR45_SUPP_COUNT - supp.length, rng, terminalDigitBoost));
+      }
 
       if (supp.length < RWR45_SUPP_COUNT) {
+        // Only reachable when exclusions leave this row fewer than eight numbers. The
+        // old retry drew from the same pool this one already used, so there is nothing
+        // left to try; the shortfall is recorded and the draw-rule check reports it.
         usedRowSafeFallback = true;
         partitionFallbackUsed = true;
-        const rowSafeSuppPool = eligibleNumbers.filter((number) => !main.includes(number) && !supp.includes(number));
-        supp.push(...chooseFromPool(rowSafeSuppPool, RWR45_SUPP_COUNT - supp.length, rng, terminalDigitBoost));
       }
     }
 
@@ -660,7 +687,7 @@ function constructRwR45Candidates(rng: RandomSource, options: RwR45GenerationOpt
       trace: [
         forcedNumbers.length > 0 || excludedNumbers.length > 0
           ? "PNUaRW45 forced-aware row: forced inclusions were seeded first, exclusions were removed, and remaining main slots used random coverage where possible."
-          : "PNUaRW45 random coverage row: six mains were assigned from the 42-number global no-replacement partition; supplementaries came from the leftover 3-number pool.",
+          : `PNUaRW45 random coverage row: six mains were assigned from the 42-number global no-replacement partition; the two supplementaries were drawn from the ${eligibleNumbers.length - RWR45_MAIN_COUNT} numbers this row's own mains leave, so every number stays eligible for either role. Within that pool, numbers no row's mains cover are taken first, which keeps all 45 in the set of seven.`,
       ],
     };
   });
@@ -727,14 +754,18 @@ function constructRwR45Candidates(rng: RandomSource, options: RwR45GenerationOpt
     }
   }
 
+  // The union of supplementaries actually used. It is a report of what happened, not a
+  // pool anything was drawn from: each row drew its own from the numbers its mains left.
+  const supplementaryPool = ascendingNumbers(Array.from(new Set(candidates.flatMap((candidate) => candidate.supp))));
+  const rowSupplementaryPoolSize = eligibleNumbers.length - RWR45_MAIN_COUNT;
   const partitionDescription = forcedNumbers.length > 0 || excludedNumbers.length > 0
-    ? `[TRACE] PNUaRW45 forced-aware partition: ${globalMainFillPool.length} globally unique non-forced main filler numbers across 7 rows; forced mains repeat in each row${forcedMain.length ? ` ${formatNumbers(forcedMain)}` : ""}; preferred supplementary pool ${formatNumbers(supplementaryPool)}.`
-    : `[TRACE] PNUaRW45 partition: 42 globally unique mains across 7 rows; 3-number supplementary pool [${supplementaryPool.join(", ")}].`;
+    ? `[TRACE] PNUaRW45 forced-aware partition: ${globalMainFillPool.length} globally unique non-forced main filler numbers across 7 rows; forced mains repeat in each row${forcedMain.length ? ` ${formatNumbers(forcedMain)}` : ""}; each row's supplementaries drawn from the ${rowSupplementaryPoolSize} numbers its own mains leave, union used ${formatNumbers(supplementaryPool)}.`
+    : `[TRACE] PNUaRW45 partition: 42 globally unique mains across 7 rows; each row's two supplementaries drawn from the ${rowSupplementaryPoolSize} numbers its own mains leave, so no number is locked out of either role. Union actually used [${supplementaryPool.join(", ")}].`;
   traceLines.push(partitionDescription);
 
   if (usedRowSafeFallback) {
     const fallbackReasons = [
-      partitionFallbackUsed ? "active exclusions/forced numbers limited the strict 42-main partition or preferred supplementary pool" : "",
+      partitionFallbackUsed ? "active exclusions/forced numbers limited the strict 42-main partition, or left a row fewer than eight eligible numbers" : "",
       monthlyAcceptanceRepairCount > 0 ? "monthly Acceptance Needs repair changed one or more row slots" : "",
     ].filter(Boolean);
     traceLines.push(
@@ -758,9 +789,7 @@ function constructRwR45Candidates(rng: RandomSource, options: RwR45GenerationOpt
 
   return {
     candidates,
-    supplementaryPool: monthlyAcceptanceNeeds && hasMonthlyConstraints(monthlyAcceptanceNeeds.constraints)
-      ? ascendingNumbers(Array.from(new Set(candidates.flatMap((candidate) => candidate.supp))))
-      : supplementaryPool,
+    supplementaryPool,
     traceLines,
   };
 }

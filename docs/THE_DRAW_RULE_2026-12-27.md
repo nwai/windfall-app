@@ -115,33 +115,50 @@ inspection only **two** of the five originate candidates at all:
 builder, RwR45 and Paste Weighted were all exercised across seeds, counts, forced
 numbers and exclusions, and every row obeys the shape it is meant to.
 
-## The one declared exception: RwR45
+## RwR45: the exception, and its removal the same day
 
-RwR45 deviates from the rule across its seven rows, deliberately, and says so.
+RwR45 deviated from the rule across its seven rows. Seven rows need 7 × 6 = **42 main
+placements**, filled without replacement, which uses 42 of the 45 numbers and left
+exactly **3** for all 14 supplementary placements. Measured across four seeds and
+identical every time: 42 numbers appeared as mains and **could never be a
+supplementary**; 3 filled every supplementary slot and **could never be a main**; no
+number appeared in both roles. Each row's supplementary pool was **3, not 39**.
 
-Seven rows need 7 × 6 = **42 main placements**, filled without replacement, which uses
-42 of the 45 numbers. That leaves exactly **3** for all 14 supplementary placements. So
-in RwR45 output, measured across four seeds and identical every time:
+Kono asked whether the pool could be widened, proposing a ladder in which nothing is
+reused across rows at all: 39 for the first row, then 31, 23, 15, 7. That is correct
+arithmetic, and it obeys the rule everywhere — but 7 × 8 = 56 numbers from 45 is
+impossible, so it supports **five rows, not seven**, using 40 numbers and stranding 5.
 
-- 42 distinct numbers appear as mains, and **can never be a supplementary**;
-- 3 distinct numbers fill all 14 supplementary slots, and **can never be a main**;
-- **no number appears in both roles**;
-- between them they cover all 45, which is the entire point of the mode.
+**What was built instead keeps all seven rows.** The mains remain a 42-number global
+no-replacement partition. Each row's two supplementaries are now drawn from the **39
+numbers that row's own mains leave**, which is the rule exactly. A number may now be a
+main in one row and a supplementary in another; nothing is locked out of either role.
 
-Each row's supplementary pool is therefore **3, not 39**. Within a row the draw rule
-holds — six mains, two supplementaries, eight distinct — and the tests confirm it. Across
-the seven rows it does not, and that is the price of covering the whole field in seven
-games.
+| | before | Kono's ladder | **built** |
+|---|---|---|---|
+| rows | 7 | 5 | **7** |
+| each row's supplementary pool | 3 | 39, 31, 23, 15, 7 | **39** |
+| distinct supplementaries of 14 | 3.0 | 10 of 10 | **12.3** |
+| numbers locked out of a supplementary role | 42 | none | **none** |
+| all 45 appear across the set | always | always | **always** |
 
-**This is disclosed to the user, not hidden.** Every row carries the trace line *"six
-mains were assigned from the 42-number global no-replacement partition; supplementaries
-came from the leftover 3-number pool."* The compliance test pins the structure **and**
-the disclosure, so neither can drift unnoticed.
+**One correction made during the work.** Drawing supplementaries uniformly from each
+row's 39 widened the pool but **lost full coverage**: 42.94 of 45 on average, with all
+45 appearing in only 10 of 400 sets, because the few numbers outside the main partition
+rarely won a slot. Covering the whole field in seven games is what the mode is for, so
+numbers no row's mains reach now take the first supplementary slot available — **one
+each, not one per row**. Preferring them in every row was tried first and reproduced
+the old behaviour exactly, 3.0 distinct supplementaries again, because the same three
+numbers won the first slot seven times over.
 
-Whether that trade is worth making is a product decision, not a code one. The
-alternative — drawing each row's supplementaries from the 39 its own mains leave —
-would obey the rule everywhere and give up full coverage of the 45 across seven games.
-Nothing here changes it; it is recorded so the choice is visible.
+That preference sits **inside** the row's lawful 39-number pool. It is not a narrowing
+of it: every number stays eligible for either role, and once each has appeared the
+remaining supplementary slots draw freely. The per-row trace states both the pool and
+the preference.
+
+Measured over 400 seeds after the change: **coverage 45.00 of 45, all 45 in 400 of 400
+sets; 12.3 distinct supplementaries of 14; no shape failure.** Better than the original
+design on both counts rather than a trade between them.
 
 ## How it is now enforced
 
@@ -152,14 +169,15 @@ Nothing here changes it; it is recorded so the choice is visible.
   than one the user asked for. A breach is discarded, counted in `stats.drawRule`, and
   announced in the trace as a construction fault rather than a user setting.
 - **RwR45 checks every row it returns**, and **Paste Weighted checks every entry**,
-  each against its own shape, reporting a breach in the trace.
+  each against its own shape, reporting a breach in the trace. RwR45's own supplementary
+  draw now obeys the rule per row, so the exception above is closed.
 - **`strictValidateDraws` now reads the rule** instead of restating it. That is the
   keystone: recorded history and generated candidates are judged by one definition,
   with the date check remaining the validator's own because a candidate has no date.
 - **`tests/windfallDrawRuleCompliance.test.ts`** — 24 tests covering the arithmetic
   chain, each named failure mode of all three shapes, the four producers across seeds
-  and settings, the RwR45 exception and its disclosure, and a source guard that no path
-  in the generator builds a supplementary pool of its own.
+  and settings, RwR45's widened pool with its full-coverage guarantee, and a source
+  guard that no path in the generator builds a supplementary pool of its own.
 
 ## The migration, and what was left
 

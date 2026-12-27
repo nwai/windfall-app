@@ -159,20 +159,40 @@ describe("generateRwR45Candidates", () => {
     expect(new Set(allMains).size).toBe(42);
   });
 
-  it("uses the three numbers left after main partitioning as the only supplementary pool", () => {
+  it("draws each row's supplementaries from the 39 its own mains leave, not from a global leftover pool", () => {
+    // Changed 2026-12-27. The three numbers left over after main partitioning used to
+    // be the ONLY supplementary pool, which locked the other 42 out of the role.
     const result = generateRwR45Candidates(seededRandom(12345));
     const mainSet = new Set(result.candidates.flatMap((candidate) => candidate.main));
-    const expectedSuppPool = Array.from({ length: 45 }, (_, index) => index + 1)
+    const leftoverAfterMains = Array.from({ length: 45 }, (_, index) => index + 1)
       .filter((number) => !mainSet.has(number));
-    const actualSuppPool = Array.from(
-      new Set(result.candidates.flatMap((candidate) => candidate.supp)),
-    ).sort((a, b) => a - b);
+    const suppsUsed = Array.from(new Set(result.candidates.flatMap((candidate) => candidate.supp)));
 
-    expect(result.supplementaryPool).toEqual(expectedSuppPool);
-    expect(expectedSuppPool).toHaveLength(3);
-    expect(actualSuppPool.every((number) => expectedSuppPool.includes(number))).toBe(true);
+    // every row's supplementaries come from the numbers that row's own mains leave
     for (const candidate of result.candidates) {
-      expect(candidate.supp.every((number) => expectedSuppPool.includes(number))).toBe(true);
+      expect(candidate.supp).toHaveLength(2);
+      for (const number of candidate.supp) {
+        expect(candidate.main).not.toContain(number);
+        expect(number).toBeGreaterThanOrEqual(1);
+        expect(number).toBeLessThanOrEqual(45);
+      }
+    }
+
+    // and the role split is gone: supplementaries are no longer confined to the leftovers
+    expect(suppsUsed.length).toBeGreaterThan(leftoverAfterMains.length);
+    expect(suppsUsed.some((number) => !leftoverAfterMains.includes(number))).toBe(true);
+
+    // the returned pool is now a report of what was used, not a field drawn from
+    expect(result.supplementaryPool).toEqual(suppsUsed.slice().sort((a, b) => a - b));
+  });
+
+  it("still puts all 45 numbers in the set of seven", () => {
+    // Full coverage is what this mode exists for, so numbers no row's mains reach take
+    // the first supplementary slot available - one each, not one per row.
+    for (const seed of [12345, 7, 99, 2026]) {
+      const result = generateRwR45Candidates(seededRandom(seed));
+      const everyNumber = new Set(result.candidates.flatMap((candidate) => [...candidate.main, ...candidate.supp]));
+      expect(everyNumber.size, `seed ${seed}`).toBe(45);
     }
   });
 
@@ -182,7 +202,9 @@ describe("generateRwR45Candidates", () => {
     expect(result.traceLines.join("\n")).toContain("PNUaRW45");
     expect(result.traceLines.join("\n")).toContain("Count ignored");
     expect(result.traceLines.join("\n")).toContain("42 globally unique mains");
-    expect(result.traceLines.join("\n")).toContain("3-number supplementary pool");
+    expect(result.traceLines.join("\n")).toContain("drawn from the 39 numbers its own mains leave");
+    expect(result.traceLines.join("\n")).toContain("no number is locked out of either role");
+    expect(result.traceLines.join("\n")).not.toContain("3-number supplementary pool");
   });
 
   it("honors forced inclusions and exclusions while keeping non-forced main coverage unique", () => {
