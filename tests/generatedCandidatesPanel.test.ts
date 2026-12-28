@@ -1,6 +1,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -1183,5 +1185,70 @@ describe("GeneratedCandidatesPanel", () => {
       window.requestAnimationFrame = previousAnimationFrame;
       window.cancelAnimationFrame = previousCancelAnimationFrame;
     }
+  });
+});
+
+describe("the candidate table's colour key", () => {
+  const source = readFileSync(resolve(process.cwd(), "src/components/candidates/GeneratedCandidatesPanel.tsx"), "utf8");
+
+  const markup = () => renderToStaticMarkup(
+    React.createElement(GeneratedCandidatesPanel, buildProps({
+      userSelectedNumbers: [3, 12, 21, 33],
+      candidates: [
+        { main: [3, 12, 21, 33, 40, 41], supp: [1, 2] },
+        { main: [5, 6, 7, 8, 9, 10], supp: [11, 13] },
+      ] as CandidateSet[],
+      selectedCandidateIdx: 1,
+    })),
+  );
+
+  it("states what every row colour means, where it can be read without a mouse", () => {
+    const shown = markup();
+    for (const meaning of [
+      "deeper blue means more of them",
+      "The row you clicked",
+      "Best convergence score",
+      "Does not match the active filter",
+    ]) {
+      expect(shown, meaning).toContain(meaning);
+    }
+  });
+
+  it("states what every number colour means too", () => {
+    const shown = markup();
+    for (const meaning of ["In the most recent draw", "You selected it", "Matches your number search"]) {
+      expect(shown, meaning).toContain(meaning);
+    }
+  });
+
+  it("says plainly that colour is not a claim about winning", () => {
+    expect(markup()).toContain("It never says a row is");
+  });
+
+  it("gives the row fill one meaning only, so nothing it encodes can be hidden", () => {
+    // Before 2026-12-28 the clicked row painted itself #FFF9C4 through the same
+    // variable, and lost to the blue whenever the row held a selected number.
+    const fill = source.slice(source.indexOf("const shade = selHits"), source.indexOf("const isActiveSim"));
+    expect(fill).toContain("rgba(25,118,210,");
+    expect(fill).not.toContain("#FFF9C4");
+    expect(fill).not.toContain("isSelRow");
+  });
+
+  it("marks the clicked row on its edge, where the fill cannot cover it", () => {
+    expect(source).toContain('isSelRow ? "4px solid #f9a825"');
+    expect(markup()).toContain('data-row-selected="true"');
+  });
+
+  it("draws best convergence as an outline whether or not the row is blue", () => {
+    // It used to be a fill when the row had no blue and an outline when it did, so the
+    // same fact changed its appearance depending on an unrelated one.
+    expect(source).toContain('const outlineColor = isBestConv ? "#2e7d32" : undefined;');
+    expect(source).not.toContain('isBestConv && shade');
+    expect(source).not.toContain('rgba(46,125,50,0.15)');
+  });
+
+  it("names both cues in the row's own text, not in colour alone", () => {
+    expect(source).toContain('isSelRow ? " \u2022 Selected row" : ""');
+    expect(source).toContain('isBestConv ? " \u2022 Best convergence" : ""');
   });
 });

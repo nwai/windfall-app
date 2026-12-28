@@ -1734,6 +1734,73 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
     setExPage(0);
   };
 
+  /**
+   * What the colours in the candidate table mean. The meanings used to live only in
+   * each row's hover title, which the HIG says not to rely on for anything essential,
+   * so they are stated here where they can be read without a mouse.
+   */
+  const CandidateColourKey: React.FC = () => {
+    const swatch: React.CSSProperties = {
+      width: 22, height: 13, borderRadius: 3, display: "inline-block",
+      border: "1px solid rgba(15,23,42,0.18)", flex: "0 0 auto",
+    };
+    const item: React.CSSProperties = { display: "inline-flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" };
+    const group: React.CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px" };
+    const heading: React.CSSProperties = { fontWeight: 700, color: "#334155", flex: "0 0 auto" };
+    return (
+      <div
+        style={{
+          display: "grid", gap: 6, margin: "0 0 8px", padding: "8px 10px",
+          border: "1px solid #dbe4ee", borderRadius: 8, background: "#fbfdff",
+          fontSize: 11, color: "#475569", lineHeight: 1.4,
+        }}
+      >
+        <div style={group}>
+          <span style={heading}>Row</span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "linear-gradient(90deg,#e4effa,#a8cbee)" }} aria-hidden="true" />
+            Holds your selected or forced numbers &mdash; deeper blue means more of them (SelHits 1 to 8)
+          </span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "#fff", borderLeft: "4px solid #f9a825" }} aria-hidden="true" />
+            The row you clicked
+          </span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "#fff", outline: "2px solid #2e7d32", outlineOffset: -1 }} aria-hidden="true" />
+            Best convergence score
+          </span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "#f0eded", opacity: 0.5, borderLeft: "3px solid #ccc" }} aria-hidden="true" />
+            Does not match the active filter
+          </span>
+        </div>
+        <div style={group}>
+          <span style={heading}>Number</span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "#fff59d" }} aria-hidden="true" />
+            In the most recent draw
+          </span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "#fff", color: "#d32f2f", fontWeight: 700, textAlign: "center", fontSize: 10, lineHeight: "11px", textDecoration: "underline" }} aria-hidden="true">12</span>
+            You selected it
+          </span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "linear-gradient(90deg,#ffe58a,#fff3c4)", color: "#c62828", fontWeight: 700, textAlign: "center", fontSize: 10, lineHeight: "11px", textDecoration: "underline" }} aria-hidden="true">12</span>
+            Both
+          </span>
+          <span style={item}>
+            <span style={{ ...swatch, background: "#fff", border: "1px dashed rgba(123,31,162,0.85)" }} aria-hidden="true" />
+            Matches your number search
+          </span>
+        </div>
+        <div style={{ color: "#64748b" }}>
+          Colour says where a number came from or what a row contains. It never says a row is
+          more likely to win.
+        </div>
+      </div>
+    );
+  };
+
   const totalCombosEstimate = useMemo(() => exTotal || 0, [exTotal]);
  
    const renderDots = (count: number, color: string, emptyColor: string, ariaLabel: string) => (
@@ -3107,6 +3174,7 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
               )}
             </div>
           )}
+          <CandidateColourKey />
           <div
             ref={scrollContainerRef}
             data-testid="generated-candidates-scroll"
@@ -3200,10 +3268,13 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                 const manualMainHits = c.main.filter((n: number) => manualMainSet.has(n)).length;
                 const manualSuppHits = c.main.filter((n: number) => manualSuppSet.has(n)).length;
                 const prizeLabel = computePrizeDivision(c.main, manualMainSet, manualSuppSet);
+                // The row fill carries one fact only: how many of the user's selected or
+                // forced numbers this candidate holds. Until 2026-12-28 the clicked row and
+                // the best convergence score also competed for the fill and lost to it, so a
+                // blue row could silently be the clicked row, or the best score, with no way
+                // to tell. Those two now have cues of their own below.
                 const shade = selHits
                   ? `rgba(25,118,210,${0.08 + 0.3 * (selHits / 8)})`
-                  : isSelRow
-                  ? "#FFF9C4"
                   : undefined;
                  const isActiveSim = simSourceKind === "candidate" && activeSimCandidateIdx === i;
                  const bucketCounts = getMonthlyBucketCounts(nums);
@@ -3211,13 +3282,12 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                  const isBestConv = convScore !== null && bestConvergence !== null && convScore === bestConvergence && convScore > 0;
                  const stageIdmScore = stageIdmScores[i];
                  const isBestStageIdm = stageIdmScore !== null && bestStageIdm !== null && stageIdmScore === bestStageIdm && stageIdmScore > 0;
-                 const convShade = isBestConv ? "rgba(46,125,50,0.15)" : undefined;
-                 const effectiveShade = isDimmed
-                   ? "#f0eded"
-                   : convShade
-                     ? shade ? shade : convShade
-                     : shade;
-                 const outlineColor = isBestConv && shade ? "#2e7d32" : undefined;
+                 const effectiveShade = isDimmed ? "#f0eded" : shade;
+                 // Best convergence is always the green outline now, whether or not the row
+                 // is blue, rather than changing from fill to outline depending on the blue.
+                 const outlineColor = isBestConv ? "#2e7d32" : undefined;
+                 // The clicked row is marked on its edge, where nothing else is competing.
+                 const edgeMarker = isDimmed ? "3px solid #ccc" : isSelRow ? "4px solid #f9a825" : undefined;
                  // Insert a visual separator row at the boundary between matched and unmatched
                  const prevSliceIdx = sliceIdx - 1;
                  const prevItem = prevSliceIdx >= 0 ? visibleCandidates[prevSliceIdx] : null;
@@ -3254,10 +3324,12 @@ export const GeneratedCandidatesPanel: React.FC<GeneratedCandidatesPanelProps> =
                        transition: "background 0.12s",
                        outline: outlineColor && !isDimmed ? `2px solid ${outlineColor}` : undefined,
                        opacity: isDimmed ? 0.38 : undefined,
-                       borderLeft: isDimmed ? "3px solid #ccc" : undefined,
+                       borderLeft: edgeMarker,
                      }}
+                     data-row-selected={isSelRow ? "true" : undefined}
+                     data-row-best-convergence={isBestConv ? "true" : undefined}
                      onClick={() => onSelectCandidate(i)}
-                     title={`#${i + 1} SelHits=${selHits} RecentHits=${recentHits}${previousNeighbourHits !== undefined ? ` Prev±2=${previousNeighbourHits}` : ""}${previousNeighbourDuplicateHits !== undefined ? ` Dup±2=${previousNeighbourDuplicateHits}` : ""}${previousNeighbourDirectionalPattern ? ` Dir±2=${previousNeighbourDirectionalPattern}` : previousNeighbourDirectionalHits !== undefined ? ` Dir±2=${previousNeighbourDirectionalHits}` : ""}${convScore !== null ? ` Conv=${convScore.toFixed(1)}` : ""}${stageIdmScore !== null ? ` StageIDM=${(stageIdmScore * 100).toFixed(1)}%` : ""}`}
+                     title={`#${i + 1}${isSelRow ? " • Selected row" : ""}${isBestConv ? " • Best convergence" : ""} SelHits=${selHits} RecentHits=${recentHits}${previousNeighbourHits !== undefined ? ` Prev±2=${previousNeighbourHits}` : ""}${previousNeighbourDuplicateHits !== undefined ? ` Dup±2=${previousNeighbourDuplicateHits}` : ""}${previousNeighbourDirectionalPattern ? ` Dir±2=${previousNeighbourDirectionalPattern}` : previousNeighbourDirectionalHits !== undefined ? ` Dir±2=${previousNeighbourDirectionalHits}` : ""}${convScore !== null ? ` Conv=${convScore.toFixed(1)}` : ""}${stageIdmScore !== null ? ` StageIDM=${(stageIdmScore * 100).toFixed(1)}%` : ""}`}
                   >
                     <td style={candidateMainTd}>{c.main.map((n: number) => renderNumber(
                       n,
