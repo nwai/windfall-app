@@ -63,6 +63,7 @@ import { DGAVisualizer } from "./components/DGAVisualizer";
 import { dgaActiveDrawIndices } from "./lib/dgaRowFrequency";
 import { DGAConstellationDiagnosticPanel } from "./components/DGAConstellationDiagnosticPanel";
 import { NumberSetCoOccurrencePanel } from "./components/NumberSetCoOccurrencePanel";
+import { BatchPrizeNullPanel } from "./components/BatchPrizeNullPanel";
 import { DgaBlankSpacePanel } from "./components/DgaBlankSpacePanel";
 import DgaAutoSuppLearningAuditPanel from "./components/DgaAutoSuppLearningAuditPanel";
 import {
@@ -1986,6 +1987,13 @@ function AppInner(): JSX.Element {
 
   const [selectedNumbers, setSelectedNumbers] = useState<number[]>([]);
   const [candidates, setCandidates] = useState<CandidateSet[]>([]);
+  // Only the six mains are played, so only they are handed to the prize check.
+  // Passing the eight would rely on the reader's ordering to keep the two
+  // supplementary slots out of the match, and they must never enter it.
+  const batchPrizeGeneratedRows = useMemo(
+    () => candidates.map((candidate) => candidate.main),
+    [candidates],
+  );
   const [rwR45Composition, setRwR45Composition] = useState<GeneratedCompositionSnapshot | null>(null);
   const [forcedRemovalNotice, setForcedRemovalNotice] = useState<ForcedRemoval[]>([]);
   const [pasteWeightedPortfolioCandidates, setPasteWeightedPortfolioCandidates] = useState<CandidateSet[]>([]);
@@ -8871,6 +8879,16 @@ function AppInner(): JSX.Element {
 
       <CollapsibleSection panelId="backtest-validation" title={<b>Backtest Validation</b>} defaultOpen={false} deferContentWhileCollapsed>
         <BacktestPanel history={baselineHistory} historyScopeLabel={baselineHistoryScopeLabel} />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        panelId="batch-prize-null"
+        title={<b>Batch Prize Check</b>}
+        summaryHint="prizes won beside the prizes chance expects"
+        defaultOpen={false}
+        deferContentWhileCollapsed
+      >
+        <BatchPrizeNullPanel history={realHistory} generatedRows={batchPrizeGeneratedRows} />
       </CollapsibleSection>
 
       <CollapsibleSection

@@ -26,6 +26,7 @@ export const FAVORITE_PANEL_REGISTRY: FavoritePanelMeta[] = [
   { id: "evidence-portfolio", title: "Evidence Portfolio", workflow: "Validation" },
   { id: "research-diary", title: "Research Diary & Draw Reminders", workflow: "Validation" },
   { id: "backtest-validation", title: "Backtest Validation", workflow: "Validation" },
+  { id: "batch-prize-null", title: "Batch Prize Check", workflow: "Validation" },
   { id: "trend-ratio-history", title: "Trend Ratio Diagnostics", workflow: "Validation" },
   { id: "group-pattern-analyzer", title: "Group Pattern Analyzer", workflow: "Validation" },
   { id: "pattern-stats", title: "Historical Draw Composition", workflow: "Validation" },

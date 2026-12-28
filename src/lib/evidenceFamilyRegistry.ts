@@ -155,6 +155,7 @@ export const PANEL_OWNERSHIP_MANIFEST: PanelOwnershipDefinition[] = [
 
   panel("research-diary", "validation", "research-record", "record", "observe-only"),
   panel("backtest-validation", "validation", "utility", "validator", "observe-only"),
+  panel("batch-prize-null", "validation", "utility", "validator", "observe-only"),
   panel("strict-drought-shortlist-replay", "validation", "drought", "validator", "observe-only"),
   panel("settings-sensitivity-replay", "validation", "utility", "validator", "observe-only"),
   panel("previous-neighbour-backtest", "validation", "previous-neighbour", "validator", "observe-only"),
