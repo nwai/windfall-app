@@ -361,6 +361,8 @@ export interface AppPresetSnapshot {
   minRecentMatches?: number;
   recentMatchBias?: number;
   previousNeighbourConstraintNumbers?: number[];
+  /** When true the builder's targets are a count requirement, not forced inclusions. */
+  previousNeighbourCountRequirementEnabled?: boolean;
   latestNeighbourSupportEnabled?: boolean;
   latestNeighbourSupportMode?: "pm1" | "pm1pm2";
   latestNeighbourCountSettings?: LatestNeighbourCountSettings;
@@ -636,6 +638,7 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
     pasteWeightedForcedNumbers: normalizeWeightedTargetNumbers(snapshot.pasteWeightedForcedNumbers),
     signalConfluenceForcedNumbers: normalizeWeightedTargetNumbers(snapshot.signalConfluenceForcedNumbers),
     previousNeighbourConstraintNumbers: normalizeWeightedTargetNumbers(snapshot.previousNeighbourConstraintNumbers).slice(0, 8),
+    previousNeighbourCountRequirementEnabled: snapshot.previousNeighbourCountRequirementEnabled === true,
     latestNeighbourSupportEnabled: !!snapshot.latestNeighbourSupportEnabled,
     latestNeighbourSupportMode: snapshot.latestNeighbourSupportMode === "pm1pm2" ? "pm1pm2" : "pm1",
     latestNeighbourCountSettings: normalizeLatestNeighbourCountSettings(snapshot.latestNeighbourCountSettings),

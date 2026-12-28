@@ -114,3 +114,42 @@ export function togglePreviousNeighbourConstraintNumber(
   }
   return normalizePreviousNeighbourConstraintNumbers([...normalized, target]);
 }
+
+/** How many of the ticked targets are ±1 neighbours, and how many are ±2. */
+export interface PreviousNeighbourCountRequirement {
+  pm1: number;
+  pm2: number;
+}
+
+/**
+ * Turn the targets ticked in the builder into "how many ±1 and how many ±2", which is
+ * exactly the shape the existing exact-count constraint already takes.
+ *
+ * This is what the builder's "require the count, not these numbers" switch hands to
+ * the generator in place of forcing each ticked number. Ticking three ±1 targets then
+ * asks for any three ±1 neighbours of the latest draw, leaving the generator to choose
+ * which - so the ask is a quantity rather than a list, and the eight-slot ceiling on
+ * forced inclusions stops applying.
+ *
+ * A number can be a ±1 neighbour of one drawn number and a ±2 of another. It counts as
+ * ±1, because that is the stronger statement about where it sits, and because counting
+ * it twice would ask for more numbers than were ticked.
+ */
+export function countRequirementFromTargets(
+  rows: readonly PreviousNeighbourConstraintRow[],
+  ticked: readonly number[],
+): PreviousNeighbourCountRequirement {
+  const withinOne = new Set<number>();
+  for (const row of rows) {
+    for (const value of [row.minusOne, row.plusOne]) {
+      if (value !== null) withinOne.add(value);
+    }
+  }
+  let pm1 = 0;
+  let pm2 = 0;
+  for (const number of normalizePreviousNeighbourConstraintNumbers(ticked)) {
+    if (withinOne.has(number)) pm1 += 1;
+    else pm2 += 1;
+  }
+  return { pm1, pm2 };
+}

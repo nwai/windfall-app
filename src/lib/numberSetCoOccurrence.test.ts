@@ -215,8 +215,11 @@ describe("the real history, cross-checked against an independent count", () => {
   // If the two ever disagree, one of them is wrong and the test says so.
   const history = realHistory();
 
-  it("has the 407 draws these figures were taken from", () => {
-    expect(history.length).toBe(407);
+  it("has enough history for the distribution figures below to mean anything", () => {
+    // Not pinned to an exact count: Kono adds a draw three times a week, and a test that
+    // fails every Monday teaches people to ignore it. The figures below are derived from
+    // whatever history is committed, not hard-coded against one snapshot of it.
+    expect(history.length).toBeGreaterThanOrEqual(400);
   });
 
   it.each([
@@ -231,20 +234,50 @@ describe("the real history, cross-checked against an independent count", () => {
     expect(report.mains.together).toBe(mains);
   });
 
-  it("finds the same triple distribution: 2,850 never together, busiest 8, median 2", () => {
-    const { distribution } = buildCoOccurrenceReport([17, 31, 33], history);
-    expect(distribution.comparableSets).toBe(14190);
-    expect(distribution.neverTogether).toBe(2850);
-    expect(distribution.busiestCount).toBe(8);
-    expect(distribution.medianWhenSeen).toBe(2);
+  /**
+   * The module tallies only the sets that occur, taking C(8,size) from each draw. This
+   * walks every possible set and scans the history for it - the slow, obvious way - so
+   * the two implementations are genuinely independent and neither can drift unnoticed
+   * as draws are added.
+   */
+  const distributionTheSlowWay = (size: number) => {
+    const eights = history.map((draw) => new Set([...draw.main, ...draw.supp]));
+    const counts: number[] = [];
+    let never = 0;
+    const walk = (start: number, chosen: number[]) => {
+      if (chosen.length === size) {
+        const seen = eights.reduce((total, eight) => total + (chosen.every((n) => eight.has(n)) ? 1 : 0), 0);
+        if (seen === 0) never += 1; else counts.push(seen);
+        return;
+      }
+      for (let n = start; n <= 45; n += 1) { chosen.push(n); walk(n + 1, chosen); chosen.pop(); }
+    };
+    walk(1, []);
+    counts.sort((a, b) => a - b);
+    return { never, busiest: counts[counts.length - 1], median: counts[Math.floor(counts.length / 2)], seen: counts.length };
+  };
+
+  it("finds the same pair distribution as counting every pair the slow way", () => {
+    const { distribution } = buildCoOccurrenceReport([19, 35], history);
+    const slow = distributionTheSlowWay(2);
+    expect(distribution.comparableSets).toBe(990);
+    expect(distribution.neverTogether).toBe(slow.never);
+    expect(distribution.busiestCount).toBe(slow.busiest);
+    expect(distribution.medianWhenSeen).toBe(slow.median);
+    // every pair has occurred, which is the fact the panel reports
+    expect(slow.never).toBe(0);
   });
 
-  it("finds the same pair distribution: none never together, busiest 23, median 11", () => {
-    const { distribution } = buildCoOccurrenceReport([19, 35], history);
-    expect(distribution.comparableSets).toBe(990);
-    expect(distribution.neverTogether).toBe(0);
-    expect(distribution.busiestCount).toBe(23);
-    expect(distribution.medianWhenSeen).toBe(11);
+  it("finds the same triple distribution as counting every triple the slow way", () => {
+    const { distribution } = buildCoOccurrenceReport([17, 31, 33], history);
+    const slow = distributionTheSlowWay(3);
+    expect(distribution.comparableSets).toBe(14190);
+    expect(distribution.neverTogether).toBe(slow.never);
+    expect(distribution.busiestCount).toBe(slow.busiest);
+    expect(distribution.medianWhenSeen).toBe(slow.median);
+    // about a fifth of all triples have never come up, which is what chance predicts
+    expect(slow.never / 14190).toBeGreaterThan(0.17);
+    expect(slow.never / 14190).toBeLessThan(0.23);
   });
 
   it("agrees that a fifth of all triples have never been drawn together, as chance predicts", () => {

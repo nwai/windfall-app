@@ -1878,6 +1878,14 @@
 
   <p>When you select a target number, it joins the generator's forced-number list together with any Number Trends forced numbers. The table columns <strong>Prev±2</strong>, <strong>Dup±2</strong>, and <strong>Dir±2</strong> remain observe-only diagnostics that show how generated rows relate to the latest draw's <code>-2</code>, <code>-1</code>, <code>+1</code>, and <code>+2</code> neighbour targets.</p>
 
+  <h5>The eight-slot budget</h5>
+  <p>A candidate holds eight numbers, so at most eight can be forced. That budget is <strong>shared</strong>: Number Trends, this builder, Hot vs Cold, the Drought-break shortlist, Paste-Weighted and Signal Confluence all draw on the same eight. The builder shows a live <strong>N of 8 forced</strong> readout and names the other panels holding slots, turning to a warning at eight. A ninth forced number disables <strong>Generate</strong> in Generated Candidates, with the reason shown there as <em>"9 forced inclusions cannot fit in an 8-number candidate"</em>. That is a refusal to attempt something arithmetically impossible, not a fault.</p>
+
+  <h5>Require the count, not these exact numbers</h5>
+  <p>This tick-box becomes available as soon as one target is selected. With it on, the selected targets <strong>stop being forced inclusions</strong>. Instead they become a quantity: how many of them sit within <code>±1</code> of a drawn number, and how many within <code>±2</code>. That pair of counts is handed to the same exact-count constraint the <strong>Latest neighbour support</strong> control uses, so the two can never disagree about what the generator was asked for.</p>
+  <p>Ticking three <code>±1</code> targets therefore asks for <em>any</em> three <code>±1</code> neighbours of the latest draw rather than those three specific numbers, leaving the generator to choose which. Because a count is not a list, <strong>the eight-slot budget stops applying</strong> and you may select as many targets as you like.</p>
+  <p>A number that is a <code>±1</code> neighbour of one drawn number and a <code>±2</code> of another counts as <code>±1</code>, the stronger statement about where it sits, and is never counted twice. The readout always totals exactly as many as you ticked. Note that the requirement only reaches the generator while <strong>Latest neighbour support</strong> is on; the builder says so if it is not.</p>
+
   <p>The builder also houses <strong>Latest neighbour support (LD±1 / LD±1/±2)</strong>. This automatic rule is default off; the manual target buttons are user-directed forced inclusions. Keeping them together makes it easier to compare automatic latest-draw support with exact manually selected neighbour targets.</p>
 
   <h5>Colour and status legend</h5>
@@ -3171,7 +3179,7 @@
 
   <p><strong>Number Set Co-occurrence</strong> answers one question: how often has a chosen set of numbers been drawn together? Choose between 2 and 8 numbers and Windfall counts the real draws that contain every one of them. Eight is the ceiling because a draw holds eight numbers, so a larger set could never appear together at all; it also means a whole generated candidate can be checked against the record in one go. Beside each count it shows what chance alone would have produced, because a count on its own is misleading in both directions.</p>
 
-  <p>Two examples from the recorded history make the point. The pair <strong>19 and 35</strong> has appeared together 11 times, which sounds frequent until you see that chance expects 11.51. The triple <strong>18, 32 and 34</strong> has never appeared together, which sounds like a finding until you see that about a fifth of all 14,190 possible triples have never appeared together either. Neither count says anything that chance does not already explain.</p>
+  <p>Two examples from the recorded history make the point. The pair <strong>19 and 35</strong> has appeared together 11 times, which sounds frequent until you see that chance expects about 11.5. The triple <strong>18, 32 and 34</strong> has never appeared together, which sounds like a finding until you see that about a fifth of all 14,190 possible triples have never appeared together either. Neither count says anything that chance does not already explain.</p>
 
   <table>
     <thead>

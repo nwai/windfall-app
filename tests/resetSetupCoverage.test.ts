@@ -118,7 +118,10 @@ describe("Reset setup coverage", () => {
   it("clears all six forced-number sources", () => {
     const restored = restoredSetters();
     const sources = functionBody("  const generationForcedNumbers = useMemo");
-    const names = [...sources.matchAll(/\.\.\.(\w+),/g)].map((m) => m[1]);
+    // A source may be spread conditionally - the ±1/±2 builder stops contributing while
+    // its count-requirement switch is on - so the pattern accepts that form too. What is
+    // being checked is unchanged: every source is found, and every one a reset can clear.
+    const names = [...sources.matchAll(/\.\.\.\(?(?:\w+\s*\?\s*\[\]\s*:\s*)?(\w+)\)?,/g)].map((m) => m[1]);
     expect(names.length, "the forced-number sources").toBeGreaterThanOrEqual(6);
     const unreachable = names.filter((n) => !restored.has(`set${n[0].toUpperCase()}${n.slice(1)}`));
     expect(unreachable, "a forced number a reset cannot clear stays forced into every candidate").toEqual([]);

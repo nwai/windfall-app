@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NumberSetCoOccurrencePanel } from "../src/components/NumberSetCoOccurrencePanel";
+import { buildCoOccurrenceReport } from "../src/lib/numberSetCoOccurrence";
 import type { Draw } from "../src/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -51,8 +52,12 @@ describe("number set co-occurrence panel", () => {
     await choose([19, 35]);
     expect(numberButton(19)?.getAttribute("aria-pressed")).toBe("true");
     expect(text()).toContain("Chosen: 19, 35");
-    expect(text()).toContain("11.51");          // chance expects, all eight
-    expect(text()).toContain("6.17");           // chance expects, mains only
+    // Derived from the committed history rather than pinned, so adding a draw does not
+    // fail this: the point is that the expectation is shown, and is the right one.
+    const pairAllEight = (history.length * 8 * 7) / (45 * 44);
+    const pairMains = (history.length * 6 * 5) / (45 * 44);
+    expect(text()).toContain(pairAllEight.toFixed(2));
+    expect(text()).toContain(pairMains.toFixed(2));
     expect(text()).toContain("Ordinary");
   });
 
@@ -128,7 +133,11 @@ describe("number set co-occurrence panel", () => {
     await choose([17, 31, 33]);
     expect(text()).toContain("have never been drawn together");
     expect(text()).toContain("14,190");
-    expect(text()).toContain("2,850");
+    // The never-together count moves as draws are added, so compare against what the
+    // module computes for this same history rather than against a pinned number.
+    const { distribution } = buildCoOccurrenceReport([17, 31, 33], history);
+    expect(distribution.neverTogether).toBeGreaterThan(0);
+    expect(text()).toContain(distribution.neverTogether.toLocaleString());
   });
 
   it("can show the draws behind a count", async () => {

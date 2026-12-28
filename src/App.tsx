@@ -397,6 +397,7 @@ import {
 } from "./lib/previousNeighbourShapeGuard";
 import {
   buildPreviousNeighbourConstraintRows,
+  countRequirementFromTargets,
   normalizePreviousNeighbourConstraintNumbers,
   togglePreviousNeighbourConstraintNumber as togglePreviousNeighbourConstraintTarget,
 } from "./lib/previousNeighbourTargets";
@@ -2353,6 +2354,11 @@ function AppInner(): JSX.Element {
   const [maxLastDrawMatchesEnabled, setMaxLastDrawMatchesEnabled] = useState<boolean>(false);
   const [maxLastDrawMatchesValue, setMaxLastDrawMatchesValue] = useState<number>(3);
   const [previousNeighbourConstraintNumbers, setPreviousNeighbourConstraintNumbers] = useState<number[]>([]);
+  // When on, the builder's ticked targets stop being forced inclusions and become a
+  // count instead: how many ±1 and how many ±2 neighbours a candidate must hold, with
+  // the generator free to choose which. That sidesteps the eight-slot ceiling on
+  // forced numbers, because a count is not a list.
+  const [previousNeighbourCountRequirementEnabled, setPreviousNeighbourCountRequirementEnabled] = useState<boolean>(false);
   // One switch for every ±1/±2 rule that reaches generation. The three below follow it and are
   // not separately settable, so there is a single place to turn the behaviour on or off.
   const [neighbourRulesEnabled, setNeighbourRulesEnabled] = useState<boolean>(true);
@@ -2370,8 +2376,6 @@ function AppInner(): JSX.Element {
     setTraceMaybe(current => [...current, `[TRACE] ±1/±2 neighbour rules turned ${enabled ? "on" : "off"} from Previous ±1/±2 Neighbour Diagnostics: the eligibility screen, the 3x sampling boost and observed-profile matching all follow this one switch. Cloud source is the immediately preceding draw.`]);
   };
   const [latestNeighbourCountScope, setLatestNeighbourCountScope] = useState<NeighbourProfileCountScope>("mains");
-  const latestNeighbourExactCounts = latestNeighbourSupportEnabled && latestNeighbourCountSettings.enabled ? latestNeighbourCountSettings : undefined;
-  const latestNeighbourRuleLabel = latestNeighbourExactCounts ? `LD ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}` : latestNeighbourSupportTraceLabel(latestNeighbourSupportMode);
   const [strictDroughtQuotaMode, setStrictDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
   const [strictDroughtQuotaManualMin, setStrictDroughtQuotaManualMin] = useState<number>(1);
   const [empiricalDroughtQuotaMode, setEmpiricalDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
@@ -2687,6 +2691,23 @@ function AppInner(): JSX.Element {
     [previousNeighbourLatestDraw],
   );
 
+  const previousNeighbourCountRequirement = useMemo(
+    () => countRequirementFromTargets(previousNeighbourConstraintRows, previousNeighbourConstraintNumbers),
+    [previousNeighbourConstraintRows, previousNeighbourConstraintNumbers],
+  );
+  const previousNeighbourCountRequirementActive = previousNeighbourCountRequirementEnabled
+    && previousNeighbourConstraintNumbers.length > 0;
+
+  // The builder's switch drives the same exact-count constraint the manual control
+  // uses, rather than a parallel one, so the two can never disagree about what the
+  // generator was asked for.
+  const latestNeighbourExactCounts = !latestNeighbourSupportEnabled
+    ? undefined
+    : previousNeighbourCountRequirementActive
+      ? { enabled: true, ...previousNeighbourCountRequirement }
+      : latestNeighbourCountSettings.enabled ? latestNeighbourCountSettings : undefined;
+  const latestNeighbourRuleLabel = latestNeighbourExactCounts ? `LD ${formatLatestNeighbourExactCounts(latestNeighbourExactCounts)}` : latestNeighbourSupportTraceLabel(latestNeighbourSupportMode);
+
   const previousNeighbourConstraintTargetNumbers = useMemo(
     () => normalizePreviousNeighbourConstraintNumbers(previousNeighbourConstraintRows.flatMap((row) => row.targets)),
     [previousNeighbourConstraintRows],
@@ -2706,7 +2727,9 @@ function AppInner(): JSX.Element {
     const output: number[] = [];
     for (const number of [
       ...trendSelectedNumbers,
-      ...previousNeighbourConstraintNumbers,
+      // Ticked targets are a count, not a list, while the switch is on, so they must
+      // not also be forced - that would be asking for both at once.
+      ...(previousNeighbourCountRequirementActive ? [] : previousNeighbourConstraintNumbers),
       ...hotColdForcedNumbers,
       ...droughtBreakSelectedNumbers,
       ...pasteWeightedForcedNumbers,
@@ -2723,6 +2746,7 @@ function AppInner(): JSX.Element {
     hotColdForcedNumbers,
     pasteWeightedForcedNumbers,
     previousNeighbourConstraintNumbers,
+    previousNeighbourCountRequirementActive,
     signalConfluenceForcedNumbers,
     trendSelectedNumbers,
   ]);
@@ -11372,12 +11396,68 @@ function AppInner(): JSX.Element {
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <div style={{ fontSize: 13, fontWeight: 800 }}>Latest Draw ±1/±2 Constraint Builder</div>
                     <InfoHelp label="Latest draw ±1/±2 constraint builder help">
-                      Shows the most recent draw in the active WFMQYH window and lets you choose exact -2, -1, +1, or +2 target numbers. Selected targets are passed into generation as required forced numbers. This is user-directed, not an automatic prediction.
+                      Shows the most recent draw in the active WFMQYH window and lets you choose exact -2, -1, +1, or +2 target numbers. By default each selected target is passed into generation as a required forced number, and a candidate holds only eight, so the pooled forced total is capped at eight across every panel that contributes one. Tick \"Require the count, not these exact numbers\" to send the quantity instead: how many of your targets sit within +/-1 and how many within +/-2, leaving the generator to choose which numbers satisfy it. A count is not a list, so the eight-slot cap stops applying. Either way this is user-directed, not an automatic prediction.
                     </InfoHelp>
                   </div>
                   <div style={{ marginTop: 5, color: "#64748b", fontSize: 11, lineHeight: 1.45 }}>
                     Default off until one or more target numbers are selected. Selected targets are combined with Number Trends forced numbers before candidate generation.
                   </div>
+                  {(() => {
+                    const forcedCount = generationForcedNumbers.length;
+                    const atLimit = forcedCount >= 8;
+                    const otherHolders = forcedInclusionSources
+                      .filter((source) => source.label !== "Latest draw ±1/±2 builder" && source.numbers.length > 0)
+                      .map((source) => `${source.label} ${source.numbers.length}`);
+                    const ticked = previousNeighbourConstraintNumbers.length;
+                    const { pm1, pm2 } = previousNeighbourCountRequirement;
+                    return (
+                      <div
+                        data-testid="previous-neighbour-forced-budget"
+                        style={{
+                          marginTop: 8, padding: "7px 9px", borderRadius: 8, fontSize: 11, lineHeight: 1.5,
+                          border: `1px solid ${atLimit && !previousNeighbourCountRequirementActive ? "#f0b429" : "#dbe4ee"}`,
+                          background: atLimit && !previousNeighbourCountRequirementActive ? "#fffaf0" : "#fbfdff",
+                          color: "#475569",
+                        }}
+                      >
+                        {previousNeighbourCountRequirementActive ? (
+                          <div>
+                            <strong style={{ color: "#0f172a" }}>Asking for a count, not these numbers.</strong>{" "}
+                            {ticked} ticked {ticked === 1 ? "target becomes" : "targets become"} a requirement of{" "}
+                            <strong>{pm1} within ±1</strong> and <strong>{pm2} within ±2</strong> of the latest draw, with the
+                            generator choosing which. They are not forced inclusions while this is on, so the eight-slot
+                            limit does not apply and you can tick as many as you like.
+                          </div>
+                        ) : (
+                          <div>
+                            <strong style={{ color: atLimit ? "#92400e" : "#0f172a" }}>{forcedCount} of 8 forced</strong>
+                            {" — "}
+                            {atLimit
+                              ? "full. Every ticked target is a forced inclusion, a candidate holds eight numbers, and a ninth disables Generate in Generated Candidates."
+                              : "every ticked target is a forced inclusion, and a candidate holds only eight numbers."}
+                            {otherHolders.length > 0 && (
+                              <> Other panels hold slots too: {otherHolders.join(", ")}.</>
+                            )}
+                          </div>
+                        )}
+                        <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, cursor: ticked > 0 ? "pointer" : "not-allowed", opacity: ticked > 0 ? 1 : 0.55 }}>
+                          <input
+                            type="checkbox"
+                            disabled={ticked === 0}
+                            checked={previousNeighbourCountRequirementEnabled}
+                            onChange={(event) => setPreviousNeighbourCountRequirementEnabled(event.currentTarget.checked)}
+                          />
+                          <span>Require the count, not these exact numbers</span>
+                        </label>
+                        {previousNeighbourCountRequirementEnabled && ticked > 0 && !latestNeighbourSupportEnabled && (
+                          <div style={{ marginTop: 5, color: "#92400e", fontWeight: 700 }}>
+                            Latest-draw neighbour support is switched off, so this count is not reaching the generator.
+                            Turn that on for the requirement to apply.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div
                     data-testid="latest-neighbour-atlas-reference"
                     style={{
@@ -12211,6 +12291,7 @@ function AppInner(): JSX.Element {
               maxLastDrawMatchesValue,
               recentMatchBias,
               previousNeighbourConstraintNumbers: [...previousNeighbourConstraintNumbers],
+              previousNeighbourCountRequirementEnabled,
               latestNeighbourSupportEnabled,
               latestNeighbourSupportMode,
               latestNeighbourExactCounts,
@@ -12956,6 +13037,7 @@ function AppInner(): JSX.Element {
       minRecentMatches,
       recentMatchBias,
       previousNeighbourConstraintNumbers: [...previousNeighbourConstraintNumbers],
+      previousNeighbourCountRequirementEnabled,
       latestNeighbourSupportEnabled,
       latestNeighbourSupportMode,
       latestNeighbourCountSettings,
@@ -13367,6 +13449,7 @@ function AppInner(): JSX.Element {
     setTrendThreshold(Math.max(0, Math.min(1, Number.isFinite(s.trendThreshold) ? s.trendThreshold : 0.02)));
     setAllowedTrendRatios(Array.from(new Set((s.allowedTrendRatios ?? []).filter((tag) => /^\d+-\d+-\d+$/.test(tag)))));
     setPreviousNeighbourConstraintNumbers(normalizePreviousNeighbourConstraintNumbers(s.previousNeighbourConstraintNumbers ?? []));
+    setPreviousNeighbourCountRequirementEnabled(s.previousNeighbourCountRequirementEnabled === true);
     setLatestNeighbourSupportEnabled(!!s.latestNeighbourSupportEnabled);
     const neighbourCounts = normalizeLatestNeighbourCountSettings(s.latestNeighbourCountSettings);
     setLatestNeighbourCountSettings(neighbourCounts);

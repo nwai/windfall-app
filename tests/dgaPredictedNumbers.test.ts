@@ -88,9 +88,11 @@ describe("what the detector finds in the real history", () => {
     expect(draws[diamond.centerCol].date).toBe("11/30/26");
   });
 
-  it("leaves that diamond ten columns short of the Next column", () => {
+  it("leaves that diamond short of the Next column, however many draws are added", () => {
+    // Pinning the exact gap would fail every time Kono records a draw, which is three
+    // times a week. What matters is that the tip does not reach the prediction column.
     const [diamond] = found;
-    expect(nextColumn - (diamond.centerCol + diamond.radius)).toBe(10);
+    expect(diamond.centerCol + diamond.radius).toBeLessThan(nextColumn);
   });
 
   it("predicts nothing from the real draws alone", () => {
