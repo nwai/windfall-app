@@ -7,10 +7,18 @@ import type { Draw } from "../src/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// Real history is written M/D/YY, not ISO, so that is what these fixtures use.
+// An ISO fixture hid a sort that compared the dates as text, which put September
+// above December and dropped the year from the ordering altogether. The rows are
+// deliberately out of order, and span two years and both one- and two-digit
+// months, so the ordering has real work to do.
 const history: Draw[] = [
-  { date: "2026-12-28", main: [19, 34, 17, 31, 29, 5], supp: [35, 45] },
-  { date: "2026-12-25", main: [1, 2, 3, 4, 6, 7], supp: [8, 9] },
-  { date: "2026-12-23", main: [10, 11, 12, 13, 14, 15], supp: [16, 18], isSimulated: true },
+  { date: "9/4/26", main: [2, 3, 4, 6, 7, 8], supp: [10, 11] },
+  { date: "12/28/26", main: [19, 34, 17, 31, 29, 5], supp: [35, 45] },
+  { date: "12/30/25", main: [20, 21, 22, 23, 24, 25], supp: [26, 27] },
+  { date: "12/25/26", main: [1, 2, 3, 4, 6, 7], supp: [8, 9] },
+  { date: "1/2/26", main: [30, 31, 32, 33, 36, 37], supp: [38, 39] },
+  { date: "12/23/26", main: [10, 11, 12, 13, 14, 15], supp: [16, 18], isSimulated: true },
 ];
 
 let root: Root;
@@ -64,10 +72,22 @@ const rowFigures = (label: string): string[] => {
 };
 
 describe("batch prize check panel", () => {
-  it("offers only real draws, newest first, and leaves simulated ones out", async () => {
+  it("lists real draws newest first, by date and not by text, and leaves simulated ones out", async () => {
     await render();
     const options = [...selects()[1].querySelectorAll("option")].map((option) => option.value);
-    expect(options).toEqual(["2026-12-28", "2026-12-25"]);
+    // Comparing these as strings would lead with 9/4/26 and bury 1/2/26 below the
+    // December rows, because the month sorts first and the year never counts.
+    expect(options).toEqual(["12/28/26", "12/25/26", "9/4/26", "1/2/26", "12/30/25"]);
+    expect(options).not.toContain("12/23/26");
+  });
+
+  it("starts on the latest draw, so scoring last night's batch needs no choosing", async () => {
+    await render();
+    expect(selects()[1].value).toBe("12/28/26");
+    await typeLines("5,17,19,29,31,34");
+    await score();
+    expect(text()).toContain("12/28/26");
+    expect(rowFigures("Div1")[0]).toBe("1");
   });
 
   it("will not score until there are lines", async () => {
@@ -166,7 +186,7 @@ describe("batch prize check panel", () => {
     await typeLines("5,17,19,29,31,34");
     await score();
     expect(rowFigures("Div1")[0]).toBe("1");
-    await setSelect(1, "2026-12-25");
+    await setSelect(1, "12/25/26");
     expect(container.querySelector("table")).toBeNull();
     await score();
     expect(rowFigures("Div1")[0]).toBe("0");

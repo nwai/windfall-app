@@ -13,6 +13,7 @@ import {
   intakeBatchLines,
 } from "../lib/batchPrizeNull";
 import { parsePastedCandidateNumbers } from "../lib/pasteWeightedCandidates";
+import { sortDrawsByRecency } from "../lib/recentDraws";
 import { HigButton, HigField, InfoHelp } from "./shared/HigControls";
 
 interface BatchPrizeNullPanelProps {
@@ -77,10 +78,14 @@ export function BatchPrizeNullPanel({ history, generatedRows }: BatchPrizeNullPa
   const [result, setResult] = useState<BatchPrizeNullResult | null>(null);
   const [resultNote, setResultNote] = useState<string | null>(null);
 
+  // Newest draw first. Sorting on the date text would be wrong: history dates are
+  // written M/D/YY, so comparing them as strings orders September above December
+  // and ignores the year entirely. sortDrawsByRecency parses the date and is the
+  // app's one definition of draw recency.
   const scorableDraws = useMemo(
-    () => history.filter((draw) => draw.main.length === 6 && draw.supp.length === 2 && !draw.isSimulated)
-      .slice()
-      .sort((left, right) => right.date.localeCompare(left.date)),
+    () => sortDrawsByRecency(
+      history.filter((draw) => draw.main.length === 6 && draw.supp.length === 2 && !draw.isSimulated),
+    ),
     [history],
   );
 
