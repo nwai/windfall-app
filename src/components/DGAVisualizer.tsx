@@ -1862,11 +1862,22 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
        <tbody>
   {grid.map((rowArr, rIdx) => {
     const isFocusedRow = focusNumber === rIdx + 1;
+    // Marked at both ends of the row: here on the sticky number label, and again on
+    // the Next column cell below. The ring on the Next cell alone sat at the far
+    // right of a grid hundreds of columns wide, so a target was invisible unless
+    // the view happened to be scrolled to the end. The label never scrolls away.
+    // The body of the row is deliberately left clear, so this does not compete
+    // with the recency shading, the equal-band guides or a diamond.
+    const isRowConstraintTarget = showConstraintTargets && constraintTargetSet.has(rIdx + 1);
 
     return (
       <tr key={rIdx}>
         {/* Row header (number label) */}
         <td
+          data-constraint-target={isRowConstraintTarget ? "true" : undefined}
+          aria-label={isRowConstraintTarget
+            ? `Number ${numberLabels[rIdx]}, Latest Draw ±1/±2 builder target`
+            : undefined}
           style={{
             textAlign: 'right',
             backgroundColor: rowBaseColor(rIdx),
@@ -1882,12 +1893,18 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
             left: 0,
             zIndex: 1,
             boxShadow: mergeBoxShadows(
+              // A left edge bar rather than a full ring: the focused row already
+              // rings this cell, and two rings at the same width would hide one
+              // another. An edge keeps both readable at once.
+              isRowConstraintTarget ? 'inset 3px 0 0 0 #15803d' : undefined,
               equalGroupEdgeShadow(rIdx),
               gridLineShadow(isFocusedRow ? '#ff9800' : '#eee', isFocusedRow ? 2 : 1),
               isFocusedRow ? 'inset 0 0 0 9999px rgba(255,235,59,0.08)' : undefined,
             ),
           }}
-          title={`${isFocusedRow ? 'Focused number. ' : ''}${rowFrequencyDescription(rIdx)}`}
+          title={`${isFocusedRow ? 'Focused number. ' : ''}${
+            isRowConstraintTarget ? 'Latest Draw ±1/±2 builder target. ' : ''
+          }${rowFrequencyDescription(rIdx)}`}
         >
           {numberLabels[rIdx]}
         </td>
@@ -2022,7 +2039,9 @@ const selectedDiamond = diamondOptions[selectedDiamondIdx]?.d; // DiamondWithId 
               const cIdx = drawLabels.length;
               const opacity = getColOpacity(cIdx);
               const rowNumber = rIdx + 1;
-              const isConstraintTarget = showConstraintTargets && constraintTargetSet.has(rowNumber);
+              // Same flag the row's number label is marked from, not a second copy
+              // of the test, so the two ends of the row cannot disagree.
+              const isConstraintTarget = isRowConstraintTarget;
               const isAtlasTarget = !isConstraintTarget && showAtlasOverlay && atlasOverlaySet.has(rowNumber);
               const highlightInfos = getHighlightInfos(rIdx, cIdx);
               const hasHighlight = highlightInfos.length > 0;

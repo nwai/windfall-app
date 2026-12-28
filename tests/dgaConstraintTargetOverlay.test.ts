@@ -10,6 +10,8 @@ import { DGAVisualizer } from "../src/components/DGAVisualizer";
  */
 const GREEN = "inset 0 0 0 2px #15803d";
 const BLUE = "inset 0 0 0 2px #2563eb";
+/** The bar on the sticky number label, the row's other marked end. */
+const GREEN_LABEL_BAR = "inset 3px 0 0 0 #15803d";
 
 const grid = Array.from({ length: 45 }, () => Array.from({ length: 4 }, () => 0));
 
@@ -64,5 +66,69 @@ describe("Constraint Builder targets in the DGA grid", () => {
     });
     expect(html).toContain(BLUE);
     expect(html).not.toContain(GREEN);
+  });
+});
+
+/**
+ * The Next column sits at the far right of a grid that is hundreds of columns wide,
+ * so a ring there alone was invisible unless the view happened to be scrolled to the
+ * end. Each target is now marked at both ends of its row, and the number label is
+ * sticky, so the left-hand mark never scrolls away.
+ */
+describe("Constraint Builder targets on the row number label", () => {
+  const labelCell = (html: string, numberLabel: string): string | undefined => html
+    .split("<td")
+    .find((chunk) => chunk.includes(`>${numberLabel}</td>`));
+
+  it("bars the number label of a ticked target", () => {
+    const html = render({ constraintTargetNumbers: [43], showConstraintTargets: true });
+    expect(html).toContain(GREEN_LABEL_BAR);
+    expect(labelCell(html, "43")).toContain(GREEN_LABEL_BAR);
+  });
+
+  it("marks both ends of the row, not the cells between them", () => {
+    const html = render({ constraintTargetNumbers: [43], showConstraintTargets: true });
+    // The label bar and the Next-column ring are different shapes, so counting each
+    // separately confirms both ends are marked rather than one of them twice.
+    expect(html.split(GREEN_LABEL_BAR)).toHaveLength(2);
+    expect(html.split(GREEN)).toHaveLength(2);
+  });
+
+  it("leaves other rows' labels unmarked", () => {
+    const html = render({ constraintTargetNumbers: [43], showConstraintTargets: true });
+    expect(labelCell(html, "42")).not.toContain("#15803d");
+    expect(labelCell(html, "44")).not.toContain("#15803d");
+  });
+
+  it("bars one label per ticked target", () => {
+    const html = render({ constraintTargetNumbers: [7, 21, 43], showConstraintTargets: true });
+    expect(html.split(GREEN_LABEL_BAR)).toHaveLength(4);
+    for (const number of ["7", "21", "43"]) {
+      expect(labelCell(html, number)).toContain(GREEN_LABEL_BAR);
+    }
+  });
+
+  it("marks no label when the overlay is switched off or nothing is ticked", () => {
+    expect(render({ constraintTargetNumbers: [43], showConstraintTargets: false }))
+      .not.toContain(GREEN_LABEL_BAR);
+    expect(render({ constraintTargetNumbers: [], showConstraintTargets: true }))
+      .not.toContain(GREEN_LABEL_BAR);
+  });
+
+  it("names the target in the label's own accessible name and tooltip", () => {
+    // The bar is a colour, so it is not the only cue: the cell carries the reason in
+    // words, and the control above the grid lists the numbers in visible text.
+    const chunk = labelCell(render({ constraintTargetNumbers: [43], showConstraintTargets: true }), "43")!;
+    expect(chunk).toContain("Latest Draw ±1/±2 builder target");
+    expect(chunk).toContain('data-constraint-target="true"');
+  });
+
+  it("keeps the focused row readable when it is also a target", () => {
+    // Both marks must survive together: an edge bar and a full ring are different
+    // shapes, so neither hides the other.
+    const html = render({ constraintTargetNumbers: [43], showConstraintTargets: true, focusNumber: 43 });
+    const chunk = labelCell(html, "43")!;
+    expect(chunk).toContain(GREEN_LABEL_BAR);
+    expect(chunk).toContain("#ff9800");
   });
 });

@@ -12606,7 +12606,7 @@ function AppInner(): JSX.Element {
                   </label>
                   <div style={{ color: "#64748b", fontSize: 11, lineHeight: 1.45 }}>
                     {previousNeighbourConstraintNumbers.length
-                      ? `${showDgaConstraintTargets ? "On" : "Off"} · a green ring marks the ${previousNeighbourConstraintNumbers.length} target${previousNeighbourConstraintNumbers.length === 1 ? "" : "s"} you ticked in the builder: ${previousNeighbourConstraintNumbers.join(", ")}. Where a target is also an Atlas cloud member the green ring takes precedence. Visual only; it changes nothing.`
+                      ? `${showDgaConstraintTargets ? "On" : "Off"} · green marks the ${previousNeighbourConstraintNumbers.length} target${previousNeighbourConstraintNumbers.length === 1 ? "" : "s"} you ticked in the builder: ${previousNeighbourConstraintNumbers.join(", ")}. Each is marked at both ends of its row: a bar on the number at the left edge, which stays put as you scroll, and a ring on the Next column cell. The body of the row is left clear. Where a target is also an Atlas cloud member the green takes precedence. Visual only; it changes nothing.`
                       : "No builder targets selected yet. Tick a ±1/±2 target in the Latest Draw builder and it appears here with a green ring."}
                   </div>
                 </div>
