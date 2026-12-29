@@ -2,7 +2,9 @@ import React from "react";
 import { ForcedInclusionSummary, type ForcedInclusionSource } from "./shared/ForcedInclusionSummary";
 
 import {
+  FORCED_INCLUSION_CAPACITY,
   MAX_USER_SELECTED_NUMBER,
+  describeUserSelectedForcing,
   areUserSelectedNumberListsEqual,
   buildUserSelectionSimulation,
   normalizeUserSelectedNumbers,
@@ -31,6 +33,12 @@ interface UserSelectedNumbersPanelProps {
   isSimulatingUser?: boolean;
   autoExcludeUnselected?: boolean;
   onToggleAutoExclude?: (enabled: boolean) => void;
+  forceSelected?: boolean;
+  onToggleForceSelected?: (enabled: boolean) => void;
+  /** Forced numbers held across every panel, this one included, for the slot readout. */
+  pooledForcedNumbers?: readonly number[];
+  /** Panels other than this one that are holding slots, for naming them in the readout. */
+  otherForcedHolders?: readonly { label: string; count: number }[];
   externalSelectedNumbers?: number[];
   forcedInclusionSources?: readonly ForcedInclusionSource[];
   onReviewForcedInclusions?: () => void;
@@ -51,6 +59,10 @@ export const UserSelectedNumbersPanel: React.FC<UserSelectedNumbersPanelProps> =
   isSimulatingUser = false,
   autoExcludeUnselected = false,
   onToggleAutoExclude,
+  forceSelected = false,
+  onToggleForceSelected,
+  pooledForcedNumbers,
+  otherForcedHolders,
   externalSelectedNumbers = [],
   forcedInclusionSources,
   onReviewForcedInclusions,
@@ -95,6 +107,17 @@ export const UserSelectedNumbersPanel: React.FC<UserSelectedNumbersPanelProps> =
   const selectedCount = selectedNumbers.length;
   const autoExcludeAvailable = selectedCount > 0 && !!onToggleAutoExclude;
   const autoExcludeActive = autoExcludeAvailable && autoExcludeUnselected;
+  const forceSelectedAvailable = selectedCount > 0 && !!onToggleForceSelected;
+  const forceSelectedActive = forceSelectedAvailable && forceSelected;
+  // Reads userSelectedNumbers, not the derived selectedNumbers: the latter has already had
+  // excluded numbers removed, so from there a selection kept out by an exclusion is
+  // indistinguishable from one never made, and the readout could not explain the shortfall.
+  const forcing = describeUserSelectedForcing({
+    selectedNumbers: userSelectedNumbers,
+    pooledForcedNumbers: pooledForcedNumbers ?? [],
+    excludedNumbers: userExcludedNumbers,
+    enabled: forceSelectedActive,
+  });
   const autoExcludedCount = autoExcludeActive ? MAX_USER_SELECTED_NUMBER - selectedCount : 0;
   const simulateDisabled = !onSimulate || (!isSimulatingUser && !simulation.ready);
 
@@ -140,6 +163,12 @@ export const UserSelectedNumbersPanel: React.FC<UserSelectedNumbersPanelProps> =
     }
   }, [autoExcludeUnselected, onToggleAutoExclude, selectedCount]);
 
+  React.useEffect(() => {
+    if (forceSelected && selectedCount === 0) {
+      onToggleForceSelected?.(false);
+    }
+  }, [forceSelected, onToggleForceSelected, selectedCount]);
+
   const handleToggle = React.useCallback((number: number) => {
     setUserSelectedNumbers((current) => toggleUserSelectedNumber(current, number));
   }, [setUserSelectedNumbers]);
@@ -147,8 +176,9 @@ export const UserSelectedNumbersPanel: React.FC<UserSelectedNumbersPanelProps> =
   const handleClearAll = React.useCallback(() => {
     onClear?.();
     onToggleAutoExclude?.(false);
+    onToggleForceSelected?.(false);
     setUserSelectedNumbers([]);
-  }, [onClear, onToggleAutoExclude, setUserSelectedNumbers]);
+  }, [onClear, onToggleAutoExclude, onToggleForceSelected, setUserSelectedNumbers]);
 
   const handleSelectAll = React.useCallback(() => {
     setUserSelectedNumbers(selectableNumbers);
@@ -284,12 +314,63 @@ export const UserSelectedNumbersPanel: React.FC<UserSelectedNumbersPanelProps> =
           />
           Exclude unselected
         </label>
+        <label
+          style={toggleLabel(forceSelectedAvailable)}
+          title="Require every selected number to appear in each generated candidate"
+        >
+          <input
+            type="checkbox"
+            checked={forceSelectedActive}
+            disabled={!forceSelectedAvailable}
+            onChange={(event) => onToggleForceSelected?.(event.currentTarget.checked)}
+          />
+          Force selected
+        </label>
         <span style={subtleText}>
           {autoExcludeActive
             ? `${selectedCount} numbers remain eligible for user-controlled generation filters.`
             : "Selections are available to highlights, weighted targets, selected boosts, and simulation."}
         </span>
       </div>
+
+      {forceSelectedAvailable ? (
+        <div
+          data-testid="user-selected-forced-budget"
+          style={{
+            marginTop: 8, padding: "7px 9px", borderRadius: 8, fontSize: 11, lineHeight: 1.5,
+            border: `1px solid ${forcing.overCapacity ? "#f0b429" : "#dbe4ee"}`,
+            background: forcing.overCapacity ? "#fffaf0" : "#fbfdff",
+            color: "#475569",
+          }}
+        >
+          <div>
+            <b>{forcing.pooledForcedCount} of {FORCED_INCLUSION_CAPACITY} forced</b>
+            {" "}across every panel.{" "}
+            {forceSelectedActive
+              ? `This panel is holding ${forcing.forcedFromSelection.length}.`
+              : `Ticking Force selected would add ${forcing.eligibleCount}.`}
+          </div>
+          {otherForcedHolders && otherForcedHolders.length > 0 ? (
+            <div style={{ marginTop: 2 }}>
+              Also held by {otherForcedHolders.map((holder) => `${holder.label} ${holder.count}`).join(", ")}.
+            </div>
+          ) : null}
+          {forcing.blockedByExclusion > 0 ? (
+            <div style={{ marginTop: 2 }}>
+              {forcing.blockedByExclusion} selected{" "}
+              {forcing.blockedByExclusion === 1 ? "number is" : "numbers are"} excluded elsewhere, so{" "}
+              {forcing.blockedByExclusion === 1 ? "it is" : "they are"} not forced.
+            </div>
+          ) : null}
+          {forcing.overCapacity ? (
+            <div style={{ marginTop: 2, fontWeight: 700 }} role="status">
+              A candidate holds only {FORCED_INCLUSION_CAPACITY} numbers, so generation will refuse
+              this. Deselect {forcing.pooledForcedCount - FORCED_INCLUSION_CAPACITY} or clear a forced
+              number from another panel.
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 };

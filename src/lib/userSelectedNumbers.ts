@@ -96,3 +96,64 @@ export function buildAutoExcludedFromUserSelection(values: readonly unknown[], e
   }
   return excluded;
 }
+
+/**
+ * A candidate holds eight numbers, so at most eight can be forced into one, pooled
+ * across every panel that contributes a forced number. Imported from the draw rule
+ * rather than written as 8 here, so there is one statement of what a candidate holds.
+ */
+export { WINDFALL_DRAWN as FORCED_INCLUSION_CAPACITY } from "./windfallDrawRule";
+
+export interface UserSelectedForcingState {
+  /** Selected numbers that would be forced, once exclusions have taken their share. */
+  forcedFromSelection: number[];
+  /** Forced numbers held by every panel, this one included. */
+  pooledForcedCount: number;
+  /** Slots left before a candidate cannot hold another forced number. */
+  remainingCapacity: number;
+  /** True when the pooled total has already filled every slot. */
+  atCapacity: boolean;
+  /** True when the pooled total cannot fit at all, so generation will refuse. */
+  overCapacity: boolean;
+  /** How many selected numbers an exclusion is keeping out of the forced pool. */
+  blockedByExclusion: number;
+  /**
+   * Selected numbers that an exclusion is not keeping out, whether the switch is on or
+   * off. The readout needs this to say what ticking the switch would add.
+   */
+  eligibleCount: number;
+}
+
+/**
+ * Works out what ticking "Force selected" would mean, given what the other panels are
+ * already holding. Pure, so the arithmetic behind the readout can be tested without
+ * rendering anything.
+ *
+ * `pooledForcedNumbers` is the app's own forced list, which has already dropped
+ * excluded numbers and duplicates; passing it in rather than recomputing it here keeps
+ * this from becoming a second opinion about what is forced.
+ */
+export function describeUserSelectedForcing(args: {
+  selectedNumbers: readonly number[];
+  pooledForcedNumbers: readonly number[];
+  excludedNumbers?: readonly number[];
+  enabled: boolean;
+  capacity?: number;
+}): UserSelectedForcingState {
+  const capacity = Number.isFinite(args.capacity) ? Math.max(0, Math.round(args.capacity as number)) : 8;
+  const selected = normalizeUserSelectedNumbers(args.selectedNumbers);
+  const excluded = new Set(normalizeUserSelectedNumbers(args.excludedNumbers ?? []));
+  const pooled = normalizeUserSelectedNumbers(args.pooledForcedNumbers);
+  const eligible = selected.filter((number) => !excluded.has(number));
+  const forcedFromSelection = args.enabled ? eligible : [];
+  const pooledForcedCount = pooled.length;
+  return {
+    forcedFromSelection,
+    pooledForcedCount,
+    remainingCapacity: Math.max(0, capacity - pooledForcedCount),
+    atCapacity: pooledForcedCount >= capacity,
+    overCapacity: pooledForcedCount > capacity,
+    blockedByExclusion: selected.length - eligible.length,
+    eligibleCount: eligible.length,
+  };
+}

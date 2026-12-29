@@ -356,6 +356,7 @@ export interface AppPresetSnapshot {
 
   // Additional UI state to persist toggles/inputs
   autoExcludeUnselected?: boolean;
+  forceUserSelectedNumbers?: boolean;
   userSelectedNumbers?: number[];
   manualSimSelected?: number[];
   minRecentMatches?: number;
@@ -639,6 +640,7 @@ export function normalizeAppPresetSnapshot(snapshot: AppPresetSnapshot): AppPres
     signalConfluenceForcedNumbers: normalizeWeightedTargetNumbers(snapshot.signalConfluenceForcedNumbers),
     previousNeighbourConstraintNumbers: normalizeWeightedTargetNumbers(snapshot.previousNeighbourConstraintNumbers).slice(0, 8),
     previousNeighbourCountRequirementEnabled: snapshot.previousNeighbourCountRequirementEnabled === true,
+    forceUserSelectedNumbers: snapshot.forceUserSelectedNumbers === true,
     latestNeighbourSupportEnabled: !!snapshot.latestNeighbourSupportEnabled,
     latestNeighbourSupportMode: snapshot.latestNeighbourSupportMode === "pm1pm2" ? "pm1pm2" : "pm1",
     latestNeighbourCountSettings: normalizeLatestNeighbourCountSettings(snapshot.latestNeighbourCountSettings),

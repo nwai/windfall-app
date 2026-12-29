@@ -2445,6 +2445,10 @@ function AppInner(): JSX.Element {
   const [signalConfluenceForcedNumbers, setSignalConfluenceForcedNumbers] = useState<number[]>([]);
   const [userSelectedNumbers, setUserSelectedNumbers] = useState<number[]>([]);
   const [autoExcludeUnselected, setAutoExcludeUnselected] = useState<boolean>(false);
+  // Passes the user's selected numbers to generation as forced inclusions. Separate from
+  // the exclusion switch beside it: excluding narrows the pool a candidate is drawn from,
+  // forcing says a candidate must contain these. Both can be on at once.
+  const [forceUserSelectedNumbers, setForceUserSelectedNumbers] = useState<boolean>(false);
   const normalizedUserSelectedNumbersForGeneration = useMemo(
     () => normalizeUserExclusionLocks(userSelectedNumbers),
     [userSelectedNumbers],
@@ -2739,6 +2743,7 @@ function AppInner(): JSX.Element {
       // not also be forced - that would be asking for both at once.
       ...(previousNeighbourCountRequirementActive ? [] : previousNeighbourConstraintNumbers),
       ...hotColdForcedNumbers,
+      ...(forceUserSelectedNumbers ? normalizedUserSelectedNumbersForGeneration : []),
       ...droughtBreakSelectedNumbers,
       ...pasteWeightedForcedNumbers,
       ...signalConfluenceForcedNumbers,
@@ -2751,6 +2756,8 @@ function AppInner(): JSX.Element {
   }, [
     droughtBreakSelectedNumbers,
     effectiveExcludedNumbers,
+    forceUserSelectedNumbers,
+    normalizedUserSelectedNumbersForGeneration,
     hotColdForcedNumbers,
     pasteWeightedForcedNumbers,
     previousNeighbourConstraintNumbers,
@@ -2769,11 +2776,12 @@ function AppInner(): JSX.Element {
       { label: "Number Trends", numbers: trendSelectedNumbers, clear: () => setTrendSelectedNumbers([]), remove: (number: number) => setTrendSelectedNumbers((current) => current.filter((value) => value !== number)) },
       { label: "Latest draw ±1/±2 builder", numbers: previousNeighbourConstraintNumbers, clear: () => setPreviousNeighbourConstraintNumbers([]), remove: (number: number) => setPreviousNeighbourConstraintNumbers((current) => current.filter((value) => value !== number)) },
       { label: "Hot vs Cold", numbers: hotColdForcedNumbers, clear: () => setHotColdForcedNumbers([]), remove: (number: number) => setHotColdForcedNumbers((current) => current.filter((value) => value !== number)) },
+      { label: "User Selected Numbers", numbers: forceUserSelectedNumbers ? normalizedUserSelectedNumbersForGeneration : [], clear: () => setForceUserSelectedNumbers(false), remove: (number: number) => setUserSelectedNumbers((current) => current.filter((value) => value !== number)) },
       { label: "Drought-break shortlist", numbers: droughtBreakSelectedNumbers, clear: () => setDroughtBreakSelectedNumbers([]), remove: (number: number) => setDroughtBreakSelectedNumbers((current) => current.filter((value) => value !== number)) },
       { label: "Paste-Weighted", numbers: pasteWeightedForcedNumbers, clear: () => setPasteWeightedForcedNumbers([]), remove: (number: number) => setPasteWeightedForcedNumbers((current) => current.filter((value) => value !== number)) },
       { label: "Signal Confluence", numbers: signalConfluenceForcedNumbers, clear: () => setSignalConfluenceForcedNumbers([]), remove: (number: number) => setSignalConfluenceForcedNumbers((current) => current.filter((value) => value !== number)) },
     ].map((source) => ({ ...source, numbers: source.numbers.filter((number) => activeSet.has(number)) }));
-  }, [generationForcedNumbers, trendSelectedNumbers, previousNeighbourConstraintNumbers, hotColdForcedNumbers, droughtBreakSelectedNumbers, pasteWeightedForcedNumbers, signalConfluenceForcedNumbers]);
+  }, [generationForcedNumbers, trendSelectedNumbers, previousNeighbourConstraintNumbers, hotColdForcedNumbers, forceUserSelectedNumbers, normalizedUserSelectedNumbersForGeneration, setUserSelectedNumbers, droughtBreakSelectedNumbers, pasteWeightedForcedNumbers, signalConfluenceForcedNumbers]);
 
   const previousNeighbourConstraintNumberSet = useMemo(
     () => new Set(previousNeighbourConstraintNumbers),
@@ -5347,7 +5355,9 @@ function AppInner(): JSX.Element {
       id: source.label, label: source.label, numbers: source.numbers,
       clearImpact: source.label === "Latest draw ±1/±2 builder" && mirrorDgaStripToPreviousNeighbour
         ? "Clear the builder's forced numbers and turn off DGA strip mirroring. Ordinary user selections remain."
-        : "Clear the forced-number selections from this source; ordinary user selections remain.",
+        : source.label === "User Selected Numbers"
+          ? "Turn off Force selected. The selected numbers themselves are kept, and go on feeding highlights, weighted targets, selected boosts and simulation."
+          : "Clear the forced-number selections from this source; ordinary user selections remain.",
       onClear: () => { if (source.label === "Latest draw ±1/±2 builder") setMirrorDgaStripToPreviousNeighbour(false); source.clear(); },
       onRemoveNumber: source.remove,
     })),
@@ -7893,6 +7903,7 @@ function AppInner(): JSX.Element {
   }, [
     allExclusions.length,
     autoExcludeUnselected,
+    forceUserSelectedNumbers,
     candidates.length,
     customWindowDateRangeLabel,
     generationForcedNumbers.length,
@@ -9393,6 +9404,12 @@ function AppInner(): JSX.Element {
           onReviewForcedInclusions={() => navigateToGenerationSetupSummaryTarget("forcedExcluded")}
           autoExcludeUnselected={autoExcludeUnselected}
           onToggleAutoExclude={setAutoExcludeUnselected}
+          forceSelected={forceUserSelectedNumbers}
+          onToggleForceSelected={setForceUserSelectedNumbers}
+          pooledForcedNumbers={generationForcedNumbers}
+          otherForcedHolders={forcedInclusionSources
+            .filter((source) => source.label !== "User Selected Numbers" && source.numbers.length > 0)
+            .map((source) => ({ label: source.label, count: source.numbers.length }))}
           monthlyBuckets={monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets ?? null}
           onSimulate={(nums) => {
             if (!nums || nums.length < 6) {
@@ -13050,6 +13067,7 @@ function AppInner(): JSX.Element {
       ogaSpokeCount,
       numCandidates,
       autoExcludeUnselected,
+      forceUserSelectedNumbers,
       userSelectedNumbers: [...userSelectedNumbers],
       manualSimSelected: [...manualSimSelected],
       minRecentMatches,
@@ -13459,6 +13477,7 @@ function AppInner(): JSX.Element {
         : lastWindowDefaultNumCandidatesRef.current,
     );
     setAutoExcludeUnselected(!!s.autoExcludeUnselected);
+    setForceUserSelectedNumbers(s.forceUserSelectedNumbers === true);
     setUserSelectedNumbers(s.userSelectedNumbers ?? []);
     setManualSimSelected(s.manualSimSelected ?? []);
     setMinRecentMatches(s.minRecentMatches ?? 0);
