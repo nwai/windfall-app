@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Draw } from "../types";
+import { parseDrawDateToEpoch } from "./recentDraws";
 import {
   buildCoOccurrenceReport,
   chanceOfAtLeast,
@@ -18,6 +19,26 @@ const realHistory = (): Draw[] => readFileSync(resolve(process.cwd(), "src/windf
   .filter((d) => [...d.main, ...d.supp].every((n) => Number.isInteger(n) && n >= 1 && n <= 45));
 
 const draw = (date: string, main: number[], supp: number[], isSimulated = false): Draw => ({ date, main, supp, isSimulated });
+
+/**
+ * A triple the committed history has never held, found in the history rather than
+ * written down here. About a fifth of all triples are never-drawn, but which fifth
+ * changes: {18,32,34} was the standing choice and is expected to appear roughly 1.6
+ * times in a history this long, so a future draw would have quietly turned every
+ * "never" test into a failure about the wrong thing. Deterministic, so a failure is
+ * always reproducible.
+ */
+const neverDrawnTriple = (rows: Draw[]): number[] => {
+  const eights = rows.map((row) => new Set([...row.main, ...row.supp]));
+  for (let a = 1; a <= 45; a += 1) {
+    for (let b = a + 1; b <= 45; b += 1) {
+      for (let c = b + 1; c <= 45; c += 1) {
+        if (!eights.some((eight) => eight.has(a) && eight.has(b) && eight.has(c))) return [a, b, c];
+      }
+    }
+  }
+  throw new Error("every triple has been drawn, which cannot happen for this history size");
+};
 
 describe("the exact chance arithmetic", () => {
   it("gives the chance one draw holds a given pair or triple", () => {
@@ -127,7 +148,7 @@ describe("no count is reported without the figure that makes it readable", () =>
   });
 
   it("always says something about chance in the headline, whatever the count", () => {
-    for (const numbers of [[19, 35], [18, 32, 34], [11, 29, 37], [1, 2, 3, 4, 5]]) {
+    for (const numbers of [[19, 35], neverDrawnTriple(history), [11, 29, 37], [1, 2, 3, 4, 5]]) {
       for (const scope of ["eight", "mains"] as const) {
         const headline = buildCoOccurrenceReport(numbers, history)[scope].headline;
         expect(headline, `${numbers} ${scope}`).toMatch(/chance|fair machine/i);
@@ -136,7 +157,7 @@ describe("no count is reported without the figure that makes it readable", () =>
   });
 
   it("tells a never-drawn set how ordinary that is", () => {
-    const report = buildCoOccurrenceReport([18, 32, 34], history);
+    const report = buildCoOccurrenceReport(neverDrawnTriple(history), history);
     expect(report.eight.verdict).toBe("never");
     expect(report.eight.headline).toContain("ordinary outcome");
   });
@@ -185,7 +206,7 @@ describe("sets of seven and eight, where the ground shifts", () => {
   });
 
   it("keeps the share-of-sets framing where it is still the useful one", () => {
-    const three = buildCoOccurrenceReport([18, 32, 34], history).eight;
+    const three = buildCoOccurrenceReport(neverDrawnTriple(history), history).eight;
     expect(three.headline).toContain("ordinary outcome");
     expect(three.headline).not.toMatch(/years of draws/);
   });
@@ -222,16 +243,49 @@ describe("the real history, cross-checked against an independent count", () => {
     expect(history.length).toBeGreaterThanOrEqual(400);
   });
 
+  /** Counts the draws holding every number of a set, the slow and obvious way. */
+  const countTheSlowWay = (numbers: number[], rows: Draw[], scope: "eight" | "mains") => rows
+    .reduce((total, row) => {
+      const pool = scope === "eight" ? [...row.main, ...row.supp] : row.main;
+      return total + (numbers.every((number) => pool.includes(number)) ? 1 : 0);
+    }, 0);
+
+  // The history as it stood when the Python figures below were produced. Anchoring them
+  // to a date rather than to "all history" keeps them true for good: a new draw can only
+  // ever be added after this, so it cannot move a count taken up to here.
+  const UP_TO = parseDrawDateToEpoch("12/25/26");
+  const historyToAnchorDate = history.filter((row) => parseDrawDateToEpoch(row.date) <= UP_TO);
+
+  it("still holds the history the Python figures were taken from", () => {
+    expect(historyToAnchorDate.length).toBe(408);
+  });
+
   it.each([
+    // Produced separately in Python, against the 408 draws up to 25 December 2026.
     { numbers: [17, 31, 33], eight: 2, mains: 1 },
     { numbers: [18, 32, 34], eight: 0, mains: 0 },
     { numbers: [19, 35], eight: 11, mains: 6 },
     { numbers: [14, 22, 30], eight: 0, mains: 0 },
     { numbers: [19, 33, 35], eight: 3, mains: 0 },
-  ])("counts $numbers as $eight together in the eight and $mains in the mains", ({ numbers, eight, mains }) => {
-    const report = buildCoOccurrenceReport(numbers, history);
+  ])("counts $numbers as $eight in the eight and $mains in the mains, up to 25 Dec 2026", ({ numbers, eight, mains }) => {
+    const report = buildCoOccurrenceReport(numbers, historyToAnchorDate);
     expect(report.eight.together).toBe(eight);
     expect(report.mains.together).toBe(mains);
+  });
+
+  it.each([
+    { numbers: [17, 31, 33] }, { numbers: [18, 32, 34] }, { numbers: [19, 35] },
+    { numbers: [14, 22, 30] }, { numbers: [19, 33, 35] },
+  ])("counts $numbers over the whole committed history as a plain scan does", ({ numbers }) => {
+    // The pinned figures above are a fixed anchor; this one moves with the history, so a
+    // new draw cannot break it. Between them the module is checked both against a figure
+    // computed outside it and against a second implementation inside this file.
+    const report = buildCoOccurrenceReport(numbers, history);
+    expect(report.eight.together).toBe(countTheSlowWay(numbers, history, "eight"));
+    expect(report.mains.together).toBe(countTheSlowWay(numbers, history, "mains"));
+    expect(report.eight.together).toBeGreaterThanOrEqual(
+      buildCoOccurrenceReport(numbers, historyToAnchorDate).eight.together,
+    );
   });
 
   /**
@@ -281,7 +335,7 @@ describe("the real history, cross-checked against an independent count", () => {
   });
 
   it("agrees that a fifth of all triples have never been drawn together, as chance predicts", () => {
-    const { distribution, eight } = buildCoOccurrenceReport([18, 32, 34], history);
+    const { distribution, eight } = buildCoOccurrenceReport(neverDrawnTriple(history), history);
     const observedShare = distribution.neverTogether / distribution.comparableSets;
     // the exact binomial chance of never, and the observed share, should match closely
     expect(observedShare).toBeCloseTo(eight.chanceOfNever, 2);

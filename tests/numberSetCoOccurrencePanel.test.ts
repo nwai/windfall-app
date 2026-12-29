@@ -17,6 +17,24 @@ const history: Draw[] = readFileSync(resolve(process.cwd(), "src/windfall_histor
   })
   .filter((d) => [...d.main, ...d.supp].every((n) => Number.isInteger(n) && n >= 1 && n <= 45));
 
+/**
+ * A triple the committed history has never held, found in the history rather than
+ * written down here. {18,32,34} was the standing choice and is expected to appear
+ * about 1.6 times in a history this long, so a future draw would have turned the
+ * "Never" assertions below into failures about the wrong thing.
+ */
+const neverDrawnTriple = (rows: Draw[]): number[] => {
+  const eights = rows.map((row) => new Set([...row.main, ...row.supp]));
+  for (let a = 1; a <= 45; a += 1) {
+    for (let b = a + 1; b <= 45; b += 1) {
+      for (let c = b + 1; c <= 45; c += 1) {
+        if (!eights.some((eight) => eight.has(a) && eight.has(b) && eight.has(c))) return [a, b, c];
+      }
+    }
+  }
+  throw new Error("every triple has been drawn, which cannot happen for this history size");
+};
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -63,15 +81,19 @@ describe("number set co-occurrence panel", () => {
 
   it("tells a never-drawn set how ordinary that is, rather than leaving a bare zero", async () => {
     await render();
-    await choose([18, 32, 34]);
+    await choose(neverDrawnTriple(history));
     expect(text()).toContain("Never");
     expect(text()).toContain("ordinary outcome");
-    expect(text()).toContain("1.61");
+    // Derived like the pair above. Pinned at 1.61 this read correctly at 408 and 409
+    // draws and would have broken on the next one, which is the slowest kind of brittle
+    // test to notice.
+    const tripleAllEight = (history.length * 8 * 7 * 6) / (45 * 44 * 43);
+    expect(text()).toContain(tripleAllEight.toFixed(2));
   });
 
   it("never shows a count without the figure that makes it readable", async () => {
     await render();
-    for (const set of [[19, 35], [18, 32, 34], [11, 29, 37], [1, 2, 3, 4, 5, 6]]) {
+    for (const set of [[19, 35], neverDrawnTriple(history), [11, 29, 37], [1, 2, 3, 4, 5, 6]]) {
       await act(async () => container.querySelector<HTMLButtonElement>("button")!.closest("section") && null);
       await choose(set);
       const shown = text();
@@ -141,11 +163,21 @@ describe("number set co-occurrence panel", () => {
   });
 
   it("can show the draws behind a count", async () => {
+    // Derived from the committed history, not pinned: Kono records a draw three times a
+    // week, and this pair gained one the moment 28 December was added. The count in the
+    // button and the dates behind it both come from the history the panel is reading.
+    const pair = [19, 35];
+    const { eight } = buildCoOccurrenceReport(pair, history);
+    const matching = history.filter((d) => pair.every((n) => [...d.main, ...d.supp].includes(n)));
+    expect(matching).toHaveLength(eight.together);
+    expect(matching.length).toBeGreaterThan(0);
+
     await render();
-    await choose([19, 35]);
-    const reveal = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Show the 11 draws"));
+    await choose(pair);
+    const reveal = [...container.querySelectorAll("button")]
+      .find((b) => b.textContent?.includes(`Show the ${eight.together} draws`));
     expect(reveal).toBeTruthy();
     await act(async () => (reveal as HTMLButtonElement).click());
-    expect(text()).toContain("11/27/26");
+    for (const drawn of matching) expect(text()).toContain(drawn.date);
   });
 });
