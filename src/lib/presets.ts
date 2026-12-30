@@ -356,6 +356,7 @@ export interface AppPresetSnapshot {
 
   // Additional UI state to persist toggles/inputs
   autoExcludeUnselected?: boolean;
+  stageExpectedDrawCount?: number | "auto" | "none";
   forceUserSelectedNumbers?: boolean;
   userSelectedNumbers?: number[];
   manualSimSelected?: number[];

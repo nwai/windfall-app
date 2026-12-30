@@ -92,6 +92,13 @@ interface MonthlyDrawsSummaryPanelProps {
   onAvgBucketsChange?: (avgBuckets: AvgBucketEntry[]) => void;
   onIdealDrawStateChange?: (state: MonthlyIdealDrawState | null) => void;
   onStageIdealDrawStateChange?: (state: StageIdealDrawState | null) => void;
+  /**
+   * Stage IDM's expected month length, owned by App so Reset setup can clear it and a
+   * preset can carry it. "none" switches Stage IDM off: the panel then publishes no state,
+   * so nothing downstream receives target bucket counts from it.
+   */
+  stageExpectedDrawCount?: StageExpectedDrawCount;
+  onStageExpectedDrawCountChange?: (value: StageExpectedDrawCount) => void;
   onAppliedBucketMixTargetChange?: (target: AppliedBucketMixTarget | null) => void;
   onSimulateNumbers?: (numbers: number[]) => void;
   excludedNumbers?: number[];
@@ -172,6 +179,21 @@ const monthlyIdealDrawStateSignature = (state: MonthlyIdealDrawState | null): st
     ].join("::")
     : "null"
 );
+
+/**
+ * Stage IDM's expected month length. "none" is the shipped default and means Stage IDM is
+ * off: the panel publishes no state, so nothing downstream takes target bucket counts from
+ * it. "auto" lets it infer the month's length; a number pins it.
+ */
+export type StageExpectedDrawCount = number | "auto" | "none";
+
+export const STAGE_EXPECTED_DRAW_COUNT_DEFAULT: StageExpectedDrawCount = "none";
+
+export const normalizeStageExpectedDrawCount = (value: unknown): StageExpectedDrawCount => {
+  if (value === "auto") return "auto";
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+  return "none";
+};
 
 const stageIdealDrawStateSignature = (state: StageIdealDrawState | null): string => (
   state
@@ -688,6 +710,8 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
   onAvgBucketsChange,
   onIdealDrawStateChange,
   onStageIdealDrawStateChange,
+  stageExpectedDrawCount: stageExpectedDrawCountProp,
+  onStageExpectedDrawCountChange,
   onAppliedBucketMixTargetChange,
   onSimulateNumbers,
   excludedNumbers = [],
@@ -700,7 +724,15 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
 }) => {
   const [drawLimit, setDrawLimit] = useState<DrawLimit>("all");
   const [averageDrawCountFilter, setAverageDrawCountFilter] = useState<DrawLimit>("all");
-  const [stageExpectedDrawCount, setStageExpectedDrawCount] = useState<number | "auto">("auto");
+  const [uncontrolledStageExpectedDrawCount, setUncontrolledStageExpectedDrawCount] = useState<StageExpectedDrawCount>(STAGE_EXPECTED_DRAW_COUNT_DEFAULT);
+  const stageExpectedDrawCount = stageExpectedDrawCountProp ?? uncontrolledStageExpectedDrawCount;
+  const setStageExpectedDrawCount = (value: StageExpectedDrawCount) => {
+    setUncontrolledStageExpectedDrawCount(value);
+    onStageExpectedDrawCountChange?.(value);
+  };
+  // "none" means Stage IDM is off. The analysis still runs on "auto" so the figures are
+  // ready the moment it is switched back on, but nothing is shown or published while off.
+  const stageIdmOff = stageExpectedDrawCount === "none";
   const [selectedByBucket, setSelectedByBucket] = useState<SelectedByBucket>(() => emptySelections());
   const [simulateResult, setSimulateResult] = useState<number[] | null>(null);
   const [selectedNumberBiasEnabled, setSelectedNumberBiasEnabled] = useState<boolean>(false);
@@ -747,20 +779,20 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
   const stageIdealDrawState = useMemo(() => analyzeStageIdealDrawModel(history, {
     drawLimitPerMonth: "all",
     averageDrawCountFilter,
-    expectedDrawCountOverride: stageExpectedDrawCount,
+    expectedDrawCountOverride: stageIdmOff ? "auto" : stageExpectedDrawCount,
     today,
   }), [averageDrawCountFilter, history, stageExpectedDrawCount, today]);
 
   const stageMatchPlaybook = useMemo(() => analyzeStageMatchAcceptancePlaybook(history, {
     drawLimitPerMonth: "all",
     averageDrawCountFilter,
-    expectedDrawCountOverride: stageExpectedDrawCount,
+    expectedDrawCountOverride: stageIdmOff ? "auto" : stageExpectedDrawCount,
     today,
   }), [averageDrawCountFilter, history, stageExpectedDrawCount, today]);
   const stageDrawContext = useMemo(() => resolveMonthlyStageDrawContext(history, {
     drawLimitPerMonth: "all",
     averageDrawCountFilter,
-    expectedDrawCountOverride: stageExpectedDrawCount,
+    expectedDrawCountOverride: stageIdmOff ? "auto" : stageExpectedDrawCount,
     today,
   }), [averageDrawCountFilter, history, stageExpectedDrawCount, today]);
   const stageMatchPlaybookSignatureValue = useMemo(
@@ -967,8 +999,8 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
     [monthlyConstraintPayload],
   );
   const stageIdealDrawStateSignatureValue = useMemo(
-    () => stageIdealDrawStateSignature(stageIdealDrawState),
-    [stageIdealDrawState],
+    () => (stageIdmOff ? "off" : stageIdealDrawStateSignature(stageIdealDrawState)),
+    [stageIdealDrawState, stageIdmOff],
   );
   const appliedBucketMixTargetSignatureValue = useMemo(
     () => appliedBucketMixTargetSignature(appliedBucketMixTarget),
@@ -1040,8 +1072,8 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
     if (!onStageIdealDrawStateChange) return;
     if (stageIdealDrawPublishedSignature.current === stageIdealDrawStateSignatureValue) return;
     stageIdealDrawPublishedSignature.current = stageIdealDrawStateSignatureValue;
-    onStageIdealDrawStateChange(stageIdealDrawState);
-  }, [onStageIdealDrawStateChange, stageIdealDrawState, stageIdealDrawStateSignatureValue]);
+    onStageIdealDrawStateChange(stageIdmOff ? null : stageIdealDrawState);
+  }, [onStageIdealDrawStateChange, stageIdealDrawState, stageIdealDrawStateSignatureValue, stageIdmOff]);
 
   useEffect(() => {
     if (!onIdealDrawStateChange) return;
@@ -1563,18 +1595,29 @@ export const MonthlyDrawsSummaryPanel: React.FC<MonthlyDrawsSummaryPanelProps> =
                 <label style={{ ...controlLabelStyle, flexDirection: "row", alignItems: "center", gap: 6 }}>
                   Expected Draw Count
                   <select
-                    value={stageExpectedDrawCount === "auto" ? "auto" : String(stageExpectedDrawCount)}
-                    onChange={(event) => setStageExpectedDrawCount(event.target.value === "auto" ? "auto" : Number(event.target.value))}
+                    value={stageIdmOff ? "none" : stageExpectedDrawCount === "auto" ? "auto" : String(stageExpectedDrawCount)}
+                    onChange={(event) => setStageExpectedDrawCount(
+                      event.target.value === "none" ? "none"
+                        : event.target.value === "auto" ? "auto"
+                          : Number(event.target.value),
+                    )}
                     style={{ ...selectStyle, minHeight: 32 }}
                   >
-                    <option value="auto">Auto{stageIdealDrawState ? `: ${stageIdealDrawState.expectedDrawCount} draws` : ""}</option>
+                    <option value="none">None (off)</option>
+                    <option value="auto">Auto{!stageIdmOff && stageIdealDrawState ? `: ${stageIdealDrawState.expectedDrawCount} draws` : ""}</option>
                     {summary.drawCountOptions.map((count) => (
                       <option key={count} value={count}>{count} draws</option>
                     ))}
                   </select>
                 </label>
               </div>
-              {stageIdealDrawState ? (
+              {stageIdmOff ? (
+                <div style={{ color: "#475569", fontSize: 12, lineHeight: 1.5 }} role="status">
+                  Stage IDM is off and contributes nothing: no target bucket counts are published
+                  from it, so generation is not shaped by it. Choose Auto, or a month length, to
+                  switch it on.
+                </div>
+              ) : stageIdealDrawState ? (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", color: "#475569", fontSize: 12 }}>
                   <span>
                     {stageIdealDrawState.workingMonthLabel} · {stageIdealDrawState.expectedDrawCountSource === "auto" ? "Auto" : "Override"}: {stageIdealDrawState.expectedDrawCount}-draw month · planning draw {stageIdealDrawState.targetStageDrawCount} · baseline: {stageIdealDrawState.comparableMonthCount} comparable month{stageIdealDrawState.comparableMonthCount === 1 ? "" : "s"}

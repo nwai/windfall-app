@@ -284,7 +284,7 @@ import {
   resolveMonthlyCountsGate,
   describeMonthlyCountsGate,
 } from "./lib/monthlyCountsGate";
-import MonthlyDrawsSummaryPanel, { MONTHLY_DRAWS_STAGE_IDM_TARGET_ID, type AppliedBucketMixTarget, type MonthlyConstraintPayload, type MonthlyFrequencyConstraints, type MonthlyBucketSets, type MonthlyIdealDrawState, type StageIdealDrawState } from "./components/MonthlyDrawsSummaryPanel";
+import MonthlyDrawsSummaryPanel, { MONTHLY_DRAWS_STAGE_IDM_TARGET_ID, STAGE_EXPECTED_DRAW_COUNT_DEFAULT, normalizeStageExpectedDrawCount, type StageExpectedDrawCount, type AppliedBucketMixTarget, type MonthlyConstraintPayload, type MonthlyFrequencyConstraints, type MonthlyBucketSets, type MonthlyIdealDrawState, type StageIdealDrawState } from "./components/MonthlyDrawsSummaryPanel";
 import { computeIdealMonthlyDraw, type MonthlyBucketKey } from "./lib/monthlyDrawSummary";
 import MonthlyBucketTransitionLabPanel from "./components/MonthlyBucketTransitionLabPanel";
 import { analyzeMonthlyBucketOriginProfile, formatOriginMix, matchesMonthlyOriginMix, monthlyOriginGenerationError, monthlyOriginSnapshot, normalizeMonthlyOriginTargetMode, originCountsToConstraints, resolveMonthlyOriginPlanning, type MonthlyOriginScope, type MonthlyOriginTargetMode } from "./lib/monthlyBucketOriginProfile";
@@ -2137,6 +2137,9 @@ function AppInner(): JSX.Element {
   const [monthlyBucketSetsAlways, setMonthlyBucketSetsAlways] = useState<MonthlyBucketSets | null>(null);
   const [monthlyIdealDrawState, setMonthlyIdealDrawState] = useState<MonthlyIdealDrawState | null>(null);
   const [stageIdealDrawState, setStageIdealDrawState] = useState<StageIdealDrawState | null>(null);
+  // Owned here rather than in the panel so Reset setup can clear it. "none" is the shipped
+  // default: Stage IDM contributes nothing until a month length is chosen.
+  const [stageExpectedDrawCount, setStageExpectedDrawCount] = useState<StageExpectedDrawCount>(STAGE_EXPECTED_DRAW_COUNT_DEFAULT);
   const [appliedBucketMixTarget, setAppliedBucketMixTarget] = useState<AppliedBucketMixTarget | null>(null);
 
   const handleMonthlyConstraintsChange = useCallback((payload: MonthlyConstraintPayload | null) => {
@@ -7555,10 +7558,10 @@ function AppInner(): JSX.Element {
     { key: "drought", text: `Drought governor ${droughtEvidenceGovernorProfile.summaryLabel}`, target: "droughtGovernor", targetLabel: "Go to Drought Evidence Governor" },
     { key: "monthly-transition", text: `Monthly transition ${monthlyTransitionDisplaySummary}`, target: "monthlyTransition", targetLabel: "Go to Monthly Bucket Transition Governor" },
     { key: "d1-sgi", text: `D1 SGI ${d1TerminalMomentumSgiEnabled ? formatD1TerminalMomentumStrength(d1TerminalMomentumGenerationProfile.internalStrength) : "off"}`, target: "d1Sgi", targetLabel: "Go to D1 terminal momentum SGI" },
-    { key: "latest-neighbour", text: `${latestNeighbourRuleLabel} ${latestNeighbourSupportEnabled ? "on" : "off"}`, target: "latestNeighbour", targetLabel: "Go to Latest Draw neighbour support" },
+    { key: "latest-neighbour", text: `${latestNeighbourRuleLabel} ${latestNeighbourSupportEnabled ? `on, profiles ${latestNeighbourProfileQuotasEnabled ? "on" : "off"}` : "off"}`, target: "latestNeighbour", targetLabel: "Go to Latest Draw neighbour support" },
     { key: "readiness", text: `Rdy filters ${readinessHardFilterSummary}`, target: "readinessFilters", targetLabel: "Go to Readiness hard filters" },
     { key: "carry-over", text: `Carry-over ${monthEndCarryOverBiasEnabled ? monthEndCarryOverStrengthSettings.label : "off"}`, target: "carryOver", targetLabel: "Go to month-end carry-over controls" },
-    { key: "stage-idm", text: `Stage IDM ${stageIdealDrawState ? `${stageIdealDrawState.comparableMonthCount} comps` : "unavailable"}`, target: "stageIdm", targetLabel: "Go to Stage IDM in Monthly Draws Summary" },
+    { key: "stage-idm", text: `Stage IDM ${stageExpectedDrawCount === "none" ? "off" : stageIdealDrawState ? `${stageIdealDrawState.comparableMonthCount} comps` : "unavailable"}`, target: "stageIdm", targetLabel: "Go to Stage IDM in Monthly Draws Summary" },
     { key: "bucket-plan", text: `Bucket plan ${bucketCoveragePlannerEnabled ? `${bucketCoveragePlannerPreview.label}${bucketCoveragePlannerIgnoreUndrawn ? " · 0x random" : ""}` : "off"}`, target: "bucketPlan", targetLabel: "Go to Bucket Coverage Planner" },
     { key: "monthly-origin", text: `Origin profile ${monthlyOriginEnabled ? monthlyOriginError ? "needs attention" : "on" : "off"}`, target: "monthlyOrigin", targetLabel: "Go to Monthly Bucket Origin Profile" },
   ];
@@ -9210,6 +9213,8 @@ function AppInner(): JSX.Element {
           onAvgBucketsChange={handleMonthlyAvgBucketsChange}
           onIdealDrawStateChange={handleMonthlyIdealDrawStateChange}
           onStageIdealDrawStateChange={handleStageIdealDrawStateChange}
+          stageExpectedDrawCount={stageExpectedDrawCount}
+          onStageExpectedDrawCountChange={setStageExpectedDrawCount}
           onAppliedBucketMixTargetChange={handleAppliedBucketMixTargetChange}
           onSimulateNumbers={handleSimulateAcceptanceNeeds}
         />
@@ -9551,6 +9556,25 @@ function AppInner(): JSX.Element {
                 <p className="windfall-influence-card__subtitle">
                   Historical number-group reference settings and ranking weights used when candidates are scored, sorted, and explained.
                 </p>
+                <label
+                  style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, fontSize: 12.5 }}
+                  title="Let the OGA score contribute to how candidates are scored, sorted and explained"
+                >
+                  <input
+                    type="checkbox"
+                    checked={knobs.enableOGA}
+                    onChange={(event) => setKnobs((current) => ({ ...current, enableOGA: event.target.checked }))}
+                  />
+                  Use OGA in candidate scoring
+                  <InfoHelp label="About using OGA in candidate scoring">
+                    Off by default. While off, the settings below still describe the historical
+                    reference and are used by the OGA panels and diagnostics, but the OGA score
+                    takes no part in ranking candidates: its ranking weight is ignored and no
+                    candidate is reordered by it. Turning it on makes the OGA weight count
+                    alongside the other ranking weights. OGA is a geometric description of where
+                    a set sits against history; a higher score is not a better chance of winning.
+                  </InfoHelp>
+                </label>
                 <div className="windfall-engine-ranking-field-grid">
                   <HigField label="OGA reference" help="Windowed uses the active WFMQYH history. Full History uses every valid draw loaded in the app.">
                     <select
@@ -12909,6 +12933,7 @@ function AppInner(): JSX.Element {
         appliedBucketMixTarget,
         monthlyIdealDrawState,
         stageIdealDrawState,
+        stageExpectedDrawCount,
         ratioOptions,
         terminalShapeQuotaOptions,
         terminalRunRuleOptions,
@@ -13462,6 +13487,7 @@ function AppInner(): JSX.Element {
     setMonthlyBucketTransitionGovernorMode(normalizeMonthlyBucketTransitionGovernorMode(s.monthlyBucketTransitionGovernorMode));
     setDrawBucketPatternInfluenceEnabled(!!s.drawBucketPatternInfluenceEnabled);
     setD1TerminalMomentumSgiEnabled(!!s.d1TerminalMomentumSgiEnabled);
+    setStageExpectedDrawCount(normalizeStageExpectedDrawCount(s.stageExpectedDrawCount));
     setAcceptanceNeedsEnabled(s.acceptanceNeedsEnabled === true);
     if (s.acceptanceNeedsCounts) setAcceptanceNeedsCounts(previous => ({ ...previous, ...s.acceptanceNeedsCounts }));
     setMonthlyConstructiveEnabled(s.monthlyConstructiveEnabled === true);
