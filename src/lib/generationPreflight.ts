@@ -6,6 +6,14 @@ import { violatesRepeatedTerminalDigitFamilyRule, type NormalizedRepeatedTermina
 import { MONTHLY_BUCKET_KEYS, type MonthlyBucketSets, type MonthlyFrequencyConstraints } from "./monthlyDrawSummary";
 import { buildOgaDecileGate, type OgaForecastBiasOptions } from "./ogaDecileAcceptance";
 import { monthlyDigitVectorFeasible } from "./terminalCompositionPlanner";
+import { WINDFALL_DRAWN } from "./windfallDrawRule";
+
+/**
+ * Numbers in one candidate, which is also the most that can be forced into one. Taken
+ * from the draw rule rather than written as 8 here, so the preflight, the panel readouts
+ * and the generator cannot drift apart about what a candidate holds.
+ */
+const CANDIDATE_SIZE = WINDFALL_DRAWN;
 import { analyzeRwR45OddEven } from "./rwr45OddEven";
 import { matchesSelectedTerminalVector, selectedTerminalRuleError, selectedTerminalRuleSummary, type SelectedTerminalRule } from "./selectedTerminalRule";
 import { prepareRwR45SelectedTerminal } from "./rwr45SelectedTerminal";
@@ -74,26 +82,59 @@ export function analyzeGenerationPreflight(options: GenerationPreflightOptions):
   const available = Array.from({ length: 45 }, (_, i) => i + 1).filter((n) => !excluded.has(n));
   const forced = validNumbers(options.forcedNumbers), blockedForced = forced.filter((n) => excluded.has(n));
   if (blockedForced.length) add("forcedExcluded", `Forced inclusions also excluded: ${blockedForced.join(", ")}. Resolve the competing rules.`);
-  if (forced.length > 8) add("forcedExcluded", `${forced.length} forced inclusions cannot fit in an 8-number candidate.`);
-  if (available.length < 8) add("forcedExcluded", `Only ${available.length} eligible numbers remain; each candidate needs 8 unique numbers.`);
-  if (options.excludeUnselected && validNumbers(options.userSelectedNumbers).filter((n) => !excluded.has(n)).length < 8) {
-    add("forcedExcluded", "Exclude unselected leaves fewer than 8 eligible selected numbers.");
+  if (forced.length > CANDIDATE_SIZE) add("forcedExcluded", `${forced.length} forced inclusions cannot fit in an ${CANDIDATE_SIZE}-number candidate.`);
+  if (available.length < CANDIDATE_SIZE) add("forcedExcluded", `Only ${available.length} eligible numbers remain; each candidate needs ${CANDIDATE_SIZE} unique numbers.`);
+  if (options.excludeUnselected && validNumbers(options.userSelectedNumbers).filter((n) => !excluded.has(n)).length < CANDIDATE_SIZE) {
+    add("forcedExcluded", `Exclude unselected leaves fewer than ${CANDIDATE_SIZE} eligible selected numbers.`);
   }
-  const cleanForced = forced.filter((n) => !excluded.has(n)), remainingSlots = Math.max(0, 8 - cleanForced.length);
+  const cleanForced = forced.filter((n) => !excluded.has(n)), remainingSlots = Math.max(0, CANDIDATE_SIZE - cleanForced.length);
   const checkedRequirements: GenerationSetRequirement[] = [];
   const checkSet = ({ label, numbers, min, max = 8, target }: GenerationSetRequirement) => {
     checkedRequirements.push({ label, numbers, min, max, target });
-    const set = new Set(validNumbers(numbers).filter((n) => !excluded.has(n)));
-    const forcedHits = cleanForced.filter((n) => set.has(n)).length;
+    const eligible = validNumbers(numbers).filter((n) => !excluded.has(n));
+    const set = new Set(eligible);
+    const forcedInSet = cleanForced.filter((n) => set.has(n));
+    const forcedHits = forcedInSet.length;
     const possible = Math.min(set.size, forcedHits + remainingSlots);
     if (min > max) add(target, `${label}: minimum ${min} exceeds maximum ${max}.`);
     else if (forcedHits > max) add(target, `${label}: ${forcedHits} forced numbers already exceed maximum ${max}.`);
-    else if (min > possible) add(target, `${label}: needs at least ${min}; at most ${possible} can fit after exclusions and forced inclusions.`);
+    else if (min > possible) {
+      // Naming the shortfall rather than only its size. "At most 2 can fit" left the
+      // reader to work out which numbers counted and what was holding the rest back,
+      // and the two causes need opposite fixes: too few of the rule's numbers survive
+      // the exclusions, or the slots are already spoken for. Whichever is binding is
+      // the one reported, since that is the one worth acting on.
+      // Which cause to report. If fewer of the rule's numbers survive the exclusions than
+      // the minimum needs, no amount of freeing slots can satisfy it, so that is the
+      // binding fact however the slots stand. Only when enough are eligible is a slot
+      // shortage what is actually stopping it.
+      const slotsBind = set.size >= min;
+      const held = forcedInSet.length ? ` (${forcedInSet.join(", ")})` : "";
+      const detail = slotsBind
+        ? remainingSlots === 0
+          ? `Forced inclusions fill all ${CANDIDATE_SIZE} slots, and ${
+            forcedHits === 0
+              ? "none of them is one of its numbers"
+              : `only ${forcedHits} of them ${forcedHits === 1 ? "is" : "are"} among its ${set.size} eligible numbers${held}`
+          }, so no more can be added.`
+          : `${forcedHits} of the forced numbers ${forcedHits === 1 ? "is" : "are"} among its ${
+            set.size
+          } eligible numbers${held}, and only ${remainingSlots} ${
+            remainingSlots === 1 ? "slot is" : "slots are"
+          } free.`
+        // The list is always short enough to print: this branch is only reached when fewer
+        // of the rule's numbers are eligible than its minimum, and a minimum cannot exceed
+        // what a candidate holds, so there are at most CANDIDATE_SIZE - 1 of them.
+        : `Only ${set.size} of its numbers ${
+          set.size === 1 ? "is" : "are"
+        } still eligible after exclusions${eligible.length ? ` (${eligible.join(", ")})` : ""}.`;
+      add(target, `${label}: needs at least ${min}, and at most ${possible} can fit. ${detail}`);
+    }
   };
   if (options.monthly) {
     const { counts, buckets } = options.monthly;
     const total = MONTHLY_BUCKET_KEYS.reduce((sum, key) => sum + Math.max(0, counts[key]), 0);
-    if (total > 8) add("stageIdm", `Monthly bucket minimums total ${total}; only 8 candidate slots exist.`);
+    if (total > CANDIDATE_SIZE) add("stageIdm", `Monthly bucket minimums total ${total}; only ${CANDIDATE_SIZE} candidate slots exist.`);
     if (!buckets && total > 0) notices.push("Monthly bucket state is unavailable; those count requirements cannot be checked yet.");
     if (buckets) {
       let neededSlots = 0;
@@ -103,7 +144,7 @@ export function analyzeGenerationPreflight(options: GenerationPreflightOptions):
         checkSet({ label: `${index === 8 ? "8x+" : `${index}x`} monthly bucket`, numbers: [...buckets[key]], min, target: "stageIdm" });
         neededSlots += Math.max(0, min - cleanForced.filter((n) => buckets[key].has(n)).length);
       });
-      if (total <= 8 && neededSlots > remainingSlots) add("stageIdm", `Monthly minimums need ${neededSlots} additional numbers but forced inclusions leave only ${remainingSlots} slots.`);
+      if (total <= CANDIDATE_SIZE && neededSlots > remainingSlots) add("stageIdm", `Monthly minimums need ${neededSlots} additional numbers but forced inclusions leave only ${remainingSlots} slots.`);
     }
   }
   if (options.mode === "rwr45") {

@@ -77,3 +77,99 @@ describe("generation preflight necessary-condition checks", () => {
     expect(result.notices.join(" ")).toContain("selected odd/even quotas");
   });
 });
+
+/**
+ * A set requirement that cannot be met used to report only the size of the shortfall:
+ * "needs at least 4; at most 2 can fit after exclusions and forced inclusions". That
+ * left the reader to work out which numbers counted and what was holding the rest back,
+ * and the two causes need opposite fixes. These check that whichever cause is binding is
+ * the one named, with the numbers behind it.
+ */
+describe("why a set requirement cannot be met", () => {
+  const ALL = Array.from({ length: 45 }, (_unused, index) => index + 1);
+  const POOL = [19, 35, 1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15];
+  const requirement = (min: number, numbers: readonly number[] = POOL) =>
+    [{ label: "Newest-draw pool", numbers: [...numbers], min, target: "overlap" as const }];
+  const message = (extra: Partial<GenerationPreflightOptions>) =>
+    check(extra).blockers.map((blocker) => blocker.message).find((text) => text.startsWith("Newest-draw pool:"));
+
+  it("names the eligible numbers when exclusions, not slots, are what bind", () => {
+    // Eight selected, all eight forced, everything else excluded: the reported case. Only
+    // two of the rule's numbers survive, so freeing slots could not help and the message
+    // must not blame the slots.
+    const selected = [3, 9, 14, 19, 22, 35, 40, 44];
+    const text = message({
+      forcedNumbers: selected, excludedNumbers: ALL.filter((n) => !selected.includes(n)),
+      userSelectedNumbers: selected, excludeUnselected: true, requirements: requirement(4),
+    });
+    expect(text).toBe(
+      "Newest-draw pool: needs at least 4, and at most 2 can fit. "
+      + "Only 2 of its numbers are still eligible after exclusions (19, 35).",
+    );
+  });
+
+  it("blames the slots when enough of the rule's numbers are eligible", () => {
+    const text = message({ forcedNumbers: [3, 9, 14, 22, 40, 44, 19, 35], requirements: requirement(4) });
+    expect(text).toBe(
+      "Newest-draw pool: needs at least 4, and at most 2 can fit. "
+      + "Forced inclusions fill all 8 slots, and only 2 of them are among its 14 eligible numbers (19, 35), "
+      + "so no more can be added.",
+    );
+  });
+
+  it("counts the free slots when some remain", () => {
+    const text = message({ forcedNumbers: [3, 9, 14, 22, 40, 19], requirements: requirement(4) });
+    expect(text).toBe(
+      "Newest-draw pool: needs at least 4, and at most 3 can fit. "
+      + "1 of the forced numbers is among its 14 eligible numbers (19), and only 2 slots are free.",
+    );
+  });
+
+  it("says plainly when no forced number belongs to the rule at all", () => {
+    const text = message({ forcedNumbers: [3, 9, 14, 22, 40, 44, 30, 31], requirements: requirement(4) });
+    expect(text).toContain("at most 0 can fit");
+    expect(text).toContain("none of them is one of its numbers");
+    expect(text).not.toContain("()");
+  });
+
+  it("lists every eligible number in that branch, which is never a long list", () => {
+    // Reachable only when fewer are eligible than the minimum, and a minimum cannot exceed
+    // the eight a candidate holds, so this list is at most seven numbers long. Checked here
+    // so that bound is not quietly broken by a later change.
+    const text = message({ excludedNumbers: ALL.filter((n) => ![1, 2, 4, 5, 6, 7, 8].includes(n)), requirements: requirement(8) });
+    expect(text).toContain("Only 7 of its numbers are still eligible after exclusions (1, 2, 4, 5, 6, 7, 8).");
+    const listed = /\(([^)]*)\)/.exec(text ?? "")?.[1].split(", ") ?? [];
+    expect(listed.length).toBeLessThan(8);
+  });
+
+  it("keeps the minimum and the possible count, which the old wording also gave", () => {
+    const text = message({ forcedNumbers: [3, 9, 14, 22, 40, 44, 19, 35], requirements: requirement(4) });
+    expect(text).toContain("needs at least 4");
+    expect(text).toContain("at most 2 can fit");
+  });
+
+  it("no longer ends on the vague clause it used to", () => {
+    const text = message({ forcedNumbers: [3, 9, 14, 22, 40, 44, 19, 35], requirements: requirement(4) });
+    expect(text).not.toContain("can fit after exclusions and forced inclusions.");
+  });
+
+  it("says nothing when the requirement can be met", () => {
+    expect(message({ forcedNumbers: [19, 35], requirements: requirement(4) })).toBeUndefined();
+  });
+
+  it("uses the singular where there is one of a thing", () => {
+    const text = message({ forcedNumbers: [19, 3, 9, 14, 22, 40, 44], requirements: requirement(4) });
+    expect(text).toContain("1 of the forced numbers is among");
+    expect(text).toContain("only 1 slot is free");
+  });
+
+  it("still reports the candidate size as eight in the capacity blockers", () => {
+    // These now read the draw rule rather than a literal 8; the wording must not change.
+    expect(check({ forcedNumbers: [1, 2, 3, 4, 5, 6, 7, 8, 9] }).blockers[0].message)
+      .toContain("cannot fit in an 8-number candidate");
+    expect(check({ excludedNumbers: Array.from({ length: 40 }, (_u, i) => i + 1) }).blockers[0].message)
+      .toContain("each candidate needs 8 unique numbers");
+    expect(check({ excludeUnselected: true, userSelectedNumbers: [1, 2, 3] }).blockers[0].message)
+      .toContain("fewer than 8 eligible selected numbers");
+  });
+});
