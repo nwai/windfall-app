@@ -64,7 +64,12 @@ describe("one switch for the ±1/±2 rules", () => {
     expect(APP).toContain("const [neighbourRulesEnabled, setNeighbourRulesEnabled] = useState<boolean>(true);");
     expect(APP).toContain("const [latestNeighbourSupportEnabled, setLatestNeighbourSupportEnabled] = useState<boolean>(true);");
     expect(APP).toContain("const [latestNeighbourBoostEnabled, setLatestNeighbourBoostEnabled] = useState(true);");
-    expect(APP).toContain("const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(true);");
+    // Profile matching is the exception, and deliberately so. It used to start on with the
+    // rest, so turning the one switch on also began allocating candidates across observed
+    // profiles - a construction choice the user had not made. It now ships off, and its
+    // Counted over scope ships at None, so it takes two deliberate choices to start shaping
+    // candidates. The one switch still governs whether it is available at all.
+    expect(APP).toContain("const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(false);");
 
     // Each of the three points back at the one switch rather than offering a second way in.
     expect(APP).toContain('title="Set by the one ±1/±2 switch in Previous ±1/±2 Neighbour Diagnostics."');

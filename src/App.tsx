@@ -2378,7 +2378,7 @@ function AppInner(): JSX.Element {
   const [droughtQuotaBoostEnabled, setDroughtQuotaBoostEnabled] = useState(false);
   const [latestNeighbourSupportMode, setLatestNeighbourSupportMode] = useState<LatestNeighbourSupportMode>("pm1");
   const [latestNeighbourCountSettings, setLatestNeighbourCountSettings] = useState(() => normalizeLatestNeighbourCountSettings());
-  const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(true);
+  const [latestNeighbourProfileQuotasEnabled, setLatestNeighbourProfileQuotasEnabled] = useState(false);
   const handleNeighbourRulesEnabled = (enabled: boolean) => {
     setNeighbourRulesEnabled(enabled);
     setLatestNeighbourSupportEnabled(enabled);
@@ -2386,7 +2386,17 @@ function AppInner(): JSX.Element {
     setLatestNeighbourProfileQuotasEnabled(enabled);
     setTraceMaybe(current => [...current, `[TRACE] ±1/±2 neighbour rules turned ${enabled ? "on" : "off"} from Previous ±1/±2 Neighbour Diagnostics: the eligibility screen, the 3x sampling boost and observed-profile matching all follow this one switch. Cloud source is the immediately preceding draw.`]);
   };
-  const [latestNeighbourCountScope, setLatestNeighbourCountScope] = useState<NeighbourProfileCountScope>("mains");
+  const [latestNeighbourCountScope, setLatestNeighbourCountScope] = useState<NeighbourProfileCountScope | "none">("none");
+  /** The scope to count over, or null while none has been chosen. */
+  const latestNeighbourProfileScope: NeighbourProfileCountScope | null = (
+    latestNeighbourCountScope === "none" ? null : latestNeighbourCountScope
+  );
+  /**
+   * Profile matching needs something to count over, so the switch alone is not enough: with
+   * the scope left at None it stays inert rather than quietly counting the six played numbers.
+   */
+  const latestNeighbourProfileQuotasActive = latestNeighbourProfileQuotasEnabled
+    && latestNeighbourProfileScope !== null;
   const [strictDroughtQuotaMode, setStrictDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
   const [strictDroughtQuotaManualMin, setStrictDroughtQuotaManualMin] = useState<number>(1);
   const [empiricalDroughtQuotaMode, setEmpiricalDroughtQuotaMode] = useState<StrictDroughtQuotaControlMode>("off");
@@ -5532,7 +5542,8 @@ function AppInner(): JSX.Element {
   // Mirrors latestNeighbourExactPreview's view of what is actually available, so the table the
   // user reads and the quotas the generator applies are built from the same pool.
   const latestNeighbourProfilePlan = useMemo(() => {
-    if (!latestNeighbourSupportEnabled || !latestNeighbourProfileQuotasEnabled || latestNeighbourExactCounts) return null;
+    if (!latestNeighbourSupportEnabled || !latestNeighbourProfileQuotasActive || latestNeighbourExactCounts) return null;
+    if (!latestNeighbourProfileScope) return null;
     const latestNumbers = latestRealDrawNumbers(realFilteredHistory);
     if (latestNumbers.length === 0) return null;
     const mianBuckets = monthlyBucketSetsAlways ?? monthlyConstraintPayload?.buckets;
@@ -5547,12 +5558,12 @@ function AppInner(): JSX.Element {
       planningLastDrawOverride: latestNeighbourPlanningLast,
     });
     return buildNeighbourProfileQuotaPlan(numCandidates, realFilteredHistory, {
-      countScope: latestNeighbourCountScope,
+      countScope: latestNeighbourProfileScope,
       cloud: buildNeighbourProfileCloud(latestNumbers),
       availableNumbers: available,
       eligibleNeighbours: screen.targetNumbers,
     });
-  }, [latestNeighbourSupportEnabled, latestNeighbourProfileQuotasEnabled, latestNeighbourExactCounts,
+  }, [latestNeighbourSupportEnabled, latestNeighbourProfileQuotasActive, latestNeighbourProfileScope, latestNeighbourExactCounts,
     latestNeighbourCountScope, numCandidates, realFilteredHistory, monthlyBucketSetsAlways, monthlyConstraintPayload,
     acceptanceNeedsEnabled, acceptanceNeedsHardExclude, effectiveMianCounts, allExclusions]);
 
@@ -6084,8 +6095,8 @@ function AppInner(): JSX.Element {
       supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
       planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
       mode: latestNeighbourSupportMode,
-      countScope: latestNeighbourCountScope,
-      profileQuotas: { enabled: latestNeighbourProfileQuotasEnabled },
+      countScope: latestNeighbourProfileScope ?? "mains",
+      profileQuotas: { enabled: latestNeighbourProfileQuotasActive },
     },
     strictDroughtQuotaOptions: strictDroughtQuotaGenerationOptions,
     empiricalDroughtQuotaOptions: empiricalDroughtQuotaGenerationOptions,
@@ -6955,8 +6966,8 @@ function AppInner(): JSX.Element {
         supportBoostFactor: latestNeighbourBoostEnabled && !latestNeighbourExactCounts ? 3 : 1,
         planningLastDrawOverride: planningDrawContext.isPlanningLastDraw,
         mode: latestNeighbourSupportMode,
-        countScope: latestNeighbourCountScope,
-        profileQuotas: { enabled: latestNeighbourProfileQuotasEnabled },
+        countScope: latestNeighbourProfileScope ?? "mains",
+        profileQuotas: { enabled: latestNeighbourProfileQuotasActive },
       },
       strictDroughtQuotaGenerationOptions,
       empiricalDroughtQuotaGenerationOptions,
@@ -13517,7 +13528,7 @@ function AppInner(): JSX.Element {
     const neighbourCounts = normalizeLatestNeighbourCountSettings(s.latestNeighbourCountSettings);
     setLatestNeighbourCountSettings(neighbourCounts);
     setLatestNeighbourProfileQuotasEnabled(s.latestNeighbourProfileQuotasEnabled === true);
-    setLatestNeighbourCountScope(s.latestNeighbourCountScope === "all8" ? "all8" : "mains");
+    setLatestNeighbourCountScope(s.latestNeighbourCountScope === "all8" ? "all8" : s.latestNeighbourCountScope === "mains" ? "mains" : "none");
     setSuppExcludedNumbers(Array.isArray(s.suppExcludedNumbers)
       ? s.suppExcludedNumbers.filter(n => Number.isInteger(n) && n >= 1 && n <= 45).sort((a, b) => a - b)
       : []);

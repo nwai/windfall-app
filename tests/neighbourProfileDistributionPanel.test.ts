@@ -44,12 +44,20 @@ describe("neighbour profile distribution panel", () => {
     expect(container.textContent).toContain("the six played numbers");
   });
 
-  it("states the scope in the summary and offers both bases", async () => {
+  it("states the scope in the summary and offers both bases, plus None", async () => {
     await mount();
     const scope = container.querySelector<HTMLSelectElement>('[aria-label="Neighbour profile scope"]')!;
-    expect([...scope.options].map(option => option.value)).toEqual(["mains", "all8"]);
+    // None is the shipped choice and means no counting basis has been picked, so matching
+    // stays inert rather than defaulting to the six played numbers unasked.
+    expect([...scope.options].map(option => option.value)).toEqual(["none", "mains", "all8"]);
     expect(scope.value).toBe("mains");
     expect(scope.disabled).toBe(false);
+  });
+
+  it("says nothing is matched while Counted over is None", async () => {
+    await mount({ countScope: "none" });
+    expect(container.textContent).toContain("Counted over is None, so nothing is matched");
+    expect(container.querySelector("table")).toBeNull();
   });
 
   it("names an unreachable profile instead of quietly allocating fewer", async () => {

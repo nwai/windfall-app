@@ -10,8 +10,9 @@ import "./NeighbourProfileDistributionPanel.css";
 export interface NeighbourProfileDistributionPanelProps {
   enabled: boolean;
   onEnabledChange: (enabled: boolean) => void;
-  countScope: NeighbourProfileCountScope;
-  onCountScopeChange: (scope: NeighbourProfileCountScope) => void;
+  /** "none" means no counting basis has been chosen, so matching stays inert. */
+  countScope: NeighbourProfileCountScope | "none";
+  onCountScopeChange: (scope: NeighbourProfileCountScope | "none") => void;
   /** Null when the rule is off or no latest real draw is usable. */
   plan: NeighbourProfileQuotaPlan | null;
   requested: number;
@@ -55,8 +56,9 @@ export default function NeighbourProfileDistributionPanel(props: NeighbourProfil
             aria-label="Neighbour profile scope"
             value={props.countScope}
             disabled={props.busy || !props.enabled}
-            onChange={(event) => props.onCountScopeChange(event.target.value as NeighbourProfileCountScope)}
+            onChange={(event) => props.onCountScopeChange(event.target.value as NeighbourProfileCountScope | "none")}
           >
+            <option value="none">None</option>
             <option value="mains">The six played numbers</option>
             <option value="all8">All eight numbers</option>
           </select>
@@ -65,7 +67,14 @@ export default function NeighbourProfileDistributionPanel(props: NeighbourProfil
 
       {props.disabledReason && <div role="status" className="neighbour-profile-distribution__note">{props.disabledReason}</div>}
 
-      {props.enabled && !props.disabledReason && (plan
+      {props.enabled && !props.disabledReason && props.countScope === "none" && (
+        <div role="status" className="neighbour-profile-distribution__note">
+          Counted over is None, so nothing is matched and generation is not shaped by this.
+          Choose the six played numbers, or all eight, to start matching.
+        </div>
+      )}
+
+      {props.enabled && !props.disabledReason && props.countScope !== "none" && (plan
         ? <>
           <div role="status" className="neighbour-profile-distribution__summary">
             {plan.distribution.transitions} draw transitions · {rows.length} observed profile{rows.length === 1 ? "" : "s"} ·

@@ -369,7 +369,7 @@ export interface AppPresetSnapshot {
   latestNeighbourSupportMode?: "pm1" | "pm1pm2";
   latestNeighbourCountSettings?: LatestNeighbourCountSettings;
   latestNeighbourProfileQuotasEnabled?: boolean;
-  latestNeighbourCountScope?: "mains" | "all8";
+  latestNeighbourCountScope?: "mains" | "all8" | "none";
   suppExcludedNumbers?: number[];
   strictDroughtQuotaMode?: "off" | "manual" | "advised";
   strictDroughtQuotaManualMin?: number;
